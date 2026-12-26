@@ -234,7 +234,18 @@ Os testes locais do Android rodaram na JVM do Windows. Em 9.680 perguntas, as re
 
 No Windows, a mediana de CPU para rolar seis perfis padrão e 50 personalizados passou de 1,19 para 0,43 ms por quadro em 800 × 480. O teste compara a preparação da grade e a conversão das formas em triângulos. A etapa de exibição na GPU fica fora da medição.
 
-A comparação do README segue a contagem de bytes do GitHub para a base 1c350fe e usa os mesmos tipos de arquivo nas duas prévias. Inclui o código dos testes e omite a saída compilada em `docs/`. O total de Rust, C e C++ passou de 378.230 para 423.034 bytes. O TypeScript do repositório passou de 1.006.295 para 1.019.757 bytes. Considerando só `src/`, `server/` e `server.ts`, passou de 904.777 para 901.242 bytes. A variação inclui a retirada da cópia em Base64 do binário de áudio. O peso das linguagens não mede a velocidade da aplicação.
+A comparação do README usa os bytes dos objetos Git em `1c350fe` e `2580b11`. Apliquei o mesmo critério aos dois commits, conferido com a contagem da API do GitHub para a versão estável. A coluna da primeira prévia local é estimada. Os totais incluem os testes. O GitHub pode levar algum tempo para atualizar o gráfico.
+
+| Código | 5.0.1 | Experimental 1 |
+| --- | ---: | ---: |
+| Rust, C e C++ | 378.230 bytes | 423.034 bytes |
+| TypeScript classificado | 1.006.295 bytes | 1.019.568 bytes |
+| TypeScript em `src/`, `server/` e `server.ts`, incluindo declarações | 904.777 bytes | 901.242 bytes |
+| Todas as linguagens classificadas | 1.730.019 bytes | 1.802.089 bytes |
+
+Para reproduzir, liste os tamanhos com `git ls-tree -rl 1c350fe` e `git ls-tree -rl 2580b11`. Exclua a saída publicada em `docs/`. Some os arquivos `.ts` e `.tsx`, exceto `.d.ts`, para o TypeScript classificado. Some `.rs` para Rust, `.cpp` e os cabeçalhos `voice_fx.h` e `voice_media.h` para C++ e `rvdsp.h` para C. O denominador inclui ainda `.js`, `.mjs`, `.cjs`, `.java`, `.ps1`, `.css`, `.html`, `.cmd` e `.sh`. Divida os bytes de cada grupo pelo total da coluna e multiplique por 100 antes de arredondar.
+
+Na nota original da prévia, a contagem de TypeScript experimental incluía 189 bytes de `src/vite-env.d.ts`. A correção mantém o mesmo arredondamento na tabela do README. A mudança no código de produção inclui a retirada da cópia em Base64 do binário de áudio. O peso das linguagens não mede a velocidade da aplicação.
 
 As interfaces continuam no React para a web, no egui para o Windows e nas APIs de visualização do Android. O projeto troca os cálculos por trás das telas em etapas (Strangler Fig). O objetivo é reduzir trabalho e uso de memória no aparelho. A porcentagem de cada linguagem no repositório não mede esses custos.
 
