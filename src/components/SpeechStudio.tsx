@@ -21,8 +21,11 @@ interface VoicePanelProps extends StudioCloudProps {
 }
 
 interface SpeechStudioProps extends VoicePanelProps, TuningProps {
-  text: string;
-  setText: (text: string) => void;
+  draft: {
+    getText: () => string;
+    setText: (text: string) => void;
+    subscribe: (notify: () => void) => () => void;
+  };
   isSpeaking: boolean;
   isSynthesizing: boolean;
   isPaused: boolean;
@@ -36,7 +39,7 @@ interface SpeechStudioProps extends VoicePanelProps, TuningProps {
   ttsError: string;
 }
 
-const StudioIntro = React.memo(function StudioIntro({ setText }: Pick<SpeechStudioProps, 'setText'>) {
+const StudioIntro = React.memo(function StudioIntro({ setText }: Pick<SpeechStudioProps['draft'], 'setText'>) {
   const [showExamples, setShowExamples] = useState(false);
   return (
     <>
@@ -236,8 +239,7 @@ function WordTracker({ wordsList, activeWordIndex }: Pick<SpeechStudioProps, 'wo
 }
 
 export const SpeechStudio = React.memo(function SpeechStudio({
-  text,
-  setText,
+  draft,
   isSpeaking,
   isSynthesizing,
   isPaused,
@@ -263,6 +265,31 @@ export const SpeechStudio = React.memo(function SpeechStudio({
   ttsError,
   ...voicePanelProps
 }: SpeechStudioProps) {
+  const { setText } = draft;
+  const scriptRef = useRef<HTMLTextAreaElement>(null);
+  const [initialText] = useState(draft.getText);
+  // Only Groq needs a render per keystroke for its character count and tags.
+  const readStatus = useCallback(() => {
+    const script = draft.getText();
+    return !script ? 'empty' : /\S/.test(script) ? 'ready' : 'blank';
+  }, [draft]);
+  const groq = ttsEngine === 'groq';
+  const readSnapshot = groq ? draft.getText : readStatus;
+  const snapshot = React.useSyncExternalStore(draft.subscribe, readSnapshot, readSnapshot);
+  const hasText = groq ? !!snapshot : snapshot !== 'empty';
+  const trimmed = groq ? snapshot.trim() : '';
+  const canSpeak = groq ? !!trimmed : snapshot === 'ready';
+  React.useLayoutEffect(() => {
+    // External edits (examples, clear, history) still reach the field. Never
+    // rewrite local input and disturb the caret, composition or native undo.
+    const sync = () => {
+      const field = scriptRef.current;
+      const script = draft.getText();
+      if (field && field.value !== script) field.value = script;
+    };
+    sync();
+    return draft.subscribe(sync);
+  }, [draft]);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -275,7 +302,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(draft.getText());
       setCopyFailed(false);
       setCopied(true);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
@@ -288,10 +315,9 @@ export const SpeechStudio = React.memo(function SpeechStudio({
     }
   };
 
-  const scriptRef = useRef<HTMLTextAreaElement>(null);
   const insertedDirection = useRef<string | null>(null);
-  const activeDirection = ttsEngine === 'groq'
-    ? GROQ_EMOTION_TAGS.find(({ tag }) => text.startsWith(tag))?.tag
+  const activeDirection = groq
+    ? GROQ_EMOTION_TAGS.find(({ tag }) => snapshot.startsWith(tag))?.tag
     : undefined;
 
   // Read the current script only on an explicit direction change. Preserve bracketed notes.
@@ -303,7 +329,6 @@ export const SpeechStudio = React.memo(function SpeechStudio({
     setText(insertedDirection.current ?? body);
   }, [activeDirection, setText]);
 
-  const trimmed = text.trim();
   const groqCharacterCount = useMemo(() => {
     if (ttsEngine !== 'groq') return 0;
     // Only surrogate pairs need the slower code point count used by the API.
@@ -328,7 +353,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
             <button
               type="button"
               onClick={() => setText('')}
-              disabled={!text}
+              disabled={!hasText}
               className="min-h-11 text-xs text-slate-300 hover:text-rose-300 disabled:opacity-50"
             >
               Limpar
@@ -336,7 +361,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
             <button
               type="button"
               onClick={() => void handleCopy()}
-              disabled={!text}
+              disabled={!hasText}
               className="flex min-h-11 items-center gap-1.5 text-xs text-slate-300 hover:text-white disabled:opacity-50"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
@@ -348,8 +373,8 @@ export const SpeechStudio = React.memo(function SpeechStudio({
           ref={scriptRef}
           id="speech-input"
           rows={3}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
+          defaultValue={initialText}
+          onInput={(e) => setText(e.currentTarget.value)}
           aria-invalid={overLimit}
           aria-describedby={overLimit ? 'studio-limit-error' : undefined}
           placeholder="Digite o que o robô vai falar…"
@@ -371,7 +396,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
             <button
               type="button"
               onClick={onSpeak}
-              disabled={isSynthesizing || !trimmed || overLimit}
+              disabled={isSynthesizing || !canSpeak || overLimit}
               aria-busy={isSynthesizing}
               className="rv-studio-play flex flex-1 justify-center sm:flex-none min-h-11 items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold disabled:opacity-40"
             >
@@ -418,7 +443,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
         <button
           type="button"
           onClick={onExportClick}
-          disabled={busy || !trimmed}
+          disabled={busy || !canSpeak}
           className="flex min-h-11 w-full items-center justify-center gap-2 px-4 py-2.5 sm:w-auto rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Download className="w-4 h-4 text-cyan-400" />

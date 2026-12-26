@@ -4,7 +4,7 @@
  * Modified for RoboVoice Studio 4.0.0.
  */
 
-import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import {
   AvatarProfile,
   AudioFilterType,
@@ -241,6 +241,25 @@ function isStoredHistoryItem(value: unknown): value is SpeechHistoryItem {
     && AUDIO_FILTERS.has(value.audioFilter as AudioFilterType);
 }
 
+// Keep one draft per app instance across tab switches. Only the editor
+// subscribes to typing. Speech and export take their own snapshots on click.
+function createStudioDraft() {
+  let text = SAMPLE_TEXTS[0].text;
+  const listeners = new Set<() => void>();
+  return {
+    getText: () => text,
+    setText(next: string) {
+      if (next === text) return;
+      text = next;
+      listeners.forEach((notify) => notify());
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => { listeners.delete(notify); };
+    },
+  };
+}
+
 export default function App({ hosted = false }: { hosted?: boolean }) {
   // Profiles state & persistence
   const [profiles, setProfiles] = useState<AvatarProfile[]>(() => {
@@ -298,7 +317,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const [power, setPower] = useState(loadPower);
   const [autoEconomy] = useState(() => typeof window !== 'undefined' && economyEnabled('auto', navigator, window.innerWidth));
   const economy = power === 'auto' ? autoEconomy : power === 'on';
-  useEffect(() => {
+  // Apply the low-cost styles before the first layout on a tablet.
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.toggleAttribute('data-rv-economy', economy);
     return () => { root.removeAttribute('data-rv-economy'); };
@@ -381,7 +401,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   }, []);
 
   // Audio Tuning State (bound to active profile initially)
-  const [text, setText] = useState<string>(SAMPLE_TEXTS[0].text);
+  const [studioDraft] = useState(createStudioDraft);
+  const [studioUtterance, setStudioUtterance] = useState('');
   const [pitch, setPitch] = useState<number>(activeProfile.pitch);
   const [rate, setRate] = useState<number>(activeProfile.rate);
   const [volume, setVolume] = useState<number>(activeProfile.volume);
@@ -410,7 +431,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const [wordsList, setWordsList] = useState<string[]>([]);
 
   // Modal State
-  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [exportText, setExportText] = useState<string | null>(null);
 
   // Speech History
   const [history, setHistory] = useState<SpeechHistoryItem[]>(() => {
@@ -582,7 +603,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const conversationWordsRef = useRef<string[]>([]);
   const ttsOperationSequenceRef = useRef(0);
   const ttsAbortControllerRef = useRef<AbortController | null>(null);
-  const handleSpeakRef = useRef<((textOverride?: string) => Promise<void>) | null>(null);
+  const handleSpeakRef = useRef<((script: string) => Promise<void>) | null>(null);
   const manualVisemeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearTimeline = useCallback(() => {
@@ -734,7 +755,11 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     const updateVoices = () => {
       if (typeof window === 'undefined' || !window.speechSynthesis) return;
       const voices = window.speechSynthesis.getVoices();
-      setAvailableVoices(voices);
+      // voiceschanged and the delayed fallback can return a new array of the
+      // same voice objects. Preserve the selection and avoid rebuilding options.
+      setAvailableVoices((previous) =>
+        previous.length === voices.length && previous.every((voice, index) => voice === voices[index])
+          ? previous : voices);
 
       if (voices.length > 0) {
         setSelectedVoiceURI((currentVoiceURI) => {
@@ -809,8 +834,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   }, [activeViseme, isSpeaking, economy]);
 
   // Unified Speak Handler: Groq Orpheus / OpenAI / ElevenLabs / WebSpeech API
-  const handleSpeak = useCallback(async (textOverride?: string) => {
-    const cleanText = (textOverride ?? text).trim();
+  const handleSpeak = useCallback(async (script: string) => {
+    const cleanText = script.trim();
     if (!cleanText) return;
     // A liberação precisa começar no mesmo gesto do usuário. Aguardar aqui pode
     // fazer Safari/Chrome perderem a ativação e silenciarem o áudio depois.
@@ -845,6 +870,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       manualVisemeTimerRef.current = null;
     }
     const parsedWords = cleanText.split(/\s+/).filter(Boolean);
+    setStudioUtterance(cleanText);
     setWordsList(parsedWords);
     setActiveWordIndex(-1);
     setActiveWord('');
@@ -1218,7 +1244,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     }, 4_000);
     if (operationIsCurrent()) window.speechSynthesis.speak(utterance);
   }, [
-    text,
     pitch,
     rate,
     volume,
@@ -1246,8 +1271,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   ]);
   handleSpeakRef.current = handleSpeak;
 
-  const speakFromStudio = useCallback(() => void handleSpeak(), [handleSpeak]);
-  const openAudioExport = useCallback(() => setIsExportModalOpen(true), []);
+  const speakFromStudio = useCallback(() => void handleSpeak(studioDraft.getText()), [handleSpeak, studioDraft]);
+  const openAudioExport = useCallback(() => setExportText(studioDraft.getText()), [studioDraft]);
   const dismissTtsError = useCallback(() => setTtsError(''), []);
 
   const handlePause = useCallback(() => {
@@ -1442,7 +1467,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     handleStop();
     await aiAudioControllerRef.current.unlock();
     const matchedProfile = profiles.find((profile) => profile.id === item.profileId);
-    setText(item.text);
+    studioDraft.setText(item.text);
+    setStudioUtterance(item.text);
     setPitch(item.pitch);
     setRate(item.rate);
     setVolume(item.volume ?? matchedProfile?.volume ?? volume);
@@ -1667,7 +1693,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
               isSpeaking={isSpeaking}
               audioLevel={audioLevel}
               activeWord={activeWord}
-              spokenText={isSpeaking ? text : ''}
+              spokenText={isSpeaking ? studioUtterance : ''}
               stage={isSpeaking ? 'speaking' : isSynthesizing ? 'thinking' : 'idle'}
               appearance={conversationAppearance}
               onAppearanceChange={handleConversationAppearanceChange}
@@ -1678,8 +1704,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             <Suspense fallback={<p role="status">Carregando estúdio…</p>}>
             <SpeechStudio
             keyFieldRef={focusProviderKey}
-            text={text}
-            setText={setText}
+            draft={studioDraft}
             isSpeaking={isSpeaking}
             isSynthesizing={isSynthesizing}
             isPaused={isPaused}
@@ -1873,12 +1898,12 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       </main>
 
       {/* Audio Export Modal */}
-      {isExportModalOpen && (
+      {exportText !== null && (
         <Suspense fallback={null}>
           <AudioExportModal
             isOpen
-            onClose={() => setIsExportModalOpen(false)}
-            text={text}
+            onClose={() => setExportText(null)}
+            text={exportText}
             profile={activeProfile}
             pitch={pitch}
             rate={rate}

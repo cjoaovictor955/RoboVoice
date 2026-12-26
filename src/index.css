@@ -192,7 +192,7 @@ html[data-rv-economy] :is(.rv-shell-header,main) *:not(.rv-tablet *) {
 html[data-rv-economy] :is(.rv-shell-header,main) .animate-pulse { animation:none; }
 html[data-rv-economy] #main-content .rv-tablet[data-stage=idle] .rv-breathe { animation:none; }
 html[data-rv-economy] #main-content .rv-tablet[data-stage=idle] .rv-brow svg { animation:none; }
-html[data-rv-economy] [inert].min-h-screen { visibility:hidden; }
+html[data-rv-economy] [inert].min-h-screen { visibility:hidden; content-visibility:hidden; }
 html[data-rv-economy] [inert].min-h-screen * { animation-play-state:paused !important; }
 
 .rv-shell-header {

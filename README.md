@@ -4,11 +4,11 @@ Projeto desenvolvido para o CEP Bairro da Juventude de Criciúma.
 
 [Site](https://cjoaovictor955.github.io/RoboVoice/) · [Windows x64](https://github.com/cjoaovictor955/RoboVoice/releases/latest/download/RoboVoice-Windows-x64.zip) · [Android](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk) · [Fontes e HTML portátil](https://github.com/cjoaovictor955/RoboVoice/releases/latest/download/RoboVoice-fontes.zip)
 
-Extraia o ZIP do Windows e execute **RoboVoice.exe**. O iniciador em Rust abre o servidor Node.js incluído no ZIP e a interface web em uma janela do Chrome ou Edge instalado. Em **Modo teste**, a senha libera ajustes, medições e o MCP opcional. [Configuração e compilação](desktop/README.md).
+No **Windows x64**, extraia todo o ZIP e abra **RoboVoice.exe**. A versão 5.0.0 usa uma janela nativa em Rust e componentes de áudio em C++. Dispensa navegador e Node.js. Experimente a **demonstração local** ou configure provedores em **Conexões**. A senha é exclusiva do **Modo teste**, com medições e MCP opcional. Veja [privacidade, compilação e testes do Windows](desktop/README.md).
 
-O GitHub Pages serve a interface estática. Com uma chave própria, a conversa e a transcrição vão diretamente ao provedor se ele permitir o acesso pelo navegador. Para síntese em nuvem e busca na Web, use o app Windows ou execute o servidor local. Perfis, chaves e personalizações não são transferidos automaticamente entre endereços.
+O **site** no GitHub Pages serve a interface estática. Com uma chave própria, a conversa e a transcrição vão diretamente ao provedor se ele permitir o acesso pelo navegador. Para síntese em nuvem e busca na web, use o aplicativo Windows ou execute o servidor web local. O site, o Windows e o APK têm recursos e configurações próprios. Perfis, chaves e personalizações não são transferidos automaticamente.
 
-## Recursos do servidor local
+## Recursos do servidor web local
 
 Aplicação local para síntese e conversa por voz, com foco em português brasileiro. O Groq pode transcrever o microfone, enquanto Groq, Cerebras, OpenRouter ou Google Gemini geram a resposta com prompt próprio, base de conhecimento, pesquisa Web e captura de foto. A fala usa voz do sistema, Azure Speech, ElevenLabs ou Groq Orpheus.
 
@@ -24,7 +24,7 @@ O ensaio adicional `node scripts/stressTablet.cjs` usa a mesma prévia e executa
 
 **Ajustes no aplicativo** — em Ajustes, abra Ajuste avançado do rosto, selecione um detalhe na lista e use a barra ou os botões de um passo. Salvar confirma as mudanças. Cancelar preserva o visual anterior. A economia em repouso vem ligada e mantém piscadas e olhares. As configurações do APK são independentes das do navegador.
 
-**Medição local** — com o aplicativo Windows em 127.0.0.1 na porta 48763, o Chrome instalado e playwright-core disponível (ou PLAYWRIGHT_CORE apontando para sua pasta), execute `node scripts/measureStudio.cjs 12`, `node scripts/measureFace.cjs 6` e `node scripts/measureFace.cjs 6 --advanced`. Cada comando faz três rodadas com o protocolo do DevTools. Os vetores por tela indicam tempo até o conteúdo em ms, trabalho da thread principal em ms incluindo 500 ms de estabilização, elementos DOM e heap usado em MiB. A digitação mede o p95 de intervalo entre quadros em 40 entradas sintéticas. O teste de controle usa 10 movimentos de aquecimento e 80 medidos. Os limites da V8 não simulam a RAM total, o microfone ou a GPU do Android.
+**Medição da versão web** — após `npm.cmd run build`, inicie a prévia com `npm.cmd run preview -- --host 127.0.0.1 --port 48763 --strictPort`. Em outro terminal, com Chrome instalado e `playwright-core` disponível (ou `PLAYWRIGHT_CORE` apontando para sua pasta), execute `node scripts/measureStudio.cjs 12`, `node scripts/measureFace.cjs 6` e `node scripts/measureFace.cjs 6 --advanced`. Os scripts medem tempos de tela, trabalho da thread principal, DOM e memória JavaScript. O limite de heap não reproduz a RAM total, o microfone ou a GPU do Android. Para medir o aplicativo Windows, use **Modo teste → Simular tablet → Medir editor**.
 
 No tablet Android 6 ou superior, use [Baixar APK Android](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk?v=4.0.0). Se o aparelho pertence à instituição, siga as regras dela para instalar aplicativos. O mesmo APK assinado está em `public/robovoice-android.apk`. A interface abre diretamente no rosto e funciona sem o navegador. A compilação, os testes e a chave para futuras atualizações estão descritos em [android/BUILD.md](android/BUILD.md).
 
@@ -39,11 +39,11 @@ Na web, abra **Personalizar rosto** para conferir olhos e cores na miniatura do 
 
 O APK usa uma tela Android em Java, um controlador de turnos em Rust e funções C++ de animação e integração JNI. A boca acompanha a intensidade do áudio quando o sintetizador fornece PCM compatível. Caso contrário, o movimento é estimado. O app nativo tem ajustes próprios. O estúdio web mantém seus perfis, edição avançada, provedores e exportação.
 
-## Executar localmente
+## Executar a versão web localmente
 
-Requisito: Node.js 20 ou mais recente.
+A execução do site a partir dos fontes requer Node.js 20 ou mais recente. Para compilar o aplicativo nativo, siga o [manual do Windows](desktop/README.md).
 
-Para executar o código-fonte no Windows, dê dois cliques em `INICIAR_ROBOVOICE.cmd`. Esse iniciador instala as dependências quando necessário, recompila a versão atual e não depende da execução de scripts PowerShell. O navegador só é aberto depois que a verificação `/api/health` confirma que o site está pronto, evitando a tela de conexão recusada em computadores mais lentos.
+Para abrir o site no Windows, dê dois cliques em `INICIAR_ROBOVOICE.cmd`. Esse iniciador instala as dependências quando necessário, recompila a versão atual e dispensa scripts PowerShell. O navegador só abre depois que a verificação `/api/health` confirma que o site está pronto.
 
 1. Instale as dependências:
 
@@ -93,9 +93,9 @@ Sem nenhuma chave, a conversa oferece digitação, resposta de demonstração lo
 
 Use **QR Code** no topo para abrir o site em outro dispositivo ou copiar o endereço. Se o Studio estiver em execução em `localhost` ou aberto como arquivo, o QR Code aponta para o site público. Ao acessar pelo endereço de rede, ele compartilha o endereço da rede.
 
-**Baixar ZIP** entrega o pacote pela lista de downloads do navegador no site público e em outros dispositivos da rede local. No GitHub Pages e no aplicativo Windows, o ZIP vem do GitHub Releases. No servidor local, ele é recompilado a cada pedido e o nome inclui a versão e a revisão. Na execução a partir dos fontes em `127.0.0.1` ou `localhost`, o servidor salva o pacote diretamente na pasta **Downloads** do computador e mostra o caminho confirmado na tela.
+O botão **Baixar ZIP** do site entrega os **fontes e o HTML portátil**. No GitHub Pages, o arquivo vem do GitHub Releases. No servidor web local, ele é recompilado a cada pedido e o nome inclui a versão e a revisão. Em `127.0.0.1` ou `localhost`, o servidor salva o pacote na pasta **Downloads** do computador e mostra o caminho. Para obter o aplicativo nativo, use o link **Windows x64** no início deste documento.
 
-Depois de extrair o ZIP, há três formas de uso:
+Depois de extrair o ZIP de fontes, há três formas de usar a versão web.
 
 1. Abra `ABRIR_ROBOVOICE.html` para uma apresentação portátil. É um único arquivo com interface, estilos e código incorporados; não exige VS Code, Node.js ou terminal. Rosto, personalização e recursos locais funcionam mesmo sem servidor.
 2. Execute `COMPARTILHAR_NA_REDE.cmd` em um computador e abra no tablet o endereço de rede mostrado na tela. O tablet precisa apenas de um navegador e estar no mesmo Wi-Fi.
@@ -221,6 +221,6 @@ npm.cmd start
 
 O projeto usa a licença [MIT](LICENSE). A atribuição anterior de src/App.tsx foi preservada em [Apache 2.0](LICENSES/Apache-2.0.txt). As dependências conservam suas licenças.
 
-Para testar o aplicativo compilado, configure PLAYWRIGHT_CORE para a instalação de playwright-core e RV_TEST_PASSWORD com a senha do build. Com a porta 48763 livre, rode `node desktop/test.mjs`. O teste abre a janela do Modo teste em um perfil temporário, confere o build, entra no painel, chama as 31 ferramentas de RoboVoice-MCP.exe por stdio e verifica o editor e o Estúdio sob restrições simuladas. Não usa microfone nem provedores externos.
+Para validar o pacote nativo do Windows, siga a seção [Verificação do pacote](desktop/README.md#verificação-do-pacote). O script `desktop/verify-native.ps1` abre a janela em um perfil de teste isolado e executa `desktop/test-native.ps1` para conferir as 31 ferramentas MCP. Os scripts antigos de navegador em `desktop/` pertencem à versão web anterior.
 
 O GitHub Pages publica a pasta docs da branch main. Gere os arquivos com `npm run build`, atualize docs com o conteúdo de dist/client e preserve o arquivo .nojekyll. Os pacotes do Windows e de fontes são distribuídos pelo GitHub Releases.

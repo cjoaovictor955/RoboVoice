@@ -1,52 +1,89 @@
-# RoboVoice para Windows x64
+# RoboVoice Studio 5.0.0 para Windows x64
 
-Projeto desenvolvido para o CEP Bairro da Juventude de Criciúma.
+Projeto do CEP Bairro da Juventude de Criciúma.
 
-Extraia todo o ZIP. Abra RoboVoice.exe com Chrome ou Edge instalado. O Estúdio funciona em 127.0.0.1 na porta 48763. O servidor encerra após três minutos sem atividade. A versão portátil inclui Node.js e os processadores de áudio. As vozes e os dispositivos dependem do sistema.
+## Abrir e conversar
 
-Em **Modo teste**, digite a senha local. Use a caixa **Permitir MCP local nesta sessão** para habilitar a integração. Bloquear encerra a sessão. O acesso expira após oito horas. A senha é uma trava local para o laboratório. Não dá acesso ao GitHub, às chaves ou à administração de outros dispositivos.
+Extraia **todo** o ZIP `RoboVoice-Windows-x64.zip`. Mantenha a pasta `runtime` ao lado de `RoboVoice.exe` e `RoboVoice-MCP.exe`. Abra **RoboVoice.exe**. A janela é nativa em Rust com egui. O processamento de áudio usa Rust e C++. O aplicativo dispensa navegador, Node.js e servidor web. Os recursos e dados do site, do Windows e do Android são independentes.
 
-## Diagnóstico e simulação
+1. Abra **Conversa** e digite “Quem é você?” para experimentar a demonstração local. A escuta e a leitura das respostas usam o Windows nessa modalidade. As vozes e o ditado dependem dos pacotes instalados. Sem ditado livre, o reconhecimento local pode ficar restrito a frases do CEP.
+2. Em ambiente barulhento, deixe **Parar no silêncio** e **Retomar escuta após resposta** desmarcados. Use **Ouvir** e depois **Parar e enviar**. Para descartar o áudio, escolha **Cancelar** antes do envio.
+3. Para conversas com IA, configure o provedor em **Conexões** e desative **Conversa em demonstração local sem IA**. A transcrição por Groq Whisper é opcional. Ela usa o idioma selecionado e mostra a transcrição final. O reconhecimento local usa português do Brasil.
 
-Em **Bancada**, execute a bateria completa ou selecione um grupo. O relatório inclui as falhas individuais. Use a referência para comparar rodadas no mesmo PC, com o mesmo perfil e a janela visível. O FPS do monitor mede o painel. Para medir a edição do rosto, use **Simular tablet** e clique em **Medir íris** na janela que abrir. **Simular Estúdio** abre o aplicativo nesse mesmo perfil temporário. Volte ao teste para receber novos comandos de medição.
+## Privacidade
 
-O simulador inicia uma instância separada de Chrome ou Edge. Mantenha a janela visível e encerre a simulação pelo painel ao terminar.
+- As chaves ficam na sessão. Use **Esquecer chaves** ao terminar. Transcrição externa, conversa, busca e síntese online podem transmitir respectivamente áudio, contexto da conversa, consulta e texto aos serviços selecionados e gerar cobrança. Verifique a voz escolhida no Estúdio separadamente.
+- Em **Conversa**, **Limpar conversa** limpa a sessão em memória. Se ativou o salvamento automático, **Apagar conversa salva** limpa a cópia local. Desative o salvamento para evitar novas gravações. O histórico de falas do Estúdio e os áudios exportados são independentes do chat.
+- A foto sob pedido requer habilitação na sessão e confirmação local. Salvar fotos, inclusive automaticamente, e enviar uma foto ao modelo na próxima pergunta são opções distintas. Evite registrar pessoas sem consentimento.
+- Perfis, histórico, arquivos exportados, fotos salvas e relatórios ficam em `%LOCALAPPDATA%\RoboVoice\Native`. Proteja a conta do Windows. Revise arquivos antes de compartilhá-los.
 
-* A RAM declarada de 512, 1024 ou 1536 MB corresponde a metas de 24, 40 ou 64 MiB de heap JavaScript. O painel mostra o limite informado pelo navegador. A simulação envia um aviso de pressão de memória. A RAM total do Windows e a GPU continuam disponíveis.
-* O armazenamento informado pode ser de 8 ou 16 GB, com 8 a 1024 MB livres. A simulação altera a estimativa de espaço e verifica gravações em localStorage. Os limites próprios do navegador continuam valendo. O teste de espaço calcula se o tamanho solicitado caberia, sem preencher o disco.
-* O DevTools desacelera a CPU de 4 a 32 vezes. A contagem de núcleos é o valor informado ao app. O perfil de bloqueio pausa a thread da página por até 400 ms a cada 1 a 5 segundos, no máximo 50 vezes por abertura. Isso aproxima travamentos da interface sem bloquear o sistema operacional.
-* A resolução vai de 480 × 320 a 1280 × 900. Há filtros quente, desbotado e RGB565. Os filtros também podem alterar o custo da renderização. Uma medição no tablet real continua necessária.
+## Modo teste
 
-## MCP por stdio
+Abra **Modo teste** ou execute `RoboVoice.exe --tester` e digite a senha definida por quem montou o pacote. Ela protege o laboratório local. A sessão dura até oito horas. Ao terminar, use **Bloquear**. Mudar de aba mantém a sessão aberta.
 
-Configure o cliente com o caminho absoluto de RoboVoice-MCP.exe como comando, sem argumentos e sem senha na configuração. Exemplo para um cliente que usa TOML, ajustando o diretório da extração.
+- Em **Desempenho**, acompanhe o ritmo da janela e salve uma referência. Em **Bancada**, execute o plano, verifique falhas individuais e exporte o relatório. **Integridade** compara arquivos com os hashes SHA-256 incluídos no pacote. O manifesto e `runtime/lock.json` ficam fora da lista. Essa comparação detecta divergências e não comprova a origem do ZIP.
+- **Sinal e filtros** oferece testes com sinais sintéticos. Em **Fala e escuta**, **Gravar microfone** exige ação local. A amostra fica em memória até o bloqueio. **Aplicar ao Estúdio** grava ajustes no perfil.
+- Em **Simular tablet**, escolha o perfil, inicie a simulação e use **Medir editor** para medir a animação da íris. Mantenha a janela visível. Compare FPS e o intervalo de quadros no percentil 95 entre rodadas do mesmo PC. Ao terminar, escolha **Encerrar simulação**.
+
+O simulador tenta limitar a afinidade de CPU e a memória residente do processo. O fator de CPU acrescenta uma espera proporcional ao tempo de preparação da interface. O espaço livre é virtual. A simulação pode pausar a janela até 50 vezes, por até 400 ms cada. Salve o trabalho antes de começar. Mesmo no perfil extremo, a GPU e o sistema operacional continuam sendo os do PC. Confirme a experiência no tablet real.
+
+## MCP local por stdio
+
+Marque **Permitir MCP local nesta sessão** ao entrar ou habilite **MCP local** no laboratório. Configure um cliente de confiança na mesma conta do Windows com o caminho absoluto do adaptador, sem senha nem argumentos.
 
 ~~~toml
 [mcp_servers.robovoice]
 command = 'C:\RoboVoice\RoboVoice-MCP.exe'
 ~~~
 
-O cliente e o app precisam estar na mesma conta do Windows. Use studio_status, studio_metrics, studio_probe e studio_benchmark para ler o estado e analisar sinais sintéticos. studio_run agenda testes e studio_configure ajusta os filtros do painel aberto. Comandos na fila expiram após 16 segundos. O microfone exige ação local. Fechar o painel sem bloquear encerra a sessão depois de cerca de 150 segundos sem atividade do painel.
+O adaptador usa uma conexão local autenticada em porta dinâmica. Proteja `%LOCALAPPDATA%\RoboVoice\bridge.json`, que contém o acesso temporário da sessão. Desative o MCP ou bloqueie o laboratório ao concluir.
 
-O monitor de quadros e memória representa a aba do painel. A seção Conexão local mostra a última abertura e digitação do Estúdio até o segundo quadro do navegador, além da ida e volta ao servidor local em cinco amostras. A ferramenta studio_metrics devolve os dados do Estúdio em studio e os do painel em metrics.
+Consulte `tools/list` para ver as 31 ferramentas e os limites dos parâmetros. Use `studio_status` e `studio_metrics` para consultar o estado, `studio_snapshot` antes de alterar filtros com `studio_configure` e `studio_restore` para recuperar a cópia. `studio_suite` executa uma bateria. Consulte `studio_command` com o identificador recebido para acompanhar trabalhos enfileirados. `studio_cancel` cancela itens pendentes.
 
-Use `tools/list` para consultar os 31 comandos e seus intervalos. `studio_snapshot` guarda os ajustes do painel e `studio_restore` recupera a cópia da sessão. `studio_suite` executa uma bateria. Para comandos agendados, consulte `studio_command` com o id recebido até a conclusão. `studio_cancel` cancela itens ainda na fila.
-
-Exemplo de argumentos para `studio_tablet` em um perfil restrito
+Para um teste restrito, envie estes argumentos a `studio_tablet`.
 
 ~~~json
-{"ramMB":512,"storageGB":8,"freeMB":32,"cores":1,"cpu":20,"width":800,"height":480,"colors":"rgb565","stallMs":160,"periodMs":1500}
+{"ramMB":512,"storageGB":8,"freeMB":32,"cores":1,"cpu":32,"width":480,"height":320,"colors":"washed","stallMs":400,"periodMs":1500}
 ~~~
 
-Espere `studio_tablet_status` informar a resolução em `observed`. Use `studio_render` com `{"field":"iris","frames":80}` e `studio_storage` com `{"sizeMB":64}`. Feche com `studio_tablet_close`. O perfil é descartado ao encerrar.
+Confira os limites efetivos em `studio_tablet_status`, campo `observed`. Execute `studio_render` com `{"field":"iris","frames":100}` e `studio_storage` com `{"sizeMB":64}`. O segundo teste deve indicar espaço insuficiente. Finalize com `studio_tablet_close`.
 
-## Compilação
+## Compilação a partir dos fontes
 
-Na raiz dos fontes, use Windows x64 com Node 24, PowerShell 7.4+, Visual Studio com C++ e SDK do Windows, Rust MSVC e Cargo no PATH. Rode npm ci. No PowerShell, leia a senha sem mostrá-la e gere o ZIP.
+Na raiz do repositório, use **PowerShell 7.4 ou superior x64** (`pwsh`), Visual Studio ou Build Tools com MSVC C++ x64, Windows SDK, Rustup e Cargo no PATH. O build fixa a versão MSVC abaixo e vincula o runtime C/C++ estaticamente. Use uma sessão de terminal dedicada.
 
 ~~~powershell
-$env:RV_TEST_PASSWORD = Read-Host -MaskInput 'Senha do laboratório'
-try { node desktop/build.mjs } finally { Remove-Item Env:RV_TEST_PASSWORD }
+rustup toolchain install 1.100.1-x86_64-pc-windows-msvc
 ~~~
 
-O build guarda um verificador scrypt no pacote. Ele pode ser analisado por quem tem o arquivo. Use uma senha exclusiva e evite reutilizá-la em outros serviços. Para abrir direto no painel, execute RoboVoice.exe --tester.
+Se ainda não existe `desktop/lock.json`, crie o verificador uma vez. Escolha uma senha exclusiva de até 128 caracteres. O exemplo `create_lock` lê a entrada padrão e recusa sobrescrever um arquivo existente.
+
+~~~powershell
+Read-Host -MaskInput 'Senha do laboratório' |
+    cargo +1.100.1-x86_64-pc-windows-msvc run --locked --manifest-path desktop/Cargo.toml --example create_lock
+~~~
+
+O ZIP contém o verificador scrypt, que pode ser examinado por quem tiver o pacote. Não reutilize senhas pessoais. Mantenha o arquivo local fora do Git. Para usar um verificador já existente em outra pasta, passe `-Verifier` ao script.
+
+~~~powershell
+pwsh -NoProfile -File ./desktop/build-native.ps1
+~~~
+
+O script compila os binários, executa os testes do processador de áudio e produz `desktop/out/RoboVoice-Windows-x64.zip`. Os scripts JavaScript do painel web anterior não são necessários.
+
+## Verificação do pacote
+
+Use uma sessão nova de PowerShell 7.4+ x64, com uma voz do Windows, recursos de mídia e driver gráfico disponíveis. Na raiz dos fontes, extraia o ZIP em um diretório temporário novo. Informe a senha do pacote apenas no prompt protegido.
+
+~~~powershell
+$run = Join-Path $env:TEMP ("RoboVoice-" + [guid]::NewGuid())
+Expand-Archive -LiteralPath ./desktop/out/RoboVoice-Windows-x64.zip -DestinationPath $run
+$env:RV_TEST_PASSWORD = Read-Host -MaskInput 'Senha do laboratório'
+try {
+    ./desktop/verify-native.ps1 -Package "$run/RoboVoice" -Review "$run/revisao"
+} finally {
+    Remove-Item Env:RV_TEST_PASSWORD -ErrorAction SilentlyContinue
+}
+~~~
+
+`-Package` aponta para a pasta que contém o executável. `-Review` deve apontar para um diretório que ainda não existe. O script inicia a janela com `--verify`, isola o perfil em `LOCALAPPDATA`, confere autenticação, exportação WAV e MP3 e resposta local, e chama `test-native.ps1` para testar as 31 ferramentas MCP. O teste inclui três rodadas de 100 quadros da íris. Confira os tempos impressos e as capturas em `$run/revisao/RoboVoice/Native`. O roteiro não testa câmera, microfone físico nem provedores online. Revise e descarte os arquivos de teste quando não forem mais necessários.

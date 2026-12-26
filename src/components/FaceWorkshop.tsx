@@ -10,6 +10,7 @@ import { FACE_LIMITS, TINT_KEYS, type DetailKey, type Tint } from '../utils/face
 import { facePartTranslate } from '../utils/faceLayout';
 import { useFaceStageScale } from '../utils/useFaceStageScale';
 import { TabletFace } from './TabletFace';
+import { dialPreview, lensPreview } from './workshopPreview';
 import './FaceWorkshop.css';
 
 const groups = {
@@ -149,11 +150,27 @@ function Dial({ id, label, value, range: [min, max, initial], unit = '%', onValu
   const slider = useRef<HTMLInputElement>(null);
   const readout = useRef<HTMLInputElement>(null);
   const reset = useRef<HTMLButtonElement>(null);
+  const preview = useRef<ReturnType<typeof dialPreview>>(null);
+  const sync = useRef<number | undefined>(undefined);
+  const syncReadout = () => {
+    const input = readout.current;
+    if (input && slider.current && input.value !== slider.current.value) input.value = slider.current.value;
+  };
+  React.useLayoutEffect(() => () => {
+    window.clearTimeout(sync.current);
+    preview.current?.dispose();
+    preview.current = null;
+  }, []);
   // Keep native controls in sync without a React commit for each pointer sample.
   // A committed change (including undo and redo) always takes precedence.
   const display = (next: number) => {
+    preview.current?.paint(next);
     const text = String(next);
-    if (readout.current && readout.current.value !== text) readout.current.value = text;
+    // While the canvas shows the live value, avoid rebuilding Chrome's
+    // hidden number editor on every sample. Flush before keyboard focus.
+    window.clearTimeout(sync.current);
+    if (preview.current) sync.current = window.setTimeout(syncReadout, 160);
+    else if (readout.current && readout.current.value !== text) readout.current.value = text;
     if (slider.current) {
       if (slider.current.value !== text) slider.current.value = text;
       slider.current.setAttribute('aria-valuetext', text + unit);
@@ -161,7 +178,41 @@ function Dial({ id, label, value, range: [min, max, initial], unit = '%', onValu
     if (reset.current && reset.current.disabled !== (next === initial)) reset.current.disabled = next === initial;
   };
   React.useLayoutEffect(() => display(value), [value, unit]);
+  // A continuous range interaction belongs entirely to this dial. Handle its
+  // high-frequency samples here, keeping the final change event available to
+  // assistive technologies that send a change without preceding input events.
+  React.useLayoutEffect(() => {
+    const range = slider.current;
+    if (!range) return;
+    const slide = (event: Event) => {
+      if (event.type === 'input') event.stopPropagation();
+      else if (range.value === readout.current?.value && !preview.current) return;
+      const box = container.current;
+      if (box && !box.dataset.sliding) {
+        // Preserve wrapped labels on compact screens while isolating range layout.
+        box.style.height = box.getBoundingClientRect().height + 'px';
+        box.dataset.sliding = 'true';
+        if (readout.current && !matchMedia('(forced-colors: active)').matches) {
+          preview.current = dialPreview(box, range, readout.current, min, max);
+        }
+      }
+      const next = range.valueAsNumber;
+      display(next);
+      onValue(next);
+      if (event.type === 'change') finish();
+    };
+    range.addEventListener('input', slide);
+    range.addEventListener('change', slide);
+    return () => {
+      range.removeEventListener('input', slide);
+      range.removeEventListener('change', slide);
+    };
+  });
   const finish = () => {
+    window.clearTimeout(sync.current);
+    syncReadout();
+    preview.current?.dispose();
+    preview.current = null;
     if (container.current) {
       container.current.style.removeProperty('height');
       delete container.current.dataset.sliding;
@@ -217,17 +268,6 @@ function Dial({ id, label, value, range: [min, max, initial], unit = '%', onValu
         min={min}
         max={max}
         defaultValue={value}
-        onChange={(e) => {
-          const box = container.current;
-          if (box && !box.dataset.sliding) {
-            // Preserve wrapped labels on compact screens while isolating range layout.
-            box.style.height = box.getBoundingClientRect().height + 'px';
-            box.dataset.sliding = 'true';
-          }
-          const next = e.currentTarget.valueAsNumber;
-          display(next);
-          onValue(next);
-        }}
         onBlur={finish}
         onPointerUp={finish}
         onPointerCancel={finish}
@@ -266,12 +306,13 @@ export function FaceWorkshop({
   const scale = useFaceStageScale(stage, art, 1.38, true);
   const d = draft.details;
   const h = history.current;
-  const lenses = useRef<NodeListOf<HTMLElement> | null>(null);
+  const lenses = useRef<ReturnType<typeof lensPreview>>(null);
+  React.useLayoutEffect(() => () => {
+    lenses.current?.dispose();
+    lenses.current = null;
+  }, []);
   const end = () => {
-    lenses.current?.forEach((lens) => {
-      lens.style.removeProperty('scale');
-      lens.style.removeProperty('animation-play-state');
-    });
+    lenses.current?.dispose();
     lenses.current = null;
     h.field = undefined;
     setDraft(latest.current);
@@ -292,19 +333,15 @@ export function FaceWorkshop({
     const look = latest.current;
     const next = { ...look, details: { ...look.details, [field]: value } };
     const property = previewProperties[field];
-    if (property && h.field === field) {
-      // An inherited variable on the face would invalidate every SVG node.
-      // Override only the two moving parts until the final value is committed.
-      if (field === 'iris' && art.current) {
-        if (!lenses.current) {
-          lenses.current = art.current.querySelectorAll<HTMLElement>('.rv-pupil');
-          lenses.current.forEach((lens) => { lens.style.animationPlayState = 'paused'; });
-        }
-        const scale = String(value / 100);
-        lenses.current.forEach((lens) => { lens.style.scale = scale; });
+    if (h.field === field && art.current) {
+      lenses.current ??= lensPreview(art.current, field, next.details, look.glowIntensity);
+      if (lenses.current) {
+        lenses.current.paint(next.details);
         latest.current = next;
         return;
       }
+    }
+    if (property && h.field === field) {
       const face = art.current?.querySelector<HTMLElement>('.rv-tablet');
       if (face) {
         const css = field.endsWith('Tilt') ? value + 'deg' : field === 'pulseTime' ? value + 'ms' : String(value / 100);

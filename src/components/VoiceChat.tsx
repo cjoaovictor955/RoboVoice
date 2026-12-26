@@ -256,6 +256,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   // O gesto de apresentação nunca deve ler uma conversa restaurada de outro visitante.
   const [sessionReply, setSessionReply] = useState('');
   const textInputRef = useRef<HTMLInputElement>(null);
+  const [stepsLoaded, setStepsLoaded] = useState(false);
   const [voiceSettingsLoaded, setVoiceSettingsLoaded] = useState(false);
   const [stage, setStage] = useState<ConversationStage>('idle');
   const [error, setError] = useState('');
@@ -1458,11 +1459,12 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
           </div>
         </div>
 
-        <details className="group rounded-2xl border border-white/8 bg-white/[0.02]">
+        <details className="group rounded-2xl border border-white/8 bg-white/[0.02]"
+          onToggle={(event) => { if (event.currentTarget.open) setStepsLoaded(true); }}>
           <summary className="cursor-pointer list-none px-4 py-3 text-sm font-medium text-slate-300 marker:hidden">
             Como a conversa funciona <span className="ml-1 text-slate-400 group-open:hidden">· ver etapas</span><span className="ml-1 hidden text-slate-400 group-open:inline">· ocultar</span>
           </summary>
-          <div className="grid gap-3 border-t border-white/8 p-3 md:grid-cols-3">
+          {stepsLoaded && <div className="grid gap-3 border-t border-white/8 p-3 md:grid-cols-3">
           <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-3">
             <div className="mb-1 flex items-center gap-2 text-cyan-300"><AudioLines className="h-4 w-4" /><b className="text-xs">1. Entende sua voz</b></div>
             <p className="text-xs text-slate-400">{hasGroqKey ? `${GROQ_TRANSCRIPTION_MODELS.find((model) => model.id === transcriptionModel)?.name} em português` : browserRecognitionAvailable ? 'Reconhecimento do próprio navegador, sem chave' : 'Digitação disponível neste navegador'}</p>
@@ -1475,7 +1477,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
             <div className="mb-1 flex items-center gap-2 text-amber-300"><Volume2 className="h-4 w-4" /><b className="text-xs">3. Responde falando</b></div>
             <p className="text-xs text-slate-400">{voiceOutputReady ? voiceOutputName : `${voiceOutputName} · requer configuração`}</p>
           </div>
-          </div>
+          </div>}
         </details>
 
         {(!hasSelectedProviderKey || !canStartVoiceTurn) && (
