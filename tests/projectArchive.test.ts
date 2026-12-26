@@ -20,6 +20,10 @@ test('o ZIP inclui os códigos necessários e exclui segredos e dependências', 
   assert.ok(paths.includes('INICIAR_ROBOVOICE.sh'));
   assert.ok(paths.includes('COMPARTILHAR_NA_REDE.cmd'));
   assert.ok(paths.includes('PORTABILIDADE.md'));
+  for (const required of ['GUIA.md', 'SECURITY.md', 'CHANGELOG.md', 'CONTRIBUTING.md',
+    'desktop/native/robovoice.ico', 'public/robovoice-icon-192.png']) {
+    assert.ok(paths.includes(required), required);
+  }
   assert.ok(paths.includes('scripts/buildPortable.mjs'));
   assert.ok(paths.includes('scripts/share.mjs'));
   assert.ok(paths.includes('public/manifest.webmanifest'));

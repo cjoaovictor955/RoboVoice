@@ -316,7 +316,7 @@ export const AssistantSettings: React.FC<AssistantSettingsProps> = ({
           <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
             <span className="flex items-start gap-2">
               <Camera className="mt-0.5 h-5 w-5 shrink-0 text-fuchsia-300" />
-              <span><b className="block text-sm text-slate-200">Tirar foto sob pedido</b><span className="text-sm leading-relaxed text-slate-400">Captura automática após a permissão do navegador{!cameraAvailable ? '; câmera indisponível neste navegador.' : modelSupportsVision ? '; este modelo também pode analisar a imagem.' : '; este modelo confirma a captura, mas não enxerga a imagem.'}</span></span>
+              <span><b className="block text-sm text-slate-200">Tirar foto sob pedido</b><span className="text-sm leading-relaxed text-slate-400">{!cameraAvailable ? 'Câmera indisponível neste navegador.' : modelSupportsVision ? 'Confirme cada foto e decida separadamente se deseja enviá-la para análise.' : 'Confirme cada foto. Este modelo não recebe a imagem.'} A opção fica desligada ao reabrir a página.</span></span>
             </span>
             <input type="checkbox" checked={preferences.enableCamera} onChange={(event) => patchPreferences({ enableCamera: event.target.checked, ...(!event.target.checked ? { autoSavePhotos: false } : {}) })} disabled={disabled || !cameraAvailable} className="mt-0.5 h-5 w-5 shrink-0 accent-fuchsia-500 disabled:opacity-40" />
           </label>

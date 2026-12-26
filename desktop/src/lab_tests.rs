@@ -297,6 +297,7 @@ fn integrity_reports_counts_only() {
     for name in [
         "RoboVoice.exe",
         "RoboVoice-MCP.exe",
+        "RoboVoice-Admin.exe",
         "runtime/rvdsp.dll",
         "runtime/rvtool.exe",
     ] {
@@ -307,15 +308,19 @@ fn integrity_reports_counts_only() {
         fs::write(root.0.join("runtime/integrity.json"), inventory.to_string()).unwrap()
     };
     save(&inventory);
-    fs::write(root.0.join("runtime/lock.json"), b"excluded fixture").unwrap();
     assert_eq!(run(&mut lab, "studio_integrity", json!({}))["ok"], true);
+    fs::write(root.0.join("runtime/lock.json"), b"old fixture").unwrap();
+    assert_eq!(
+        run(&mut lab, "studio_integrity", json!({}))["unexpected"],
+        1
+    );
     fs::write(root.0.join("RoboVoice.exe"), b"changed").unwrap();
     fs::write(root.0.join("extra.txt"), b"unexpected").unwrap();
     fs::remove_file(root.0.join("runtime/rvdsp.dll")).unwrap();
     let result = run(&mut lab, "studio_integrity", json!({}));
     assert_eq!(
         result,
-        json!({"ok":false,"expected":4,"checked":3,"missing":1,"changed":1,"unexpected":1,"invalid":0})
+        json!({"ok":false,"expected":5,"checked":4,"missing":1,"changed":1,"unexpected":2,"invalid":0})
     );
     for path in [
         "../extra",

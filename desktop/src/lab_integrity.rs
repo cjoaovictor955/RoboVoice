@@ -72,7 +72,7 @@ fn scan(
             count.invalid += 1;
             continue;
         }
-        if name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(LOCK) {
+        if name.eq_ignore_ascii_case(MANIFEST) {
             continue;
         }
         let Some(digest) = expected.remove(&name) else {
@@ -129,6 +129,7 @@ pub(super) fn verify(work: &Work) -> Measured<Value> {
         || [
             "RoboVoice.exe",
             "RoboVoice-MCP.exe",
+            "RoboVoice-Admin.exe",
             "runtime/rvtool.exe",
             "runtime/rvdsp.dll",
         ]

@@ -1,10 +1,10 @@
-# RoboVoice Studio 5.0.0 para Windows x64
+# RoboVoice Studio 5.0.1 para Windows x64
 
 Projeto do CEP Bairro da Juventude de Criciúma.
 
 ## Abrir e conversar
 
-Extraia **todo** o ZIP `RoboVoice-Windows-x64.zip`. Mantenha a pasta `runtime` ao lado de `RoboVoice.exe` e `RoboVoice-MCP.exe`. Abra **RoboVoice.exe**. A janela é nativa em Rust com egui. O processamento de áudio usa Rust e C++. O aplicativo dispensa navegador, Node.js e servidor web. Os recursos e dados do site, do Windows e do Android são independentes.
+Extraia **todo** o ZIP `RoboVoice-Windows-x64.zip`. Mantenha a pasta `runtime` ao lado de `RoboVoice.exe`, `RoboVoice-Admin.exe` e `RoboVoice-MCP.exe`. Abra **RoboVoice.exe**. A janela é nativa em Rust com egui. O processamento de áudio usa Rust e C++. O aplicativo dispensa navegador, Node.js e servidor web. Os recursos e dados do site, do Windows e do Android são independentes.
 
 1. Abra **Conversa** e digite “Quem é você?” para experimentar a demonstração local. A escuta e a leitura das respostas usam o Windows nessa modalidade. As vozes e o ditado dependem dos pacotes instalados. Sem ditado livre, o reconhecimento local pode ficar restrito a frases do CEP.
 2. Em ambiente barulhento, deixe **Parar no silêncio** e **Retomar escuta após resposta** desmarcados. Use **Ouvir** e depois **Parar e enviar**. Para descartar o áudio, escolha **Cancelar** antes do envio.
@@ -19,9 +19,17 @@ Extraia **todo** o ZIP `RoboVoice-Windows-x64.zip`. Mantenha a pasta `runtime` a
 
 ## Modo teste
 
-Abra **Modo teste** ou execute `RoboVoice.exe --tester` e digite a senha definida por quem montou o pacote. Ela protege o laboratório local. A sessão dura até oito horas. Ao terminar, use **Bloquear**. Mudar de aba mantém a sessão aberta.
+O Modo Teste está no ZIP público. Não há senha padrão. A conversa e o Estúdio funcionam sem configurar o laboratório.
 
-- Em **Desempenho**, acompanhe o ritmo da janela e salve uma referência. Em **Bancada**, execute o plano, verifique falhas individuais e exporte o relatório. **Integridade** compara arquivos com os hashes SHA-256 incluídos no pacote. O manifesto e `runtime/lock.json` ficam fora da lista. Essa comparação detecta divergências e não comprova a origem do ZIP.
+1. Extraia o ZIP novo em uma pasta separada e confira sua origem. Use o botão direito em **RoboVoice-Admin.exe** e escolha **Executar como administrador**.
+2. Confirme a autorização do Windows, escolha uma senha exclusiva de 12 a 128 caracteres e repita a senha. Clique em **Definir senha**. O administrador pode repetir o processo para trocar uma senha esquecida.
+3. Feche o configurador. Abra **RoboVoice.exe** normalmente e entre em **Modo teste** ou use `RoboVoice.exe --tester`. Digite a senha escolhida. Marque a opção do MCP apenas se precisar dela.
+
+O verificador scrypt fica no Registro da máquina em `HKLM\SOFTWARE\RoboVoice\Laboratorio`. Cada PC tem a própria senha. Ela permanece após atualizar o ZIP. A troca invalida as sessões abertas na próxima verificação do aplicativo. O antigo `runtime/lock.json` não é usado.
+
+A sessão termina após 15 minutos sem clique, toque ou tecla no painel ou ao completar oito horas. Consultas MCP e o uso de outras abas não renovam o prazo. O bloqueio encerra o MCP e descarta a referência de teste. Ao terminar, use **Bloquear**.
+
+- Em **Desempenho**, acompanhe o ritmo da janela e salve uma referência. Em **Bancada**, execute o plano, verifique falhas individuais e exporte o relatório. **Integridade** compara arquivos com os hashes SHA-256 incluídos no pacote. O próprio manifesto fica fora da lista. Essa comparação detecta divergências e não comprova a origem do ZIP.
 - **Sinal e filtros** oferece testes com sinais sintéticos. Em **Fala e escuta**, **Gravar microfone** exige ação local. A amostra fica em memória até o bloqueio. **Aplicar ao Estúdio** grava ajustes no perfil.
 - Em **Simular tablet**, escolha o perfil, inicie a simulação e use **Medir editor** para medir a animação da íris. Mantenha a janela visível. Compare FPS e o intervalo de quadros no percentil 95 entre rodadas do mesmo PC. Ao terminar, escolha **Encerrar simulação**.
 
@@ -56,24 +64,19 @@ Na raiz do repositório, use **PowerShell 7.4 ou superior x64** (`pwsh`), Visual
 rustup toolchain install 1.100.1-x86_64-pc-windows-msvc
 ~~~
 
-Se ainda não existe `desktop/lock.json`, crie o verificador uma vez. Escolha uma senha exclusiva de até 128 caracteres. O exemplo `create_lock` lê a entrada padrão e recusa sobrescrever um arquivo existente.
-
-~~~powershell
-Read-Host -MaskInput 'Senha do laboratório' |
-    cargo +1.100.1-x86_64-pc-windows-msvc run --locked --manifest-path desktop/Cargo.toml --example create_lock
-~~~
-
-O ZIP contém o verificador scrypt, que pode ser examinado por quem tiver o pacote. Não reutilize senhas pessoais. Mantenha o arquivo local fora do Git. Para usar um verificador já existente em outra pasta, passe `-Verifier` ao script.
+A compilação não requer senha. O administrador configura o acesso depois de extrair o pacote.
 
 ~~~powershell
 pwsh -NoProfile -File ./desktop/build-native.ps1
 ~~~
 
+O ícone da janela usa `public/robovoice-icon-192.png`. O compilador de recursos do Windows SDK incorpora `desktop/native/robovoice.ico` aos três executáveis, com dez tamanhos de 16 a 256 pixels derivados de `public/robovoice-icon-512.png`.
+
 O script compila os binários, executa os testes do processador de áudio e produz `desktop/out/RoboVoice-Windows-x64.zip`. Os scripts JavaScript do painel web anterior não são necessários.
 
 ## Verificação do pacote
 
-Use uma sessão nova de PowerShell 7.4+ x64, com uma voz do Windows, recursos de mídia e driver gráfico disponíveis. Na raiz dos fontes, extraia o ZIP em um diretório temporário novo. Informe a senha do pacote apenas no prompt protegido.
+Use uma sessão nova de PowerShell 7.4+ x64, com uma voz do Windows, recursos de mídia e driver gráfico disponíveis. Na raiz dos fontes, extraia o ZIP em um diretório temporário novo. Configure o laboratório no PC antes de testar. Informe a senha local apenas no prompt protegido.
 
 ~~~powershell
 $run = Join-Path $env:TEMP ("RoboVoice-" + [guid]::NewGuid())

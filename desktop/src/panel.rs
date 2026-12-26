@@ -13,23 +13,65 @@ pub fn number(v: &Value, k: &str) -> String {
         .map(|n| format!("{n:.1}"))
         .unwrap_or("—".into())
 }
+pub(super) struct Session {
+    opened: Instant,
+    last_input: Instant,
+    last_check: Instant,
+    access: Option<robovoice_pc::Access>,
+}
+
+impl Session {
+    fn new(now: Instant) -> Self {
+        Self {
+            opened: now,
+            last_input: now,
+            last_check: now,
+            access: None,
+        }
+    }
+
+    pub(super) fn revoked(&mut self, now: Instant) -> bool {
+        if now.saturating_duration_since(self.last_check) < Duration::from_secs(1) {
+            return false;
+        }
+        self.last_check = now;
+        self.access.is_none() || self.access != robovoice_pc::Access::current()
+    }
+
+    pub(super) fn expired(&mut self, now: Instant, panel_input: bool) -> bool {
+        if now.saturating_duration_since(self.opened) >= Duration::from_secs(8 * 3600)
+            || now.saturating_duration_since(self.last_input) >= Duration::from_secs(15 * 60)
+        {
+            return true;
+        }
+        if panel_input {
+            self.last_input = now;
+        }
+        false
+    }
+}
+
 impl App {
     pub fn login(&mut self) {
         if self.next_try > Instant::now() {
             self.notice = "Aguarde antes de tentar novamente.".into();
             return;
         }
-        let ok = auth(&self.password);
+        let access =
+            robovoice_pc::Access::current().filter(|record| record.accepts(&self.password));
         self.password.clear();
-        if !ok {
+        if access.is_none() {
             self.failures += 1;
-            self.notice = "Senha inválida ou verificador ausente.".into();
+            self.notice = "Senha incorreta ou ainda não configurada.".into();
             self.next_try =
                 Instant::now() + Duration::from_millis(500 * (self.failures as u64).min(20));
             return;
         }
         self.failures = 0;
-        self.unlocked = Some(Instant::now());
+        self.unlocked = Some(Session {
+            access,
+            ..Session::new(Instant::now())
+        });
         self.notice = "Laboratório desbloqueado".into();
         if self.allow_mcp {
             let r = self.lab.enable_mcp();
@@ -44,6 +86,7 @@ impl App {
         self.lab = Lab::new();
         self.sim = Default::default();
         self.sample.clear();
+        self.baseline = Value::Null;
         self.unlocked = None;
         self.allow_mcp = false;
         self.password.clear();
@@ -107,6 +150,8 @@ impl App {
                     ui.set_min_width(360.);
                     ui.colored_label(GREEN, "ROBOVOICE    /    WINDOWS");
                     ui.heading("Modo teste");
+                    small(ui, "Bloqueio após 15 min sem interação no painel.");
+                    small(ui, "Para definir ou trocar a senha, execute RoboVoice-Admin.exe como administrador.");
                     small(ui, "Senha do laboratório");
                     let r = ui.add(
                         TextEdit::singleline(&mut self.password)
@@ -399,5 +444,28 @@ impl App {
                     .color(CYAN),
             );
         }
+    }
+}
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn idle_or_late_input_cannot_reopen_session() {
+        let start = Instant::now();
+        let mut session = Session::new(start);
+        assert!(!session.expired(start + Duration::from_secs(899), false));
+        assert!(session.expired(start + Duration::from_secs(900), true));
+        assert!(session.expired(start + Duration::from_secs(901), false));
+    }
+
+    #[test]
+    fn panel_input_renews_idle_time_only() {
+        let start = Instant::now();
+        let mut session = Session::new(start);
+        for minutes in (10..480).step_by(10) {
+            assert!(!session.expired(start + Duration::from_secs(minutes * 60), true));
+        }
+        assert!(session.expired(start + Duration::from_secs(480 * 60), true));
     }
 }

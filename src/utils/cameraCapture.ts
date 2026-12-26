@@ -138,3 +138,28 @@ export async function captureCameraPhoto(params: {
     stream?.getTracks().forEach((track) => track.stop());
   }
 }
+
+export async function requestCameraPhoto(
+  options: {
+    enabled: boolean;
+    facingMode: 'user' | 'environment';
+    signal: AbortSignal;
+    save: boolean;
+    visionProvider?: string;
+  },
+  confirmAction: (message: string) => boolean,
+  capture: typeof captureCameraPhoto = captureCameraPhoto,
+): Promise<{ photo: CapturedCameraPhoto; send: boolean } | null> {
+  const { enabled, facingMode, signal, save, visionProvider } = options;
+  if (!enabled || signal.aborted) return null;
+  const camera = facingMode === 'user' ? 'frontal' : 'traseira';
+  const saving = save ? ' Uma cópia será salva neste dispositivo.' : '';
+  if (!confirmAction(`Tirar uma foto agora com a câmera ${camera}?${saving}`) || signal.aborted) return null;
+
+  const photo = await capture({ facingMode, signal });
+  if (signal.aborted) return null;
+  const send = Boolean(visionProvider && confirmAction(
+    `Enviar esta foto para análise por ${visionProvider}? Cancele para manter a imagem apenas neste dispositivo.`,
+  ));
+  return signal.aborted ? null : { photo, send };
+}

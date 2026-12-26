@@ -82,7 +82,7 @@ import {
 import {
   CapturedCameraPhoto,
   ConversationToolActivity,
-  captureCameraPhoto,
+  requestCameraPhoto,
   downloadCameraPhoto,
 } from '../utils/cameraCapture';
 import { AssistantSettings, CredentialVaultActions } from './AssistantSettings';
@@ -1051,6 +1051,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
         signal: operation.controller.signal,
       });
       let finalReply = '';
+      let photoRequested = false;
 
       for (let requestIndex = 0; requestIndex <= AI_MAX_TOOL_ROUNDS; requestIndex += 1) {
         const result = await requestReply(toolHistory);
@@ -1067,6 +1068,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
         for (const toolCall of result.toolCalls) {
           if (!operationIsCurrent(operation.id)) return;
           if (toolCall.name === 'web_search') {
+            if (!assistantPreferences.enableWebSearch) throw new Error('A pesquisa na web está desativada.');
             const query = typeof toolCall.arguments.query === 'string' ? toolCall.arguments.query.trim() : cleanText;
             const existingSearch = searchResultsByQuery.get(query);
             if (existingSearch !== undefined) {
@@ -1109,11 +1111,21 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
               });
             }
           } else if (toolCall.name === 'take_photo') {
+            if (photoRequested) throw new Error('Só é permitida uma solicitação de foto por pergunta.');
+            photoRequested = true;
             updateToolActivity({ kind: 'capturing-photo' });
             try {
               const facingMode = toolCall.arguments.facing_mode === 'environment' ? 'environment' : 'user';
-              const photo = await captureCameraPhoto({ facingMode, signal: operation.controller.signal });
+              const choice = await requestCameraPhoto({
+                enabled: assistantPreferences.enableCamera && cameraAvailable,
+                facingMode,
+                signal: operation.controller.signal,
+                save: assistantPreferences.autoSavePhotos,
+                visionProvider: providerModel?.supportsVision ? effectiveProvider.shortName : undefined,
+              }, message => !document.hidden && window.confirm(message));
               if (!operationIsCurrent(operation.id)) return;
+              if (!choice) throw new Error('Captura não autorizada.');
+              const { photo, send } = choice;
               setCapturedPhotos((current) => [...current, photo].slice(-6));
               onPhotoCaptured?.(photo);
               updateToolActivity({ kind: 'photo-captured', photoId: photo.id });
@@ -1122,7 +1134,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                 callId: toolCall.id,
                 name: toolCall.name,
                 content: `Foto capturada com sucesso em ${photo.width} por ${photo.height} pixels.`,
-                ...(providerModel?.supportsVision ? { imageDataUrl: photo.dataUrl } : {}),
+                ...(send ? { imageDataUrl: photo.dataUrl } : {}),
               });
             } catch (toolError) {
               if (operation.controller.signal.aborted) throw toolError;

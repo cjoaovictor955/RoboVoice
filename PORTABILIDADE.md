@@ -2,7 +2,7 @@
 
 No Windows x64, selecione **Baixar para PC**, extraia o ZIP e abra RoboVoice.exe. Consulte [Modo teste e MCP](desktop/README.md). O aplicativo Windows e o site no GitHub Pages oferecem o pacote de fontes da última versão publicada em GitHub Releases.
 
-O pacote baixado pelo botão **Baixar ZIP** é recompilado no momento do clique no servidor local e durante a publicação no site público. O nome contém a versão, a data, a hora e uma revisão do conteúdo.
+O botão **Baixar ZIP** do site público entrega o arquivo `RoboVoice-fontes.zip` da última versão no GitHub. No servidor local, o pacote é gerado no momento do pedido, com versão, data e revisão no nome.
 
 ## No robô
 
@@ -23,6 +23,8 @@ Esse arquivo único contém a interface completa, estilos e JavaScript. Funciona
 Limitação inevitável: IA em nuvem, Brave Search, transcrição, provedores externos de voz e algumas permissões de câmera precisam de um servidor em HTTPS. Chaves de API não são embutidas no HTML portátil.
 
 ## 2. Tablet usando um computador no mesmo Wi-Fi
+
+Use uma rede isolada, sem chaves de API no servidor ou no navegador. O compartilhamento expõe o serviço aos dispositivos da rede. Prefira o site público para demonstrações.
 
 No computador, execute `COMPARTILHAR_NA_REDE.cmd` e abra um dos endereços de rede exibidos, como `http://192.168.1.20:3000`. Use **QR Code** no topo e escaneie com o tablet conectado ao mesmo Wi-Fi.
 

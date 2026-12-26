@@ -125,13 +125,7 @@ fn profile_coordinates_and_invalid_ranges() {
     assert_eq!(loaded["parts"]["LeftEye"]["size"], 1.75);
     assert!(loaded["parts"]["Mouth"].is_null());
 }
-fn root() -> PathBuf {
-    env::current_exe()
-        .expect("Executável")
-        .parent()
-        .unwrap()
-        .into()
-}
+
 fn dir() -> PathBuf {
     PathBuf::from(env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
         .join("RoboVoice")
@@ -155,34 +149,7 @@ fn save(name: &str, v: &impl serde::Serialize) -> Result<(), String> {
         .and_then(|_| fs::rename(&temp, dir().join(name)))
         .map_err(|e| format!("Erro ao salvar {name} · {e}"))
 }
-fn auth(input: &str) -> bool {
-    use subtle::ConstantTimeEq;
-    let Ok(data) = fs::read(root().join("runtime/lock.json")) else {
-        return false;
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(&data) else {
-        return false;
-    };
-    let (Some(s), Some(d)) = (v["salt"].as_str(), v["digest"].as_str()) else {
-        return false;
-    };
-    if input.is_empty() || s.len() != 48 || d.len() != 64 {
-        return false;
-    }
-    let mut bytes = [0u8; 32];
-    if scrypt::scrypt(
-        input.as_bytes(),
-        s.as_bytes(),
-        &scrypt::Params::new(14, 8, 1, 32).unwrap(),
-        &mut bytes,
-    )
-    .is_err()
-    {
-        return false;
-    }
-    let encoded: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    bool::from(encoded.as_bytes().ct_eq(d.as_bytes()))
-}
+
 fn panel() -> Frame {
     Frame::new()
         .inner_margin(18)
@@ -248,7 +215,7 @@ struct App {
     discard: bool,
     sample: Vec<u8>,
     password: String,
-    unlocked: Option<Instant>,
+    unlocked: Option<panel::Session>,
     allow_mcp: bool,
     next_try: Instant,
     failures: u32,
@@ -1219,10 +1186,24 @@ impl eframe::App for App {
         let start = Instant::now();
         self.poll();
         self.encode_photo(ctx);
-        if self
-            .unlocked
-            .is_some_and(|t| t.elapsed() >= Duration::from_secs(8 * 3600))
-        {
+        if self.unlocked.as_mut().is_some_and(|session| {
+            if session.revoked(start) {
+                return true;
+            }
+            // Só a interação no painel renova a sessão. Consultas MCP não contam.
+            let panel_input = self.page == 7
+                && ctx.input(|input| {
+                    input.focused
+                        && input.events.iter().any(|event| {
+                            matches!(
+                                event,
+                                Event::PointerButton { pressed: true, .. }
+                                    | Event::Key { pressed: true, .. }
+                            )
+                        })
+                });
+            session.expired(start, panel_input)
+        }) {
             self.lock();
         }
         if self.unlocked.is_some() {
@@ -1266,7 +1247,13 @@ impl eframe::App for App {
                             ui.colored_label(GREEN, "MCP ativo");
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            small(ui, "CEP Bairro da Juventude   /   5.0.0");
+                            small(
+                                ui,
+                                concat!(
+                                    "CEP Bairro da Juventude   /   ",
+                                    env!("CARGO_PKG_VERSION")
+                                ),
+                            );
                         });
                     });
                 });
@@ -1334,8 +1321,12 @@ impl Drop for App {
     }
 }
 fn main() {
+    let icon =
+        eframe::icon_data::from_png_bytes(include_bytes!("../../public/robovoice-icon-192.png"))
+            .expect("O ícone incorporado ao RoboVoice deve ser um PNG válido");
     let opts = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
+            .with_icon(icon)
             .with_inner_size([1260., 780.])
             .with_min_inner_size([830., 540.]),
         ..Default::default()

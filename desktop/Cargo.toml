@@ -1,6 +1,6 @@
 [package]
 name = "robovoice-pc"
-version = "5.0.0"
+version = "5.0.1"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -13,6 +13,10 @@ path = "src/launcher.rs"
 name = "RoboVoice-MCP"
 path = "src/mcp.rs"
 
+[[bin]]
+name = "RoboVoice-Admin"
+path = "src/admin.rs"
+
 [dependencies]
 serde_json = "1.0.151"
 serde = "1"
@@ -23,7 +27,7 @@ base64 = "0.22"
 qrcode = {version="0.14", default-features=false}
 scrypt = {version="0.11", default-features=false}
 subtle = "2.6"
-windows-sys = {version="0.61", features=["Win32_Foundation","Win32_System_Threading","Win32_System_SystemInformation","Win32_System_ProcessStatus","Win32_System_Memory","Win32_Security_Cryptography","Win32_UI_WindowsAndMessaging","Win32_Storage_FileSystem"]}
+windows-sys = {version="0.61", features=["Win32_Foundation","Win32_System_Registry","Win32_UI_Shell","Win32_System_Threading","Win32_System_SystemInformation","Win32_System_ProcessStatus","Win32_System_Memory","Win32_Security_Cryptography","Win32_UI_WindowsAndMessaging","Win32_Storage_FileSystem"]}
 reqwest = {version="0.12",default-features=false,features=["blocking","json","multipart","native-tls"]}
 png = "0.18"
 

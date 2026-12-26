@@ -9,12 +9,16 @@ import type { Writable } from 'node:stream';
 const SOURCE_DIRECTORIES = [
   'src', 'server', 'tests', 'assets', 'scripts', 'public',
   'android/src', 'android/res', 'android/native', 'android/test',
-  'desktop/src', 'desktop/examples', 'desktop/panel', 'desktop/native', 'LICENSES',
+  'desktop/src', 'desktop/panel', 'desktop/native', 'LICENSES',
 ] as const;
 const SOURCE_ROOT_FILES = [
   '.env.example',
   '.gitignore',
   'README.md',
+  'GUIA.md',
+  'SECURITY.md',
+  'CONTRIBUTING.md',
+  'CHANGELOG.md',
   'LICENSE',
   'desktop/Cargo.toml',
   'desktop/Cargo.lock',
@@ -211,8 +215,8 @@ export async function writeProjectSourceZip(
     '',
     'APP ANDROID: public/robovoice-android.apk. Instale somente se confiar na origem.',
     'APRESENTAÇÃO PORTÁTIL: extraia o ZIP e abra ABRIR_ROBOVOICE.html.',
-    'VERSÃO COMPLETA NO COMPUTADOR: execute INICIAR_ROBOVOICE.cmd.',
-    'OUTRO DISPOSITIVO NO MESMO WI-FI: execute COMPARTILHAR_NA_REDE.cmd no computador.',
+    'SITE LOCAL: execute INICIAR_ROBOVOICE.cmd. Para o aplicativo Windows, consulte README.md.',
+    'REDE ISOLADA, SEM CHAVES DE API: execute COMPARTILHAR_NA_REDE.cmd no computador.',
     '',
   ].join('\n');
   const writeEntries = async () => {

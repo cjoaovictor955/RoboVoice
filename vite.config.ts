@@ -1,5 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'path';
 import { defineConfig } from 'vite';
@@ -37,6 +38,33 @@ export default defineConfig(({ mode }) => {
     // Only the Studio is a dev entry. The exported offline HTML already contains bundled code.
     optimizeDeps: { entries: ['index.html'] },
     plugins: [react(), tailwindcss(), {
+      name: 'robovoice-csp',
+      apply: 'build',
+      transformIndexHtml: {
+        order: 'post',
+        handler(html) {
+          // O HTML portátil incorpora os módulos no arquivo. O site usa arquivos externos.
+          if (portable) return html;
+          const startup = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+          const charset = '<meta charset="UTF-8" />';
+          if (!startup || !html.includes(charset)) throw new Error('Revise a política de segurança do index.html.');
+          const hash = createHash('sha256').update(startup.replace(/\r\n?/g, '\n')).digest('base64');
+          const policy = [
+            "default-src 'self'",
+            `script-src 'self' 'sha256-${hash}' 'wasm-unsafe-eval'`,
+            "worker-src 'self' blob:",
+            "connect-src 'self' blob: https://api.groq.com https://api.cerebras.ai https://openrouter.ai https://generativelanguage.googleapis.com",
+            "img-src 'self' data: blob:",
+            "media-src 'self' data: blob:",
+            "style-src 'self' 'unsafe-inline'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'self'",
+          ].join('; ');
+          return html.replace(charset, `${charset}\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`);
+        },
+      },
+    }, {
       name: 'robovoice-version',
       generateBundle() {
         if (!portable) this.emitFile({ type: 'asset', fileName: 'app-version.json', source: JSON.stringify(release) });

@@ -181,7 +181,7 @@ impl Lab {
                 "Não foi possível abrir o MCP. Verifique se já existe uma sessão ativa.".to_owned()
             })?,
         );
-        self.log("MCP local habilitado por até oito horas.");
+        self.log("MCP local ativo até o bloqueio do painel.");
         Ok(())
     }
 

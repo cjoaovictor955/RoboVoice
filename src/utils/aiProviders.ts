@@ -207,7 +207,7 @@ export function createDefaultAssistantPreferences(): AssistantPreferences {
     systemPrompt: DEFAULT_ASSISTANT_SYSTEM_PROMPT,
     knowledge: '',
     enableWebSearch: false,
-    enableCamera: true,
+    enableCamera: false,
     autoSavePhotos: false,
     autoSaveConversation: false,
   };
@@ -241,9 +241,14 @@ export function sanitizeAssistantPreferences(value: unknown): AssistantPreferenc
   };
 }
 
+// A autorização da câmera vale apenas enquanto a tela estiver aberta.
+function storedPreferences(value: unknown): AssistantPreferences {
+  return { ...sanitizeAssistantPreferences(value), enableCamera: false, autoSavePhotos: false };
+}
+
 export function loadAssistantPreferences(storage: Pick<Storage, 'getItem'>): AssistantPreferences {
   try {
-    return sanitizeAssistantPreferences(JSON.parse(storage.getItem(AI_ASSISTANT_PREFERENCES_KEY) || 'null'));
+    return storedPreferences(JSON.parse(storage.getItem(AI_ASSISTANT_PREFERENCES_KEY) || 'null'));
   } catch {
     return createDefaultAssistantPreferences();
   }
@@ -253,7 +258,7 @@ export function saveAssistantPreferences(
   storage: Pick<Storage, 'setItem'>,
   preferences: AssistantPreferences,
 ): void {
-  storage.setItem(AI_ASSISTANT_PREFERENCES_KEY, JSON.stringify(sanitizeAssistantPreferences(preferences)));
+  storage.setItem(AI_ASSISTANT_PREFERENCES_KEY, JSON.stringify(storedPreferences(preferences)));
 }
 
 export function normalizeAIChatMessages(value: unknown): AIChatMessage[] {
