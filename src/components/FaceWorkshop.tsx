@@ -7,7 +7,7 @@ import {
   type EditableFacePartTransform,
 } from '../utils/conversationAppearance';
 import { FACE_LIMITS, TINT_KEYS, type DetailKey, type Tint } from '../utils/faceDetails';
-import { facePartTranslate } from '../utils/faceLayout';
+import { positionedParts, positionStyle } from './positionPreview';
 import { useFaceStageScale } from '../utils/useFaceStageScale';
 import { TabletFace } from './TabletFace';
 import { dialPreview, lensPreview } from './workshopPreview';
@@ -110,10 +110,7 @@ export function TabletPreview({
   pose?: Pose;
 }) {
   const mouthId = useId();
-  const partProps = (id: EditableFacePartId) => {
-    const part = look.faceParts[id];
-    return { style: { translate: facePartTranslate(id, part), scale: part.scale } };
-  };
+  const partProps = (id: EditableFacePartId) => ({ style: positionStyle(id, look.faceParts) });
   return (
     <TabletFace
       profile={profile}
@@ -186,7 +183,7 @@ function Dial({ id, label, value, range: [min, max, initial], unit = '%', onValu
     if (!range) return;
     const slide = (event: Event) => {
       if (event.type === 'input') event.stopPropagation();
-      else if (range.value === readout.current?.value && !preview.current) return;
+      else if (range.value === readout.current?.value && !container.current?.dataset.sliding) return;
       const box = container.current;
       if (box && !box.dataset.sliding) {
         // Preserve wrapped labels on compact screens while isolating range layout.
@@ -318,7 +315,7 @@ export function FaceWorkshop({
     setDraft(latest.current);
   };
   // One continuous drag is one undo step, regardless of the browser's event rate.
-  function change(next: Look, field?: string) {
+  function remember(next: Look, field?: string) {
     if (!field || h.field !== field) {
       if (h.past.length >= 48) h.past.shift();
       h.past.push(latest.current);
@@ -326,6 +323,9 @@ export function FaceWorkshop({
     h.field = field;
     h.future.length = 0;
     latest.current = next;
+  }
+  function change(next: Look, field?: string) {
+    remember(next, field);
     setBefore(false);
     setDraft(next);
   }
@@ -360,14 +360,23 @@ export function FaceWorkshop({
     end();
     setBefore(false);
   }
-  function move(patch: Partial<EditableFacePartTransform>, field?: string) {
-    const faceParts = { ...draft.faceParts, [part]: { ...draft.faceParts[part], ...patch } };
-    const twin = pairs[part];
-    if (linked && twin) {
-      faceParts[twin] = { ...faceParts[twin], ...patch };
-      if (patch.x !== undefined) faceParts[twin].x = -patch.x;
-    }
-    change({ ...draft, faceParts }, field);
+  function move(patch: Partial<EditableFacePartTransform>, field?: 'x' | 'y' | 'scale') {
+    const look = latest.current;
+    const twin = linked ? pairs[part] : undefined;
+    const faceParts = positionedParts(look.faceParts, part, twin, patch);
+    const next = { ...look, faceParts };
+    const root = art.current;
+    if (!field || before || !root) return change(next, field);
+
+    // During a drag only the anchors move. Dial finishes the gesture with end(),
+    // which commits the same transforms to React, including any hidden parts.
+    remember(next, field);
+    const paint = (id: Part) => {
+      const anchor = root.querySelector<HTMLElement>(`[data-face-part="${id}"]`);
+      if (anchor) Object.assign(anchor.style, positionStyle(id, faceParts));
+    };
+    paint(part);
+    if (twin) paint(twin);
   }
   function tint(key: Tint, color?: string) {
     const colors = { ...d.colors };

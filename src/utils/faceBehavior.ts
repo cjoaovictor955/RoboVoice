@@ -1,3 +1,4 @@
+import { getBrowserAudioCore } from './browserAudioCore';
 export type AuraGesture = 'none' | 'greet' | 'confirm' | 'idea' | 'care';
 export type FaceMotionStyle = 'calm' | 'natural' | 'expressive';
 export type FaceGestureMode = 'contextual' | 'off';
@@ -21,9 +22,11 @@ const CAUTION_CUES = /\b(?:atencao|cuidado|alerta|importante|nao e seguro|nao po
 const CURIOUS_CUES = /\b(?:e se|por que|como podemos|vamos explorar|vale investigar|curiosidade)\b/u;
 const CARING_CUES = /\b(?:conte comigo|estou com voce|sinto muito|vai ficar tudo bem|posso te ajudar)\b/u;
 
-export function inferAuraGestureFromSpeech(value: string): AuraGesture {
+export function inferAuraGestureFromSpeech(value: string, core = getBrowserAudioCore()): AuraGesture {
   const speech = normalizeSpeech(value);
   if (!speech) return 'none';
+  const code = core?.speechContext(speech);
+  if (code != null) return (['none', 'greet', 'confirm', 'idea', 'care'] as const)[(code >>> 8) & 255];
   if (GREETING_CUES.test(speech)) return 'greet';
   if (CONFIRM_CUES.test(speech)) return 'confirm';
   if (IDEA_CUES.test(speech)) return 'idea';
@@ -31,9 +34,11 @@ export function inferAuraGestureFromSpeech(value: string): AuraGesture {
   return 'none';
 }
 
-export function inferAuraMoodFromSpeech(value: string): AuraSpeechMood | null {
+export function inferAuraMoodFromSpeech(value: string, core = getBrowserAudioCore()): AuraSpeechMood | null {
   const speech = normalizeSpeech(value);
   if (!speech) return null;
+  const code = core?.speechContext(speech);
+  if (code != null) return ([null, 'happy', 'confident', 'curious', 'caring', 'focused'] as const)[code >>> 16];
   if (CARING_CUES.test(speech)) return 'caring';
   if (CAUTION_CUES.test(speech)) return 'focused';
   if (IDEA_CUES.test(speech) || CURIOUS_CUES.test(speech)) return 'curious';

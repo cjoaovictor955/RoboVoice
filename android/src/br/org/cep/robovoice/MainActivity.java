@@ -350,7 +350,7 @@ public final class MainActivity extends Activity {
         CheckBox clear = check(box, "Apagar conversa ao salvar", false);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
-        AlertDialog panel = open(new AlertDialog.Builder(this).setTitle("Ajustes do robô")
+        AlertDialog panel = open(new AlertDialog.Builder(this).setTitle("Ajustes do robô · Experimental")
                 .setView(scroll).setNegativeButton("Cancelar", null).setPositiveButton("Salvar", null));
         panel.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String token = key.getText().toString().trim();

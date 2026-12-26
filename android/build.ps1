@@ -6,6 +6,7 @@ param(
     [string]$Llvm = "$env:ProgramFiles\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin",
     [string]$Rustc = "$HOME\.rustup\toolchains\1.100.1-x86_64-pc-windows-msvc\bin\rustc.exe",
     [Parameter(ParameterSetName='Release')][switch]$InitializeSigning,
+    [Parameter(ParameterSetName='Check', Mandatory)][switch]$CheckAndroid,
     [Parameter(ParameterSetName='Test', Mandatory)][switch]$TestNative
 )
 
@@ -51,9 +52,10 @@ function New-AndroidLibrary([string]$Abi, [string]$Target, [string]$ClangTarget)
         '--target', $Target, '-Cpanic=abort', '-Copt-level=z', '-Ccodegen-units=1',
         '-Crelocation-model=pic', '-o', "$work\voice.o"
     )
-    # At -Oz ARMv7 calls external division helpers even for constant divisors.
+    # Allow vectorization of the PCM16 min/max loop.
     Invoke-BuildTool "$Llvm\clang++.exe" @(
-        "--target=$ClangTarget", '-std=c++17', '-Os', '-Wall', '-Wextra', '-Werror',
+        "--target=$ClangTarget", '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
+        '-I', $work, '-I', "$work\headers", '-isystem', "$Jdk\include", '-ffp-contract=off',
         '-fPIC', '-ffreestanding', '-fno-exceptions', '-fno-rtti', '-ffunction-sections',
         '-c', "$PSScriptRoot\native\bridge.cpp", '-o', "$work\bridge.o"
     )
@@ -72,7 +74,7 @@ function New-AndroidLibrary([string]$Abi, [string]$Target, [string]$ClangTarget)
 function Test-NativeVoice {
     $source = "$PSScriptRoot\src\br\org\cep\robovoice"
     Invoke-BuildTool "$Jdk\bin\javac.exe" @(
-        '-encoding', 'UTF-8', '-d', $work, "$source\NativeVoice.java", "$source\LocalReply.java",
+        '-encoding', 'UTF-8', '-d', $work, '-h', $work, "$source\NativeVoice.java", "$source\LocalReply.java",
         "$source\SpeechEnvelope.java", "$PSScriptRoot\test\NativeVoiceTest.java", "$PSScriptRoot\test\VoiceComponentsTest.java",
         "$source\FaceMotion.java", "$source\FaceSetting.java", "$PSScriptRoot\test\FaceMotionTest.java"
     )
@@ -81,16 +83,17 @@ function Test-NativeVoice {
         '--target', 'x86_64-pc-windows-msvc', '-Cpanic=abort', '-Copt-level=z', '-o', "$work\voice.obj"
     )
     Invoke-BuildTool "$Llvm\clang++.exe" @(
-        '--target=x86_64-pc-windows-msvc', '-std=c++17', '-Os', '-ffreestanding', '-fno-exceptions',
+        '--target=x86_64-pc-windows-msvc', '-std=c++17', '-O2', '-ffreestanding', '-fno-exceptions',
+        '-I', $work, '-isystem', "$Jdk\include", '-ffp-contract=off', '-Wall', '-Wextra', '-Werror',
         '-fno-rtti', '-c', "$PSScriptRoot\native\bridge.cpp", '-o', "$work\bridge.obj"
     )
-    $exports = 'next', 'mouth', 'blink' | ForEach-Object { "/export:Java_br_org_cep_robovoice_NativeVoice_$_" }
+    $exports = 'next', 'mouth', 'blink', 'peakPcm16', 'pose', 'localIntent' | ForEach-Object { "/export:Java_br_org_cep_robovoice_NativeVoice_$_" }
     Invoke-BuildTool "$Llvm\lld-link.exe" (@(
         '/dll', '/noentry', '/nodefaultlib', "/out:$work\robovoice.dll", "$work\bridge.obj", "$work\voice.obj"
     ) + $exports)
     Invoke-BuildTool $java @('-Xcheck:jni', "-Djava.library.path=$work", '-cp', $work, 'br.org.cep.robovoice.NativeVoiceTest')
-    Invoke-BuildTool $java @('-cp', $work, 'br.org.cep.robovoice.VoiceComponentsTest')
-    Invoke-BuildTool $java @('-cp', $work, 'br.org.cep.robovoice.FaceMotionTest')
+    Invoke-BuildTool $java @('-Xcheck:jni', "-Djava.library.path=$work", '-cp', $work, 'br.org.cep.robovoice.VoiceComponentsTest')
+    Invoke-BuildTool $java @('-Xcheck:jni', "-Djava.library.path=$work", '-cp', $work, 'br.org.cep.robovoice.FaceMotionTest')
 }
 
 function New-SignedApk {
@@ -102,7 +105,7 @@ function New-SignedApk {
     }
     if ($InitializeSigning) {
         if (Test-Path -LiteralPath $keys) { throw 'Assinatura já inicializada. Preserve a chave existente.' }
-    } elseif (!(Test-Path -LiteralPath $store) -or !(Test-Path -LiteralPath $passwordFile)) {
+    } elseif (!$CheckAndroid -and (!(Test-Path -LiteralPath $store) -or !(Test-Path -LiteralPath $passwordFile))) {
         throw 'Chave ausente ou incompleta. Veja android/BUILD.md antes de iniciar uma nova assinatura.'
     }
 
@@ -151,6 +154,11 @@ function New-SignedApk {
         $zip.Dispose()
     }
     Invoke-BuildTool "$tools\zipalign.exe" @('-P', '16', '4', "$work\raw.apk", "$work\aligned.apk")
+    if ($CheckAndroid) {
+        Invoke-BuildTool "$tools\zipalign.exe" @('-c', '-P', '16', '4', "$work\aligned.apk")
+        Write-Host 'APK temporário compilado e alinhado sem assinatura.'
+        return
+    }
     if ($InitializeSigning) {
         $password = ConvertTo-SecureString ([Convert]::ToBase64String(
             [Security.Cryptography.RandomNumberGenerator]::GetBytes(32))) -AsPlainText -Force
@@ -181,6 +189,17 @@ function New-SignedApk {
 
 $work = [IO.Directory]::CreateTempSubdirectory('RoboVoice-').FullName
 try {
+    # Use the JDK's JNI function table with freestanding types for Android
+    # and Win64. Its header includes stdio.h but uses no stdio declarations.
+    [IO.File]::WriteAllText("$work\stdio.h", '')
+    [IO.File]::WriteAllText("$work\jni_md.h", @'
+#define JNIEXPORT __attribute__((visibility("default")))
+#define JNIIMPORT
+#define JNICALL
+using jint = __INT32_TYPE__;
+using jlong = __INT64_TYPE__;
+using jbyte = signed char;
+'@)
     if ($TestNative) { Test-NativeVoice }
     else { New-SignedApk }
 } finally {

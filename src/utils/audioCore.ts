@@ -1,11 +1,16 @@
 interface AudioCoreExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   scratch_base(): number;
+  synth_pulse(params: number, output: number, length: number): void;
+  speech_context(input: number, length: number): number;
+  speech_segments(input: number, length: number, limit: number, output: number, capacity: number): number;
+  wav_step(state: number, bytes: number, len: number, op: number): number;
   encode_pcm16(input: number, output: number, frames: number, channels: number, clip: number): void;
   pcm_silence_edge(input: number, frames: number, channels: number, fromEnd: number): number;
   pcm_squared_sum(input: number, samples: number): number;
   pcm_gain_tail_squared_sum(input: number, samples: number, gain: number, tailSamples: number): number;
   pcm_crossfade(left: number, right: number, frames: number, channels: number): void;
+  speech_plan(input: number, spans: number, motion: number, length: number, rate: number, conversation: number): number;
   mic_energy(samples: number, length: number): number;
   voice_frame(samples: number, length: number, bins: number): number;
   phoneme_timing(input: number, codes: number, durations: number, length: number, totalMs: number): number;
@@ -36,6 +41,62 @@ export class AudioCore {
     return memory.buffer as ArrayBuffer;
   }
 
+  wavStep(state: Uint32Array, bytes: Uint8Array, op: number): number {
+    if (state.length !== 20 || bytes.length > 28) throw new RangeError('Estado de WAV inválido.');
+    const memory = this.scratch(state.byteLength + bytes.length);
+    const shared = new Uint32Array(memory, this.base, state.length);
+    const data = new Uint8Array(memory, this.base + state.byteLength, bytes.length);
+    shared.set(state);
+    data.set(bytes);
+    const status = this.engine.wav_step(this.base, data.byteOffset, data.length, op);
+    state.set(shared);
+    if (op === 4) bytes.set(data);
+    return status;
+  }
+
+  synthPulse(output: Float32Array, params: Float64Array): void {
+    if (params.length !== 8 || !output.length || output.length > 131_072) throw new RangeError('Pulso inválido.');
+    const memory = this.scratch(params.byteLength + output.byteLength);
+    new Float64Array(memory, this.base, 8).set(params);
+    this.engine.synth_pulse(this.base, this.base + 64, output.length);
+    output.set(new Float32Array(memory, this.base + 64, output.length));
+  }
+
+  private optionalMemory(bytes: number) {
+    try {
+      return this.scratch(bytes);
+    } catch (error) {
+      if (error instanceof RangeError) return null;
+      throw error;
+    }
+  }
+
+  speechContext(text: string): number | null {
+    if (text.length > 32_768) return null;
+    const memory = this.optionalMemory(text.length);
+    if (!memory) return null;
+    const dest = new Uint8Array(memory, this.base, text.length);
+    // Os padrões usam limites ASCII. Um marcador de separador é suficiente
+    // para cada unidade restante após normalizar o português.
+    for (let i = 0; i < text.length; i++) {
+      const unit = text.charCodeAt(i);
+      dest[i] = unit < 128 ? unit : 127;
+    }
+    return this.engine.speech_context(this.base, text.length);
+  }
+
+  segments(text: string, limit: number): Uint32Array | null {
+    if (text.length > 32_768 || !Number.isInteger(limit) || limit < 2) return null;
+    const capacity = Math.min(text.length, Math.ceil(text.length / limit) * 4 + 1);
+    const offset = this.base + Math.ceil(text.length / 2) * 4;
+    const memory = this.optionalMemory(offset - this.base + capacity * 4);
+    if (!memory) return null;
+    const input = new Uint16Array(memory, this.base, text.length);
+    for (let i = 0; i < text.length; i++) input[i] = text.charCodeAt(i);
+    const count = this.engine.speech_segments(this.base, text.length, limit, offset, capacity);
+    return count ? new Uint32Array(memory, offset, count).slice() : null;
+  }
+
   micEnergy(samples: Uint8Array): number {
     new Uint8Array(this.scratch(samples.length), this.base, samples.length).set(samples);
     return this.engine.mic_energy(this.base, samples.length) >>> 0;
@@ -46,6 +107,23 @@ export class AudioCore {
     input.set(samples);
     input.set(bins, samples.length);
     return this.engine.voice_frame(this.base, samples.length, bins.length) >>> 0;
+  }
+
+  speechPlan(text: string, rate: number, conversation: boolean) {
+    const length = text.length;
+    if (!length || length > 16_384 || !Number.isFinite(rate) || rate <= 0) return null;
+    const spanBytes = Math.ceil(length / 2) * 4;
+    const spans = this.base + spanBytes;
+    const motion = spans + spanBytes;
+    const memory = this.scratch(spanBytes * 2 + length * 4);
+    const input = new Uint16Array(memory, this.base, length);
+    for (let i = 0; i < length; i++) input[i] = text.charCodeAt(i);
+    const count = this.engine.speech_plan(this.base, spans, motion, length, rate, Number(conversation));
+    // A análise do microfone reutiliza o scratch antes de a próxima palavra ser falada.
+    return {
+      spans: new Uint32Array(memory, spans, count).slice(),
+      motion: new Uint32Array(memory, motion, length).slice(),
+    };
   }
 
   phonemeTiming(word: string, totalMs: number): { codes: Uint8Array; durations: Uint32Array } {

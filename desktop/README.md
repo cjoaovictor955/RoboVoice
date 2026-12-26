@@ -1,4 +1,4 @@
-# RoboVoice Studio 5.0.1 para Windows x64
+# RoboVoice Studio 5.1.0-experimental.1 para Windows x64
 
 Projeto do CEP Bairro da Juventude de Criciúma.
 
@@ -73,6 +73,28 @@ pwsh -NoProfile -File ./desktop/build-native.ps1
 O ícone da janela usa `public/robovoice-icon-192.png`. O compilador de recursos do Windows SDK incorpora `desktop/native/robovoice.ico` aos três executáveis, com dez tamanhos de 16 a 256 pixels derivados de `public/robovoice-icon-512.png`.
 
 O script compila os binários, executa os testes do processador de áudio e produz `desktop/out/RoboVoice-Windows-x64.zip`. Os scripts JavaScript do painel web anterior não são necessários.
+
+## Medição do desenho em CPU
+
+Em uma sessão de PowerShell na raiz dos fontes, execute o teste abaixo com a mesma configuração do build. Ele roda sem janela, senha ou privilégios administrativos e não altera o ZIP.
+
+~~~powershell
+$env:RUSTUP_TOOLCHAIN = '1.100.1-x86_64-pc-windows-msvc'
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$HOME=/build" + [char]31 + "-Ctarget-feature=+crt-static"
+cargo test --manifest-path desktop/Cargo.toml --release --locked --target x86_64-pc-windows-msvc --bin RoboVoice benchmark_face -- --ignored --nocapture
+~~~
+
+Cada cenário aquece por 300 quadros e mede 3.000, variando a íris de 50 a 115%. `tablet` usa o rosto em repouso com 640 × 360 e RGB565. `editor` usa AURA-7 falando em 800 × 480. `complete` acrescenta a carcaça e o fundo ao editor. `hidden` oculta a boca e as sobrancelhas do editor para isolar o custo das curvas.
+
+Compare a mediana (p50) e o percentil 95 (p95) em nanossegundos por quadro em pelo menos três execuções no mesmo PC. `paint` mede a preparação das formas e `tessellate` mede sua conversão em triângulos. Confira também `shapes`, o total de formas na amostra. A medição exclui a GPU, a espera pela tela, os limites de recursos e as pausas do simulador. Para medir o FPS na aplicação, use `studio_render` no laboratório.
+
+Para medir a rolagem de Perfis, mantenha o mesmo ambiente do teste acima e execute também o comando abaixo.
+
+~~~powershell
+cargo test --manifest-path desktop/Cargo.toml --release --locked --target x86_64-pc-windows-msvc --bin RoboVoice benchmark_profile_grid -- --ignored --nocapture
+~~~
+
+A grade mede 800 × 480, com seis perfis padrão e zero ou 50 personalizados. O teste faz 60 quadros de aquecimento e mede 600 por cenário. `grid` indica a preparação da grade, `tessellate` indica a conversão das formas em triângulos e `total` soma as duas etapas por quadro.
 
 ## Verificação do pacote
 

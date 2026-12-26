@@ -1,6 +1,7 @@
 import { AudioFilterType } from '../types';
 import { encodePcm16Js } from './audioCore';
 import { loadBrowserAudioCore } from './browserAudioCore';
+import { SYNTH_BLOCK, type SynthSettings } from './synthPulse';
 
 async function encodePcm16(channels: readonly Float32Array[], output: Uint8Array, clip: boolean) {
   const core = await loadBrowserAudioCore();
@@ -69,63 +70,59 @@ function writeString(view: DataView, offset: number, string: string) {
   }
 }
 
-/**
- * Converts an AudioBuffer to an MP3 Blob using lamejs
- */
+/** O LAME em C/WASM só é carregado no pedido de MP3. */
 export async function audioBufferToMp3Blob(buffer: AudioBuffer, kbps = 160): Promise<Blob> {
+  let worker: Worker | undefined;
   try {
-    // O codificador é grande e só é carregado quando o usuário pede MP3.
-    // @ts-ignore — lamejs não publica tipos oficiais.
-    const lamejs = await import('lamejs');
-    const channels = buffer.numberOfChannels;
-    const sampleRate = buffer.sampleRate;
-    const Mp3Encoder = (lamejs as any).Mp3Encoder || (lamejs as any).default?.Mp3Encoder;
+    if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined'
+      || buffer.numberOfChannels > 2) return audioBufferToWavBlob(buffer);
 
-    if (!Mp3Encoder) {
-      // Fallback to WAV if lamejs encoder cannot be initialized
-      return audioBufferToWavBlob(buffer);
-    }
-
-    const mp3encoder = new Mp3Encoder(channels, sampleRate, kbps);
-    const mp3Data: Uint8Array[] = [];
-
-    const left = buffer.getChannelData(0);
-    const right = channels > 1 ? buffer.getChannelData(1) : null;
-
-    // Convert Float32 to Int16
-    const sampleBlockSize = 1152;
-    const leftInt16 = new Int16Array(left.length);
-    const rightInt16 = right ? new Int16Array(right.length) : null;
-    await encodePcm16([left], new Uint8Array(leftInt16.buffer), false);
-    if (right && rightInt16) await encodePcm16([right], new Uint8Array(rightInt16.buffer), false);
-
-    for (let i = 0; i < leftInt16.length; i += sampleBlockSize) {
-      const leftChunk = leftInt16.subarray(i, i + sampleBlockSize);
-      let mp3buf: Uint8Array;
-      if (!rightInt16) {
-        mp3buf = mp3encoder.encodeBuffer(leftChunk);
-      } else {
-        const rightChunk = rightInt16.subarray(i, i + sampleBlockSize);
-        mp3buf = mp3encoder.encodeBuffer(leftChunk, rightChunk);
+    const { default: Mp3Worker } = await import('./mp3Worker?worker&inline');
+    const task = new Mp3Worker();
+    worker = task;
+    const settings = {
+      channels: buffer.numberOfChannels, frames: buffer.length,
+      sampleRate: buffer.sampleRate, bitrate: kbps,
+    };
+    const channels = Array.from({ length: settings.channels }, (_, i) => buffer.getChannelData(i));
+    return await new Promise<Blob>((resolve, reject) => {
+      let cursor = 0;
+      let timer: ReturnType<typeof setTimeout>;
+      function watch() {
+        clearTimeout(timer);
+        timer = setTimeout(() => reject(new Error('Tempo excedido no codificador MP3.')), 30_000);
       }
-      if (mp3buf.length > 0) {
-        mp3Data.push(new Uint8Array(mp3buf));
-      }
-    }
-
-    const mp3buf = mp3encoder.flush();
-    if (mp3buf.length > 0) {
-      mp3Data.push(new Uint8Array(mp3buf));
-    }
-
-    const blobParts = mp3Data.map((chunk) => chunk.buffer.slice(
-      chunk.byteOffset,
-      chunk.byteOffset + chunk.byteLength,
-    ) as ArrayBuffer);
-    return new Blob(blobParts, { type: 'audio/mp3' });
-  } catch (err) {
-    console.warn('MP3 encoding failed, returning WAV format fallback', err);
+      task.onerror = task.onmessageerror = () => {
+        clearTimeout(timer);
+        reject(new Error('Falha no processador MP3.'));
+      };
+      task.onmessage = ({ data }: MessageEvent<unknown>) => {
+        clearTimeout(timer);
+        if (data instanceof Blob && data.size && data.type === 'audio/mpeg') return resolve(data);
+        if (data !== 'ready') return reject(new Error('O codificador MP3 não concluiu a exportação.'));
+        try {
+          if (cursor === settings.frames) {
+            task.postMessage(null);
+          } else {
+            // No máximo 128 KiB de PCM estéreo em trânsito. O áudio original fica intacto.
+            const end = Math.min(cursor + 16_384, settings.frames);
+            const block = channels.map(channel => channel.slice(cursor, end));
+            task.postMessage(block, block.map(channel => channel.buffer));
+            cursor = end;
+          }
+          watch();
+        } catch (error) {
+          reject(error);
+        }
+      };
+      task.postMessage(settings);
+      watch();
+    });
+  } catch (error) {
+    console.warn('MP3 indisponível. Exportando WAV.', error);
     return audioBufferToWavBlob(buffer);
+  } finally {
+    worker?.terminate();
   }
 }
 
@@ -240,11 +237,51 @@ export async function applyAudioFilter(
   return await ctx.startRendering();
 }
 
+async function synthesizeInWorker(settings: SynthSettings): Promise<AudioBuffer> {
+  const [{ default: SynthWorker }, { AUDIO_CORE_BASE64 }] = await Promise.all([
+    import('./synthWorker?worker&inline'),
+    import('./audioCoreBinary'),
+  ]);
+  const worker = new SynthWorker();
+  try {
+    return await new Promise<AudioBuffer>((resolve, reject) => {
+      let buffer: AudioBuffer | undefined;
+      let cursor = 0;
+      let timer: ReturnType<typeof setTimeout>;
+      const fail = () => {
+        clearTimeout(timer);
+        reject(new Error('Falha na síntese de voz offline.'));
+      };
+      const watch = () => { timer = setTimeout(fail, 15_000); };
+      worker.onerror = worker.onmessageerror = fail;
+      worker.onmessage = ({ data }: MessageEvent<Float32Array<ArrayBuffer>>) => {
+        clearTimeout(timer);
+        if (!(data instanceof Float32Array) || !data.length || cursor + data.length > settings.frames) return fail();
+        try {
+          // A blocked worker should not allocate a second full recording before the fallback.
+          buffer ??= new AudioBuffer({ numberOfChannels: 1, length: settings.frames, sampleRate: 44_100 });
+          buffer.copyToChannel(data, 0, cursor);
+          cursor += data.length;
+          if (cursor === settings.frames) return resolve(buffer);
+          worker.postMessage(data.buffer, [data.buffer]);
+          watch();
+        } catch (error) {
+          reject(error);
+        }
+      };
+      worker.postMessage({ settings, binary: AUDIO_CORE_BASE64 });
+      watch();
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
 /**
  * Synthesizes a robotic speech audio buffer using formant synthesis
  * (Allows full audio export even when browser speech synthesis cannot be directly recorded by stream)
  */
-export function generateRoboticAudioBuffer(
+export async function generateRoboticAudioBuffer(
   text: string,
   pitch = 1.0,
   rate = 1.0,
@@ -256,15 +293,25 @@ export function generateRoboticAudioBuffer(
   const estimatedSeconds = Math.max(0.6, (words.length * 0.38 + text.length * 0.04) / Math.max(0.5, rate));
   const totalSamples = Math.floor(sampleRate * estimatedSeconds);
 
-  const ctx = new OfflineAudioContext(1, totalSamples, sampleRate);
-
   // Formant oscillator bank (F0 fundamental, F1 vowel formant, F2 clarity)
   const baseFreq = 120 * pitch;
 
   // Generate sequence of syllable pulses
   const numSyllables = Math.max(1, Math.round(text.length / 3));
   const syllableDuration = estimatedSeconds / numSyllables;
+  const period = syllableDuration * sampleRate;
+  if (numSyllables >= 24 && pitch >= 0.1 && pitch <= 3 && period > 1100 && period <= SYNTH_BLOCK
+      && typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined' && typeof AudioBuffer !== 'undefined') {
+    const buffer = await synthesizeInWorker({
+      frames: totalSamples, syllables: numSyllables, period, baseHz: baseFreq,
+    }).catch(error => {
+      console.warn('Síntese em Rust indisponível. Usando Web Audio.', error);
+      return null;
+    });
+    if (buffer) return applyAudioFilter(buffer, audioFilter);
+  }
 
+  const ctx = new OfflineAudioContext(1, totalSamples, sampleRate);
   for (let i = 0; i < numSyllables; i++) {
     const startTime = i * syllableDuration;
     const dur = syllableDuration * 0.82;

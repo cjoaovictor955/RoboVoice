@@ -7,7 +7,7 @@ import ZipStream from 'zip-stream';
 import type { Writable } from 'node:stream';
 
 const SOURCE_DIRECTORIES = [
-  'src', 'server', 'tests', 'assets', 'scripts', 'public',
+  'src', 'server', 'tests', 'assets', 'scripts', 'public', 'audio-core/src',
   'android/src', 'android/res', 'android/native', 'android/test',
   'desktop/src', 'desktop/panel', 'desktop/native', 'LICENSES',
 ] as const;
@@ -50,7 +50,6 @@ const SOURCE_ROOT_FILES = [
   'vite.config.ts',
   'audio-core/Cargo.toml',
   'audio-core/Cargo.lock',
-  'audio-core/src/lib.rs',
   'audio-core/audio-core.wasm',
   'android/AndroidManifest.xml',
   'android/build.ps1',

@@ -55,7 +55,7 @@ export const Navbar = memo(function Navbar({
           <RoboVoiceMark className="rv-brand-mark" />
           <div className="min-w-0">
             <span className="rv-brand-name">Robo<span>Voice</span></span>
-            <span className="rv-brand-edition">Studio</span>
+            <span className="rv-brand-edition">Experimental</span>
           </div>
         </div>
 

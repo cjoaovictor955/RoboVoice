@@ -21,7 +21,9 @@ test('o ZIP inclui os códigos necessários e exclui segredos e dependências', 
   assert.ok(paths.includes('COMPARTILHAR_NA_REDE.cmd'));
   assert.ok(paths.includes('PORTABILIDADE.md'));
   for (const required of ['GUIA.md', 'SECURITY.md', 'CHANGELOG.md', 'CONTRIBUTING.md',
-    'desktop/native/robovoice.ico', 'public/robovoice-icon-192.png']) {
+    'desktop/native/robovoice.ico', 'public/robovoice-icon-192.png',
+    'audio-core/audio-core.wasm', 'audio-core/src/lib.rs', 'audio-core/src/intent.rs',
+    'audio-core/src/segments.rs', 'audio-core/src/wav.rs', 'audio-core/src/synth.rs']) {
     assert.ok(paths.includes(required), required);
   }
   assert.ok(paths.includes('scripts/buildPortable.mjs'));

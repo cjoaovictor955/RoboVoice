@@ -2,7 +2,10 @@ import { isLoopbackHostname } from './voiceRuntime';
 
 export const PUBLIC_SITE_URL = 'https://cjoaovictor955.github.io/RoboVoice/';
 export const REPOSITORY = 'https://github.com/cjoaovictor955/RoboVoice';
-export const WINDOWS_URL = REPOSITORY + '/releases/latest/download/RoboVoice-Windows-x64.zip';
+const version = typeof __ROBOVOICE_VERSION__ === 'string' ? __ROBOVOICE_VERSION__ : '';
+export const RELEASE_FILES = REPOSITORY + (version.includes('-')
+  ? '/releases/download/v' + version + '/' : '/releases/latest/download/');
+export const WINDOWS_URL = RELEASE_FILES + 'RoboVoice-Windows-x64.zip';
 
 export function getSiteShareUrl(location: Pick<Location, 'protocol' | 'hostname' | 'origin'>): string {
   if (

@@ -16,11 +16,8 @@ import {
   AppTab,
 } from './types';
 import { PRESET_AVATARS, SAMPLE_TEXTS } from './utils/presets';
-import {
-  VISEME_TARGETS,
-  wordToVisemes,
-  TimedViseme,
-} from './utils/phonemeEngine';
+import { VISEME_TARGETS, blendVisemes } from './utils/phonemeEngine';
+import { createSpeechPlan } from './utils/speechPlan';
 import {
   playRobotBeep,
   generateRoboticAudioBuffer,
@@ -50,7 +47,7 @@ import {
   saveProjectToLocalDownloads,
 } from './utils/projectDownload';
 import type { ProjectDownloadStage } from './utils/projectDownload';
-import { REPOSITORY } from './utils/siteLinks';
+import { RELEASE_FILES } from './utils/siteLinks';
 import {
   createDefaultConversationAppearance,
   CONVERSATION_APPEARANCE_STORAGE_KEY,
@@ -594,21 +591,20 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
 
   // Dedicated AI Audio Controller instance with Web Audio Analyser
   const aiAudioControllerRef = useRef<AIAudioController>(new AIAudioController());
-  const speechTimelineRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fallbackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const webSpeechStartGuardRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const webSpeechEndGuardRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const speechStartRef = useRef<number>(0);
-  const conversationWordsRef = useRef<string[]>([]);
   const ttsOperationSequenceRef = useRef(0);
   const ttsAbortControllerRef = useRef<AbortController | null>(null);
   const handleSpeakRef = useRef<((script: string) => Promise<void>) | null>(null);
   const manualVisemeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearTimeline = useCallback(() => {
-    speechTimelineRef.current.forEach(clearTimeout);
-    speechTimelineRef.current = [];
+    if (speechTimerRef.current !== null) clearTimeout(speechTimerRef.current);
+    speechTimerRef.current = null;
   }, []);
 
   const clearFallbackTimer = useCallback(() => {
@@ -685,10 +681,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     }
   }, [activeProfile.defaultExpression]);
 
-  const handleConversationSpeechStart = useCallback((spokenText: string) => {
-    const words = spokenText.split(/\s+/u).filter(Boolean);
+  const handleConversationSpeechStart = useCallback((spokenText: string, words: string[]) => {
     setConversationUtterance(spokenText);
-    conversationWordsRef.current = words;
     setWordsList(words);
     setIsSynthesizing(false);
     setIsPaused(false);
@@ -713,7 +707,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   }, []);
 
   const handleConversationSpeechEnd = useCallback(() => {
-    conversationWordsRef.current = [];
     setConversationUtterance('');
     setIsSpeaking(false);
     setIsSynthesizing(false);
@@ -729,14 +722,14 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     return () => {
       ttsOperationSequenceRef.current += 1;
       ttsAbortControllerRef.current?.abort();
-      speechTimelineRef.current.forEach(clearTimeout);
+      clearTimeline();
       if (fallbackTimerRef.current !== null) clearInterval(fallbackTimerRef.current);
       clearWebSpeechGuards();
       if (manualVisemeTimerRef.current !== null) clearTimeout(manualVisemeTimerRef.current);
       aiAudioControllerRef.current.destroy();
       window.speechSynthesis?.cancel();
     };
-  }, []);
+  }, [clearTimeline, clearWebSpeechGuards]);
 
   // Sync profile settings when changing active profile
   const handleSelectProfile = useCallback((profile: AvatarProfile) => {
@@ -795,15 +788,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       const baseLerpSpeed = isSpeaking ? 0.28 : 0.18;
       const deltaMs = lastFrameAt === 0 ? 16.67 : Math.min(50, frameAt - lastFrameAt);
       const lerpSpeed = 1 - Math.pow(1 - baseLerpSpeed, deltaMs / 16.67);
-      const nextMorph: VisemeMorphTarget = {
-        openY: from.openY + (to.openY - from.openY) * lerpSpeed,
-        scaleX: from.scaleX + (to.scaleX - from.scaleX) * lerpSpeed,
-        roundness: from.roundness + (to.roundness - from.roundness) * lerpSpeed,
-        curve: from.curve + (to.curve - from.curve) * lerpSpeed,
-        teeth: from.teeth + (to.teeth - from.teeth) * lerpSpeed,
-        glowBoost: from.glowBoost + (to.glowBoost - from.glowBoost) * lerpSpeed,
-      };
-
+      const nextMorph = blendVisemes(from, to, lerpSpeed);
       const remainingDifference = Math.max(
         Math.abs(to.openY - nextMorph.openY),
         Math.abs(to.scaleX - nextMorph.scaleX),
@@ -869,9 +854,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       clearTimeout(manualVisemeTimerRef.current);
       manualVisemeTimerRef.current = null;
     }
-    const parsedWords = cleanText.split(/\s+/).filter(Boolean);
     setStudioUtterance(cleanText);
-    setWordsList(parsedWords);
     setActiveWordIndex(-1);
     setActiveWord('');
     setIsPaused(false);
@@ -906,6 +889,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
 
     // 1. External AI Engine (Groq / Azure / OpenAI / ElevenLabs)
     if (ttsEngine !== 'webspeech') {
+      const parsedWords = cleanText.split(/\s+/).filter(Boolean);
+      setWordsList(parsedWords);
       setIsSynthesizing(true);
       try {
         let audioBlob: Blob;
@@ -1106,54 +1091,52 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     utterance.rate = rate;
     utterance.volume = volume;
 
+    // A inicialização do WASM ocorre em paralelo com o início da voz.
+    let plan: ReturnType<typeof createSpeechPlan> | undefined;
+    const speechPlan = () => (plan ??= createSpeechPlan(cleanText, rate, 'studio'));
     let fallbackSuppressedUntil = 0;
     let webSpeechStarted = false;
     utterance.onboundary = (e: SpeechSynthesisEvent) => {
       if (!operationIsCurrent()) return;
       if (e.name === 'word') {
-        const charIdx = e.charIndex;
-        let currentIdx = 0;
-        let charCounter = 0;
-        for (let i = 0; i < parsedWords.length; i++) {
-          const w = parsedWords[i];
-          const wordPos = cleanText.indexOf(w, charCounter);
-          if (wordPos <= charIdx) {
-            currentIdx = i;
-            charCounter = wordPos + w.length;
-          } else {
-            break;
-          }
-        }
-
+        const timeline = speechPlan();
+        const currentIdx = Math.max(0, timeline.indexAt(e.charIndex));
         setActiveWordIndex(currentIdx);
-        const currentWordText = parsedWords[currentIdx] || '';
-        setActiveWord(currentWordText);
+        setActiveWord(timeline.words[currentIdx]);
 
         clearTimeline();
-        const estimatedWordDur = Math.max(160, Math.min(800, (currentWordText.length * 70) / rate));
-        fallbackSuppressedUntil = Date.now() + estimatedWordDur;
-        const visemeSequence = wordToVisemes(currentWordText, estimatedWordDur);
-
-        let accumulatedTime = 0;
-        visemeSequence.forEach((item: TimedViseme) => {
-          const timeout = setTimeout(() => {
-            if (!operationIsCurrent()) return;
-            setActiveViseme(item.viseme);
-            setAudioLevel(item.viseme === 'REST' ? 0.1 : 0.4 + Math.random() * 0.5);
-          }, accumulatedTime);
-          speechTimelineRef.current.push(timeout);
-          accumulatedTime += item.durationMs;
-        });
+        fallbackSuppressedUntil = Date.now() + timeline.duration(currentIdx);
+        const sequence = timeline.visemes(currentIdx);
+        let next = 0;
+        let dueAt = performance.now();
+        // Um temporizador por vez. Após uma pausa da CPU, pule movimentos vencidos.
+        const advance = () => {
+          speechTimerRef.current = null;
+          if (!operationIsCurrent() || window.speechSynthesis.paused) return;
+          const now = performance.now();
+          let item;
+          do {
+            item = sequence[next++];
+            dueAt += item.durationMs;
+          } while (next < sequence.length && dueAt <= now);
+          setActiveViseme(item.viseme);
+          setAudioLevel(item.viseme === 'REST' ? 0.1 : 0.4 + Math.random() * 0.5);
+          if (next < sequence.length) speechTimerRef.current = setTimeout(advance, dueAt - now);
+        };
+        advance();
       }
     };
 
     utterance.onstart = () => {
       if (!operationIsCurrent()) return;
       webSpeechStarted = true;
+      setWordsList(speechPlan().words);
       if (webSpeechStartGuardRef.current !== null) clearTimeout(webSpeechStartGuardRef.current);
       webSpeechStartGuardRef.current = null;
       webSpeechEndGuardRef.current = setTimeout(() => {
         if (!operationIsCurrent()) return;
+        clearTimeline();
+        clearFallbackTimer();
         window.speechSynthesis.cancel();
         setTtsError('A voz do navegador parou de responder. Escolha outra voz brasileira ou tente novamente.');
         setIsSpeaking(false);
@@ -1171,7 +1154,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
           clearFallbackTimer();
           return;
         }
-        if (Date.now() < fallbackSuppressedUntil) return;
+        if (window.speechSynthesis.paused || Date.now() < fallbackSuppressedUntil) return;
 
         const dynamicVisemes: VisemeType[] = ['AA', 'EE', 'OO', 'TH_SZ', 'FV', 'MBP'];
         setActiveViseme((previous) => {
@@ -1284,12 +1267,13 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       return;
     }
     if (typeof window !== 'undefined' && window.speechSynthesis) {
+      clearTimeline();
       window.speechSynthesis.pause();
       setIsPaused(true);
       setActiveViseme('REST');
       setAudioLevel(0);
     }
-  }, [ttsEngine]);
+  }, [clearTimeline, ttsEngine]);
 
   const handleResume = useCallback(async () => {
     if (ttsEngine !== 'webspeech') {
@@ -1371,7 +1355,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
 
   const portableFile = isPortableFileRuntime();
   const publishedZipHref = portableFile || isGitHubPages() || isDesktopApp()
-    ? REPOSITORY + '/releases/latest/download/RoboVoice-fontes.zip'
+    ? RELEASE_FILES + 'RoboVoice-fontes.zip'
     : hosted ? PROJECT_DOWNLOAD_PATH : null;
   const saveZipLocally = !publishedZipHref && canSaveProjectToLocalDownloads(window.location);
 

@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AudioCore } from '../src/utils/audioCore';
+import { readFileSync } from 'node:fs';
+import { wordToVisemes } from '../src/utils/phonemeEngine';
+import { createSpeechPlan } from '../src/utils/speechPlan';
+
+const core = new AudioCore(new WebAssembly.Module(readFileSync('audio-core/audio-core.wasm')));
+
+test('o plano Rust e a rota compatível preservam posições UTF-16, repetições e tempos', () => {
+  const spaces = '\u0009\n\r\u000b\f \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+  const samples = ['', '  ', 'ação ação\tAÇÃO!!! 👩🏽‍💻 \n olá... h HHH', 'amanhã CHUVA sh lh rr ss Kİ João mão? É!',
+    'A\u0085B\u200bC', [...spaces].map(space => 'Olá' + space).join(''), 'a'.repeat(4097)];
+  for (const text of samples) {
+    const words = Array.from(text.matchAll(/\S+/gu));
+    for (const source of ['studio', 'conversation'] as const) {
+      for (const rate of [0.6, 1, 1.33, 2]) {
+        for (const engine of [core, null]) {
+          const plan = createSpeechPlan(text, rate, source, engine);
+          assert.equal(plan.native, Boolean(engine && text.length));
+          assert.deepEqual(plan.words, words.map(w => w[0]));
+          for (const pos of [0, text.length, 1, Math.floor(text.length/2), -1, ...words.map(w => w.index)]) {
+            assert.equal(plan.indexAt(pos), words.filter(w => w.index <= pos).length - 1);
+          }
+          words.forEach((word, i) => {
+            const duration = source === 'studio' ? Math.max(160, Math.min(800, word[0].length * 70 / rate))
+              : Math.max(180, Math.min(680, word[0].length * 66 / rate));
+            assert.equal(plan.starts[i], word.index);
+            assert.equal(plan.duration(i), duration);
+            assert.deepEqual(plan.visemes(i), wordToVisemes(word[0], duration, null));
+          });
+        }
+      }
+    }
+  }
+});
+
+test('um plano sobrevive ao reuso e crescimento da memória de áudio', () => {
+  const plan = createSpeechPlan('Olá mundo!', 1, 'studio', core);
+  core.rms(new Uint8Array(500_000));
+  assert.deepEqual(plan.visemes(1), wordToVisemes('mundo!', 420, null));
+  const limit = createSpeechPlan('a '.repeat(8192), 1, 'conversation', core);
+  assert.equal(limit.indexAt(16383), 8191);
+  assert.equal(limit.native, true);
+  const long = createSpeechPlan('a '.repeat(8193), 1, 'studio', core);
+  assert.equal(long.native, false);
+  assert.equal(long.indexAt(16384), 8192);
+});
+test('o índice compatível continua disponível se a memória do WASM não puder crescer', () => {
+  class NoMemory extends AudioCore {
+    override speechPlan(): never { throw new RangeError('memória insuficiente'); }
+  }
+  const blocked = new NoMemory(new WebAssembly.Module(readFileSync('audio-core/audio-core.wasm')));
+  const plan = createSpeechPlan('Oi, oi!', 1, 'studio', blocked);
+  assert.equal(plan.native, false);
+  assert.equal(plan.indexAt(4), 1);
+  assert.deepEqual(plan.visemes(1), wordToVisemes('oi!', 210, null));
+});
+test('encontra o movimento na linha do tempo mesmo com retrocessos e saltos longos', () => {
+  const text = 'Olá! HHH CHUVA ' + 'ao'.repeat(8150);
+  for (const engine of [core, null]) {
+    const plan = createSpeechPlan(text, 1.25, 'conversation', engine);
+    for (let i = 0; i < plan.words.length; i++) {
+      const reference = wordToVisemes(plan.words[i], plan.duration(i), null);
+      for (const t of [0, 29, 48, 90, 429543, 170, 489000, 1000000, 4]) {
+        let end = 0;
+        const expected = reference.find(v => (end += v.durationMs) > t);
+        assert.equal(plan.visemeAt(i, t), expected?.viseme ?? 'REST');
+      }
+    }
+  }
+});

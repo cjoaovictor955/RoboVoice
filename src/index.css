@@ -220,7 +220,7 @@ html[data-rv-economy] [inert].min-h-screen * { animation-play-state:paused !impo
 .rv-brand-mark { width: 2.5rem; height: 2.5rem; flex: none; }
 .rv-brand-name { display: block; color: #f3f7ff; font-size: 1.125rem; font-weight: 750; line-height: 1; letter-spacing: -0.055em; }
 .rv-brand-name span { color: #b4dcfa; }
-.rv-brand-edition { display: block; margin-top: 0.3rem; color: #a3afc6; font-size: 0.57rem; font-weight: 700; line-height: 1; letter-spacing: 0.23em; text-transform: uppercase; }
+.rv-brand-edition { display: block; margin-top: 0.3rem; color: #ffd395; font-size: 0.57rem; font-weight: 700; line-height: 1; letter-spacing: 0.075em; text-transform: uppercase; }
 
 [data-workspace='studio'] { --rv-section-color: #91eaff; --rv-section-rgb: 96 206 242; }
 [data-workspace='chat'] { --rv-section-color: #9ff3d4; --rv-section-rgb: 87 219 174; }

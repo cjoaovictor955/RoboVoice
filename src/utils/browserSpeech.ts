@@ -1,3 +1,4 @@
+import { getBrowserAudioCore } from './browserAudioCore';
 export interface BrowserVoiceLike {
   voiceURI: string;
   name: string;
@@ -61,10 +62,16 @@ export function prepareTextForSpeech(text: string): string {
     .trim();
 }
 
-export function segmentSpeechText(text: string, maxChars = 520): SpeechSegment[] {
+export function segmentSpeechText(text: string, maxChars = 520, core = getBrowserAudioCore()): SpeechSegment[] {
   const cleanText = prepareTextForSpeech(text);
   if (!cleanText) return [];
   if (cleanText.length <= maxChars) return [{ text: cleanText, start: 0 }];
+
+  const native = core?.segments(cleanText, maxChars);
+  if (native) return Array.from(native, item => {
+    const start = item & 0xffff;
+    return { start, text: cleanText.slice(start, item >>> 16) };
+  });
 
   const segments: SpeechSegment[] = [];
   let cursor = 0;
@@ -92,6 +99,7 @@ export function segmentSpeechText(text: string, maxChars = 520): SpeechSegment[]
       if (sentenceBreak >= minimumUsefulBreak) end = cursor + sentenceBreak + 1;
       else if (softBreak >= minimumUsefulBreak) end = cursor + softBreak + 1;
       else if (wordBreak > 0) end = cursor + wordBreak;
+      else if (end > cursor + 1 && /[\uD800-\uDBFF]/u.test(cleanText[end - 1])) end--;
     }
 
     const segmentText = cleanText.slice(cursor, end).trim();

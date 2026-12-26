@@ -1,5 +1,30 @@
 #![cfg_attr(not(test), no_std)]
 
+#[path = "../../audio-core/src/intent.rs"]
+mod intent;
+
+/// Android uses the first byte of the shared classifier's result.
+///
+/// # Safety
+/// For positive lengths, a non-null text pointer must refer to a single
+/// readable allocation of at least len bytes, unmodified during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rv_intent(text: *const u8, len: i32) -> i32 {
+    if len == 0 {
+        return 0;
+    }
+    if len < 0 || text.is_null() {
+        return -1;
+    }
+    // SAFETY: JNI keeps the fresh byte array live until return. Its positive
+    // i32 byte count fits isize on every target and u8 needs only byte alignment.
+    let bytes = unsafe { core::slice::from_raw_parts(text, len as usize) };
+    if !bytes.is_ascii() {
+        return -1;
+    }
+    (intent::classify(bytes, 1) & 255) as i32
+}
+
 const IDLE: i32 = 0;
 const LISTENING: i32 = 1;
 const FINISHING: i32 = 2;
@@ -40,6 +65,25 @@ pub extern "C" fn rv_next(state: i32, event: i32, auto: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_intents_use_the_low_byte_and_preserve_precedence() {
+        let classify = |q: &[u8]| {
+            // SAFETY: q is borrowed read-only for the call and these fixtures fit in i32.
+            unsafe { rv_intent(q.as_ptr(), q.len() as i32) }
+        };
+        assert_eq!(classify(b""), 0);
+        assert_eq!(classify(b"oi seu nome"), 1);
+        assert_eq!(classify(b"horario do cep"), 2);
+        assert_eq!(classify(b"robotica e projeto"), 3);
+        assert_eq!(classify(b"o que e um robo"), 4);
+        assert_eq!(classify(b"como usar"), 5);
+        assert_eq!(classify(b"oi obrigado"), 6);
+        assert_eq!(classify(b"boa noite"), 7);
+        assert_eq!(classify(b"oito"), 0);
+        assert_eq!(classify(b"oi2"), 0);
+    }
+
     #[test]
     fn early_and_late_results_both_require_two_taps() {
         for (first, middle, second) in [(RESULT, WAITING, TAP), (TAP, FINISHING, RESULT)] {

@@ -1,12 +1,12 @@
-import { AudioCore, decodeAudioCore } from '../src/utils/audioCore';
-import { AUDIO_CORE_BASE64 } from '../src/utils/audioCoreBinary';
+import { readFileSync } from 'node:fs';
+import { AudioCore } from '../src/utils/audioCore';
 
 let core: AudioCore | null | undefined;
 
 export function getNodeAudioCore(): AudioCore | null {
   if (core === undefined) {
     try {
-      core = new AudioCore(new WebAssembly.Module(decodeAudioCore(AUDIO_CORE_BASE64)));
+      core = new AudioCore(new WebAssembly.Module(readFileSync('audio-core/audio-core.wasm')));
     } catch {
       core = null;
     }

@@ -3,12 +3,17 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { mergeWavBuffers } from '../server/groqTts';
 import { AudioCore, decodeAudioCore, encodePcm16Js } from '../src/utils/audioCore';
-import { AUDIO_CORE_BASE64 } from '../src/utils/audioCoreBinary';
+import { buildSync } from 'esbuild';
 import { audioBufferToWavBlob } from '../src/utils/audioExporter';
 import { wordToVisemes } from '../src/utils/phonemeEngine';
 import { analyseVoiceFrame, MicrophoneActivity, microphoneRms } from '../src/utils/voiceAnalysis';
 
-const bytes = decodeAudioCore(AUDIO_CORE_BASE64);
+// Compila a mesma importação de dados usada na web e a confronta com o WASM em disco.
+const bundle = buildSync({ entryPoints: ['src/utils/audioCoreBinary.ts'], bundle: true, write: false,
+  format: 'iife', globalName: 'binary', loader: { '.wasm': 'dataurl' } });
+const encoded = bundle.outputFiles[0].text.match(/;base64,([\w+/=]+)/u);
+assert.ok(encoded, 'O módulo da web deve incorporar o WebAssembly');
+const bytes = decodeAudioCore(encoded[1]);
 const core = new AudioCore(new WebAssembly.Module(bytes));
 
 function audioBuffer(channels: Float32Array[]): AudioBuffer {

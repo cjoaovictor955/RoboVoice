@@ -126,6 +126,63 @@ fn profile_coordinates_and_invalid_ranges() {
     assert!(loaded["parts"]["Mouth"].is_null());
 }
 
+#[test]
+fn scrolled_profiles_skip_hidden_faces_and_keep_actions() {
+    let ctx = Context::default();
+    let defaults = lab::config::defaults();
+    let look = preset(&defaults, 0);
+    let presets: [Value; PRESETS.len()] = std::array::from_fn(|i| preset(&defaults, i));
+    let mut custom = vec![look.clone(); 10];
+    custom[3]["name"] = json!("Salvo");
+    let frame = |events| {
+        let mut action = (None, None);
+        let output = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 240.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    ScrollArea::vertical()
+                        .vertical_scroll_offset(560.)
+                        .show(ui, |ui| {
+                            action = App::profile_grid(ui, &presets, &custom, &look, 0.);
+                        });
+                });
+            },
+        );
+        (action, output.shapes)
+    };
+    let (_, shapes) = frame(vec![]);
+    let click = |label: &str| {
+        let pos = shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("visible profile action");
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![Event::PointerMoved(pos), button(true), button(false)]).0
+    };
+    assert_eq!(click("Salvo"), (Some(custom[3].clone()), None));
+    assert_eq!(click("Excluir"), (None, Some(3)));
+    assert!(shapes.iter().any(|s| matches!(s.shape, Shape::Circle(_))));
+    assert!(
+        shapes
+            .iter()
+            .all(|s| !matches!(s.shape, Shape::Circle(_)) || s.clip_rect.is_positive())
+    );
+}
+
 fn dir() -> PathBuf {
     PathBuf::from(env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
         .join("RoboVoice")
@@ -191,6 +248,7 @@ struct App {
     mode: &'static str,
     look: Value,
     defaults: Value,
+    presets: Option<[Value; PRESETS.len()]>,
     custom: Vec<Value>,
     history: Vec<String>,
     favorites: std::collections::BTreeSet<String>,
@@ -281,6 +339,7 @@ impl App {
             notice: "Pronto".into(),
             mode: "Repouso",
             defaults,
+            presets: None,
             before: look.clone(),
             look,
             lab,
@@ -858,43 +917,57 @@ impl App {
  });
  });
     }
-    fn profiles(&mut self, ui: &mut Ui) {
-        ui.heading("Perfis");
-        small(ui, "Escolha um perfil para o Estúdio e a apresentação.");
+    fn profile_grid(
+        ui: &mut Ui,
+        presets: &[Value],
+        custom: &[Value],
+        look: &Value,
+        t: f32,
+    ) -> (Option<Value>, Option<usize>) {
         let mut load = None;
         let mut remove = None;
-        for base in (0..6 + self.custom.len()).step_by(3) {
+        let mut profiles = presets.iter().chain(custom).enumerate();
+        for _ in (0..presets.len() + custom.len()).step_by(3) {
             ui.columns(3, |c| {
-                for (i, ui) in c.iter_mut().enumerate() {
-                    let ix = base + i;
-                    if ix >= 6 + self.custom.len() {
-                        break;
-                    }
-                    let v = if ix < 6 {
-                        preset(&self.defaults, ix)
-                    } else {
-                        self.custom[ix - 6].clone()
-                    };
+                for (ui, (ix, v)) in c.iter_mut().zip(&mut profiles) {
                     panel().show(ui, |ui| {
-                        self.preview(ui, 120., &v, "Repouso");
+                        let (rect, _) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 120.), Sense::hover());
+                        paint(ui, rect, v, t, "Repouso", "");
                         ui.horizontal_wrapped(|ui| {
                             if ui
                                 .selectable_label(
-                                    self.look["name"] == v["name"],
+                                    look["name"] == v["name"],
                                     v["name"].as_str().unwrap_or("Perfil"),
                                 )
                                 .clicked()
                             {
-                                load = Some(v);
+                                load = Some(v.clone());
                             }
-                            if ix >= 6 && ui.button("Excluir").clicked() {
-                                remove = Some(ix - 6);
+                            if ix >= presets.len() && ui.button("Excluir").clicked() {
+                                remove = Some(ix - presets.len());
                             }
                         });
                     });
                 }
             });
         }
+        (load, remove)
+    }
+    fn profiles(&mut self, ui: &mut Ui) {
+        ui.heading("Perfis");
+        small(ui, "Escolha um perfil para o Estúdio e a apresentação.");
+        // Built-in profiles depend only on the fixed defaults, never on editor changes.
+        let presets = self
+            .presets
+            .get_or_insert_with(|| std::array::from_fn(|i| preset(&self.defaults, i)));
+        let (load, remove) = Self::profile_grid(
+            ui,
+            presets,
+            &self.custom,
+            &self.look,
+            self.start.elapsed().as_secs_f32(),
+        );
         if let Some(i) = remove {
             self.custom.remove(i);
             self.notify(save("perfis.json", &self.custom), "Perfil removido");
@@ -1326,6 +1399,7 @@ fn main() {
             .expect("O ícone incorporado ao RoboVoice deve ser um PNG válido");
     let opts = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
+            .with_title("RoboVoice Studio 5 · Experimental")
             .with_icon(icon)
             .with_inner_size([1260., 780.])
             .with_min_inner_size([830., 540.]),

@@ -63,9 +63,36 @@ public final class NativeVoiceTest {
         }
     }
 
+    private static void pcmRanges() {
+        byte[] pcm = new byte[8195];
+        expect("null array", -1, peakPcm16(null, 0, 0));
+        expect("negative offset", -1, peakPcm16(pcm, -1, 2));
+        expect("negative size", -1, peakPcm16(pcm, 0, -2));
+        expect("odd byte count", -1, peakPcm16(pcm, 0, 1));
+        expect("offset overflow", -1, peakPcm16(pcm, Integer.MAX_VALUE, 2));
+        expect("size overflow", -1, peakPcm16(pcm, 4, Integer.MAX_VALUE - 1));
+        expect("empty range", 0, peakPcm16(pcm, pcm.length, 0));
+        pcm[0] = (byte) 0x80;
+        pcm[8194] = (byte) 0x80;
+        pcm[8191] = (byte) 0xff;
+        pcm[8192] = 0x7f;
+        expect("odd offset across four regions", 32767, peakPcm16(pcm, 1, 8192));
+        pcm[2050] = (byte) 0x80;
+        expect("minimum signed sample", 32768, peakPcm16(pcm, 1, 8192));
+        java.util.Random random = new java.util.Random(117);
+        for (int length = 2; length <= 8192; length += 14) {
+            random.nextBytes(pcm);
+            int start = length % 3, peak = 0;
+            for (int i = start; i < start + length; i += 2)
+                peak = Math.max(peak, Math.abs(pcm[i + 1] * 256 + (pcm[i] & 255)));
+            expect("PCM16 reference", peak, peakPcm16(pcm, start, length));
+        }
+    }
+
     public static void main(String[] args) {
         turns();
         animation();
-        System.out.println("JNI OK: manual, continuous, cancellation, integer limits, animation");
+        pcmRanges();
+        System.out.println("JNI OK: manual, continuous, cancellation, integer limits, animation, PCM16");
     }
 }

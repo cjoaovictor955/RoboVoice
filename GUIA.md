@@ -20,7 +20,7 @@ O ensaio adicional `node scripts/stressTablet.cjs` usa a mesma prévia e executa
 
 **Medição da versão web** — após `npm.cmd run build`, inicie a prévia com `npm.cmd run preview -- --host 127.0.0.1 --port 48763 --strictPort`. Em outro terminal, com Chrome instalado e `playwright-core` disponível (ou `PLAYWRIGHT_CORE` apontando para sua pasta), execute `node scripts/measureStudio.cjs 12`, `node scripts/measureFace.cjs 6` e `node scripts/measureFace.cjs 6 --advanced`. Os scripts medem tempos de tela, trabalho da thread principal, DOM e memória JavaScript. O limite de heap não reproduz a RAM total, o microfone ou a GPU do Android. Para medir o aplicativo Windows, use **Modo teste → Simular tablet → Medir editor**.
 
-No tablet Android 6 ou superior, use [Baixar APK Android](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk?v=4.0.0). Se o aparelho pertence à instituição, siga as regras dela para instalar aplicativos. O mesmo APK assinado está em `public/robovoice-android.apk`. A interface abre diretamente no rosto e funciona sem o navegador. A compilação, os testes e a chave para futuras atualizações estão descritos em [android/BUILD.md](android/BUILD.md).
+No tablet Android 6 ou superior, use [Baixar APK Android experimental](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk?v=5.1.0-experimental.1). Se o aparelho pertence à instituição, siga as regras dela para instalar aplicativos. O mesmo APK assinado está em `public/robovoice-android.apk`. A interface abre diretamente no rosto e funciona sem o navegador. A compilação, os testes e a chave para futuras atualizações estão descritos em [android/BUILD.md](android/BUILD.md).
 
 O rosto leve usa íris com anéis segmentados, sobrancelhas discretas e um sorriso curto. Durante a escuta, as íris pulsam. Na fala, a abertura da boca acompanha a voz. Com a Aura em repouso, toque no rosto para ela olhar na direção do toque e piscar. O gesto usa só a posição do dedo. Segure para ouvir a última resposta desta sessão pela voz do aparelho. Antes da primeira pergunta, a Aura se apresenta para testar o som. A repetição não faz nova consulta ao modelo nem abre o microfone. Para repetir em modo contínuo, encerre a escuta primeiro. O recurso está no aplicativo e na apresentação web com o rosto leve.
 
@@ -200,9 +200,13 @@ O botão **Baixar ZIP** baixa os arquivos-fonte, iniciadores para Windows/macOS/
 
 ### Núcleo de áudio em Rust
 
-O núcleo em `audio-core/` calcula a intensidade do microfone, analisa o espectro para sincronizar a boca, classifica fonemas em português, prepara amostras PCM para WAV e MP3 e acelera as emendas de áudio do Groq. A geração do MP3 continua a cargo do codificador existente. O site e a versão portátil incluem o WebAssembly, carregado ao usar funções de voz.
+O núcleo em `audio-core/` calcula a intensidade do microfone, analisa o espectro, prepara PCM para WAV e processa emendas de áudio do Groq. Na voz do navegador, o Estúdio e a Conversa usam uma única chamada ao Rust por texto para indexar as palavras em UTF-16 e preparar os movimentos da boca. Se o WebAssembly ainda não estiver pronto, faltar memória linear ou o texto exceder 16.384 unidades UTF-16, o TypeScript mantém um índice próprio e calcula os movimentos sob demanda.
 
-Após alterar o código Rust, use Rust 1.91.1, instale o alvo com `rustup target add wasm32v1-none` e execute `npm run build:audio-core` para atualizar os dois artefatos entregues. Rode `npm test` para conferir a equivalência das saídas.
+A exportação de MP3 usa [LAME](https://lame.sourceforge.io/) em C compilado para WebAssembly pelo pacote [@audio/encode-mp3](https://github.com/audiojs/encode/tree/main/packages/encode-mp3). O navegador envia blocos de até 16.384 amostras por canal a um Web Worker. A próxima transferência aguarda a anterior terminar. O codificador usa os bytes locais incorporados, sem enviar o áudio para um serviço. Se o navegador não puder iniciar a codificação, o arquivo sai em WAV. Os avisos do codificador e das bibliotecas estão em [public/licenses/encode-mp3](public/licenses/encode-mp3) e no HTML portátil.
+
+Para comparar a busca e os tempos de movimento com Chrome e `playwright-core`, rode `node scripts/measureSpeech.cjs 32`. São quatro ciclos de aquecimento e vinte amostras alternadas por tamanho. A medição soma o processamento de eventos em um roteiro sintético, sem esperar a reprodução, sem voz externa e sem desenhar a interface. Para testar a exportação, compile com `npm.cmd run build` e rode `node scripts/testSpeechBrowser.cjs`. As duas verificações aceitam a variável `PLAYWRIGHT_CORE` apontando para a instalação local.
+
+Após alterar o código Rust, use Rust 1.91.1, instale o alvo com `rustup target add wasm32v1-none` e execute `npm run build:audio-core` para atualizar o arquivo único `audio-core/audio-core.wasm`. O Vite incorpora o mesmo binário na web e no HTML portátil. Inicie o servidor na raiz do projeto. Rode `npm test` para conferir a equivalência das saídas.
 
 ```powershell
 npm.cmd test
@@ -210,6 +214,49 @@ npm.cmd run lint
 npm.cmd run build
 npm.cmd start
 ```
+
+### Migração gradual para Rust e C++
+
+**O que experimentar na 5.1.0-experimental.1**
+
+No navegador, abra **Conversa**, digite “Oi, há vagas no CEP?” e confira se o robô encaminha a pergunta à equipe. Teste também “Como usar o microfone?”. Em **Estúdio**, exporte uma frase de pelo menos 100 caracteres e confirme a reprodução em MP3. Em **Perfis**, edite os olhos, a boca, a carcaça e a voz, salve e reabra o perfil. Para comparar com a estável, baixe o [pacote da 5.0.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1).
+
+| Módulo Rust | Uso |
+| --- | --- |
+| `intent.rs` | Escolhe a resposta local nos três clientes. Cada aplicativo conserva as frases e prioridades da sua interface. Na web também identifica o gesto e a expressão da fala. |
+| `segments.rs` e `lib.rs` | Identificam pausas e palavras em UTF-16 e calculam o fim de cada movimento. A web consulta o instante atual mesmo após uma pausa da CPU. |
+| `wav.rs` | Lê e valida os blocos RIFF, planeja cortes de silêncio, ganho e sobreposição no servidor. O Node mantém o áudio e passa blocos ao Rust. |
+| `synth.rs` | Sintetiza os pulsos da voz robótica em um worker de até 512 KiB por bloco. O áudio final continua ocupando memória proporcional à duração. |
+
+A síntese experimental começa com 24 pulsos estimados quando o navegador oferece os recursos necessários. Fora desses limites ou se o worker falhar, o Estúdio mantém o sintetizador Web Audio. A duração foi preservada nas comparações. A forma de onda pode variar. No Chrome 159, um texto de 296 caracteres com 1.142.190 amostras passou de 665,7 para 14,9 ms de geração e de 1.698,6 para 82,5 ms com CPU emulada a 32×. Foram três medições após um aquecimento. A limitação do Chrome pode afetar a página e o worker de formas diferentes.
+
+Os testes locais do Android rodaram na JVM do Windows. Em 9.680 perguntas, as respostas coincidiram com as anteriores. Em 640.020 poses, os 12 valores comparados permaneceram idênticos. A classificação local passou de 5,45 para 0,80 µs na mediana. A pose em repouso econômico passou de 19,0 para 40,2 ns, incluindo a chamada JNI. Esses resultados não medem um dispositivo Android.
+
+No Windows, a mediana de CPU para rolar seis perfis padrão e 50 personalizados passou de 1,19 para 0,43 ms por quadro em 800 × 480. O teste compara a preparação da grade e a conversão das formas em triângulos. A etapa de exibição na GPU fica fora da medição.
+
+A comparação do README segue a contagem de bytes do GitHub para a base 1c350fe e usa os mesmos tipos de arquivo nas duas prévias. Inclui o código dos testes e omite a saída compilada em `docs/`. O total de Rust, C e C++ passou de 378.230 para 423.034 bytes. O TypeScript do repositório passou de 1.006.295 para 1.019.757 bytes. Considerando só `src/`, `server/` e `server.ts`, passou de 904.777 para 901.242 bytes. A variação inclui a retirada da cópia em Base64 do binário de áudio. O peso das linguagens não mede a velocidade da aplicação.
+
+As interfaces continuam no React para a web, no egui para o Windows e nas APIs de visualização do Android. O projeto troca os cálculos por trás das telas em etapas (Strangler Fig). O objetivo é reduzir trabalho e uso de memória no aparelho. A porcentagem de cada linguagem no repositório não mede esses custos.
+
+| Caminho | O que mudou | Como verificar |
+| --- | --- | --- |
+| Estúdio e Conversa | Um índice por fala substitui a busca desde o começo do texto. O Rust prepara os movimentos em lote. | Compare a rota WebAssembly e a alternativa em TypeScript com `tests/speechPlan.test.ts`. |
+| MP3 | A conversão em C roda fora da interface e recebe um bloco por vez. | Decodifique o download no Chrome com e sem WebAssembly. Confira a extensão e a duração. |
+| Personalização | Durante o gesto, só as peças selecionadas mudam de posição. O React recebe a posição final. | Arraste o olho com o espelhamento ligado, solte, desfaça, refaça e salve. |
+| Windows | O Rust reaproveita os parâmetros do rosto durante o desenho. | Rode a [medição da CPU](desktop/README.md#medição-do-desenho-em-cpu). |
+| Android | O C++ calcula o pico de PCM16 por JNI a partir de 256 bytes. O Java mantém a comunicação com o sistema e reúne amostras incompletas. | Siga o [guia de compilação](android/BUILD.md) com `-TestNative` e `-CheckAndroid`. O segundo comando não substitui o APK assinado. |
+
+**Medição local a partir da versão 5.0.1** — Chrome 159, CPU limitada a 32×. Os valores abaixo são medianas em milissegundos de processamento acumulado por texto. A implementação original já calculava os movimentos de cada palavra em Rust, mas repetia a busca do início do texto a cada evento.
+
+| Palavras | Versão original | Índice em TypeScript | Lote em Rust/WASM |
+| ---: | ---: | ---: | ---: |
+| 72 | 8,2 | 4,4 | 2,4 |
+| 288 | 69,4 | 15,4 | 4,8 |
+| 1.152 | 830,1 | 57,3 | 18,5 |
+
+**Próximos gargalos** — No ajuste horizontal do olho a 32×, a mediana entre quadros passou de 108–110 ms para 66–68 ms. A meta de 30 FPS pede cerca de 33 ms. Antes de trocar o renderizador, meça separadamente o tratamento do gesto, o recálculo de estilo e a pintura. No tablet, compare o mesmo áudio em Java e JNI, incluindo o tempo de cópia e o consumo de memória. Avalie Slint ou Compose em uma tela isolada somente depois de medir abertura, memória e resposta ao toque na interface atual.
+
+Para migrar o próximo módulo, preserve uma entrada comum, compare saídas para os mesmos dados e teste falha ou indisponibilidade do código nativo. Confira a compilação e os testes de cada plataforma afetada antes de retirar a rota anterior. A voz do sistema, as permissões e o armazenamento continuam sob responsabilidade de cada plataforma.
 
 ## Licença e distribuição
 

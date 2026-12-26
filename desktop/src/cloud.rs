@@ -1,3 +1,5 @@
+#[path = "../../audio-core/src/intent.rs"]
+mod intent;
 use reqwest::blocking::{Client, RequestBuilder, multipart};
 use serde_json::{Value, json};
 use std::{io::Read, time::Duration};
@@ -234,6 +236,44 @@ fn data(req: RequestBuilder) -> Res<Value> {
     serde_json::from_slice(&bytes(req, 2_000_000)?)
         .map_err(|_| "Resposta inválida do provedor.".into())
 }
+fn local_answer(message: &str) -> &'static str {
+    let text: String = message
+        .chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            'á' | 'ã' | 'â' | 'à' | 'ä' => 'a',
+            'é' | 'ê' | 'è' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ô' | 'õ' | 'ò' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect();
+    match intent::classify(text.as_bytes(), 2) & 255 {
+        1 => "A equipe do CEP Bairro da Juventude pode confirmar essa informação para você.",
+        2 => {
+            "Faço parte de um projeto do CEP Bairro da Juventude. Uso o microfone para ouvir e a voz do computador para responder."
+        }
+        3 => "Toque em Ouvir, fale perto do microfone e toque novamente para enviar.",
+        4 => "Por nada! Até a próxima.",
+        5 => "Olá! Como posso ajudar?",
+        6 => "Sou o RoboVoice, o assistente de voz do CEP Bairro da Juventude.",
+        7 => "Posso ouvir uma pergunta, responder em voz alta e ler os textos do Estúdio.",
+        8 => "Use a tela cheia para apresentar o rosto do robô.",
+        9 => "A câmera é opcional. Autorize a captura antes de usar uma foto.",
+        10 => "A pesquisa na Web precisa de uma chave do Brave e de uma conexão com uma IA.",
+        _ if text.contains("quem") || text.contains("nome") => {
+            "Sou o RoboVoice, o assistente de voz do CEP Bairro da Juventude."
+        }
+        _ if text.contains("funciona") => {
+            "Toque em Ouvir, fale perto do microfone e toque novamente para enviar."
+        }
+        _ => "Estou no modo demonstração. Posso explicar como usar o microfone.",
+    }
+}
+
 impl Config {
     fn active(&self) -> Res<()> {
         if self.cancel.load(std::sync::atomic::Ordering::Acquire) {
@@ -312,22 +352,8 @@ impl Config {
     pub fn reply_with_sources(&self, history: &[(String, String)]) -> Res<Answer> {
         self.active()?;
         if self.demo {
-            let q = history.last().ok_or("Mensagem vazia")?.1.to_lowercase();
-            return Ok((
-                if q.contains("quem") || q.contains("nome") {
-                    "Sou o RoboVoice, o assistente de voz do CEP Bairro da Juventude."
-                } else if q.contains("funciona") || q.contains("microfone") {
-                    "Toque em Ouvir, fale perto do microfone e toque novamente para enviar."
-                } else if q.contains("obrigad") {
-                    "Por nada! Até a próxima."
-                } else if q.contains("olá") || q == "oi" {
-                    "Olá! Como posso ajudar?"
-                } else {
-                    "Estou no modo demonstração. Posso explicar como usar o microfone."
-                }
-                .into(),
-                Vec::new(),
-            ));
+            let q = &history.last().ok_or("Mensagem vazia")?.1;
+            return Ok((local_answer(q).into(), Vec::new()));
         }
         self.key(self.chat)?;
         let items = if self.search {
@@ -482,6 +508,15 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_intent_handles_accents_and_priority() {
+        assert!(local_answer("Oi, há VAGAS no CEP?").contains("equipe"));
+        assert!(local_answer("Quem é você?").contains("RoboVoice"));
+        assert!(local_answer("Como uso o microfone?").contains("Ouvir"));
+        assert!(local_answer("Pesquise na internet").contains("Brave"));
+        assert!(local_answer("robótica").contains("demonstração"));
+    }
+
     fn pcm(n: u16) -> Vec<u8> {
         let mut wave=b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x02\0\0\0".to_vec();
         wave.extend(n.to_le_bytes());

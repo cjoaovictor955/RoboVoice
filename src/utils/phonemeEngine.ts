@@ -2,79 +2,20 @@ import { Expression, VisemeMorphTarget, VisemeType } from '../types';
 import type { AudioCore } from './audioCore';
 import { getBrowserAudioCore } from './browserAudioCore';
 
+function mouth(openY: number, scaleX: number, roundness: number, curve: number, teeth: number, glowBoost: number) {
+  return { openY, scaleX, roundness, curve, teeth, glowBoost };
+}
+
 export const VISEME_TARGETS: Record<VisemeType, VisemeMorphTarget> = {
-  REST: {
-    openY: 0.06,
-    scaleX: 0.85,
-    roundness: 0.15,
-    curve: 0.0,
-    teeth: 0.0,
-    glowBoost: 1.0,
-  },
-  AA: {
-    openY: 0.85,
-    scaleX: 1.1,
-    roundness: 0.75,
-    curve: 0.15,
-    teeth: 0.3,
-    glowBoost: 1.6,
-  },
-  EE: {
-    openY: 0.35,
-    scaleX: 1.45,
-    roundness: 0.35,
-    curve: 0.45,
-    teeth: 0.85,
-    glowBoost: 1.5,
-  },
-  OO: {
-    openY: 0.75,
-    scaleX: 0.65,
-    roundness: 0.95,
-    curve: 0.05,
-    teeth: 0.0,
-    glowBoost: 1.5,
-  },
-  FV: {
-    openY: 0.22,
-    scaleX: 1.05,
-    roundness: 0.3,
-    curve: 0.1,
-    teeth: 0.8,
-    glowBoost: 1.3,
-  },
-  TH_SZ: {
-    openY: 0.2,
-    scaleX: 1.3,
-    roundness: 0.2,
-    curve: 0.3,
-    teeth: 1.0,
-    glowBoost: 1.4,
-  },
-  MBP: {
-    openY: 0.02,
-    scaleX: 0.85,
-    roundness: 0.1,
-    curve: 0.0,
-    teeth: 0.0,
-    glowBoost: 1.1,
-  },
-  SMILE: {
-    openY: 0.3,
-    scaleX: 1.35,
-    roundness: 0.6,
-    curve: 0.85,
-    teeth: 0.6,
-    glowBoost: 1.7,
-  },
-  SURPRISE: {
-    openY: 0.95,
-    scaleX: 0.8,
-    roundness: 0.9,
-    curve: 0.0,
-    teeth: 0.1,
-    glowBoost: 1.8,
-  },
+  REST: mouth(0.06, 0.85, 0.15, 0, 0, 1),
+  AA: mouth(0.85, 1.1, 0.75, 0.15, 0.3, 1.6),
+  EE: mouth(0.35, 1.45, 0.35, 0.45, 0.85, 1.5),
+  OO: mouth(0.75, 0.65, 0.95, 0.05, 0, 1.5),
+  FV: mouth(0.22, 1.05, 0.3, 0.1, 0.8, 1.3),
+  TH_SZ: mouth(0.2, 1.3, 0.2, 0.3, 1, 1.4),
+  MBP: mouth(0.02, 0.85, 0.1, 0, 0, 1.1),
+  SMILE: mouth(0.3, 1.35, 0.6, 0.85, 0.6, 1.7),
+  SURPRISE: mouth(0.95, 0.8, 0.9, 0, 0.1, 1.8),
 };
 
 export interface TimedViseme {
@@ -84,7 +25,7 @@ export interface TimedViseme {
 }
 
 // Ordem definida pelo classificador Rust em audio-core/src/lib.rs.
-const PHONEMES = [
+export const PHONEMES = [
   { viseme: 'REST', label: 'Pausa' },
   { viseme: 'AA', label: 'A [Aberto]' },
   { viseme: 'EE', label: 'E/I [Agudo]' },
@@ -188,8 +129,10 @@ export function interpolateVisemes(
   to: VisemeMorphTarget,
   t: number
 ): VisemeMorphTarget {
-  // Smoothstep easing
-  const smoothT = t * t * (3 - 2 * t);
+  return blendVisemes(from, to, t * t * (3 - 2 * t));
+}
+
+export function blendVisemes(from: VisemeMorphTarget, to: VisemeMorphTarget, smoothT: number): VisemeMorphTarget {
   return {
     openY: from.openY + (to.openY - from.openY) * smoothT,
     scaleX: from.scaleX + (to.scaleX - from.scaleX) * smoothT,
@@ -200,108 +143,24 @@ export function interpolateVisemes(
   };
 }
 
-/**
- * Get eye shape modifications based on active emotional expression
- */
-export function getExpressionEyeMod(expression: Expression): {
-  leftEyeScaleY: number;
-  rightEyeScaleY: number;
-  leftEyeRotation: number;
-  rightEyeRotation: number;
-  leftEyeOffset: { x: number; y: number };
-  rightEyeOffset: { x: number; y: number };
-  glowMultiplier: number;
-  browAngle: number;
-} {
-  switch (expression) {
-    case 'happy':
-      return {
-        leftEyeScaleY: 0.6,
-        rightEyeScaleY: 0.6,
-        leftEyeRotation: -6,
-        rightEyeRotation: 6,
-        leftEyeOffset: { x: 0, y: -4 },
-        rightEyeOffset: { x: 0, y: -4 },
-        glowMultiplier: 1.4,
-        browAngle: -12,
-      };
-    case 'talking':
-      return {
-        leftEyeScaleY: 1.05,
-        rightEyeScaleY: 1.05,
-        leftEyeRotation: 0,
-        rightEyeRotation: 0,
-        leftEyeOffset: { x: 0, y: 0 },
-        rightEyeOffset: { x: 0, y: 0 },
-        glowMultiplier: 1.3,
-        browAngle: 0,
-      };
-    case 'surprised':
-      return {
-        leftEyeScaleY: 1.4,
-        rightEyeScaleY: 1.4,
-        leftEyeRotation: 0,
-        rightEyeRotation: 0,
-        leftEyeOffset: { x: 0, y: -6 },
-        rightEyeOffset: { x: 0, y: -6 },
-        glowMultiplier: 1.8,
-        browAngle: 15,
-      };
-    case 'focused':
-      return {
-        leftEyeScaleY: 0.75,
-        rightEyeScaleY: 0.75,
-        leftEyeRotation: 8,
-        rightEyeRotation: -8,
-        leftEyeOffset: { x: 0, y: 2 },
-        rightEyeOffset: { x: 0, y: 2 },
-        glowMultiplier: 1.5,
-        browAngle: -18,
-      };
-    case 'thinking':
-      return {
-        leftEyeScaleY: 0.9,
-        rightEyeScaleY: 1.1,
-        leftEyeRotation: -5,
-        rightEyeRotation: -2,
-        leftEyeOffset: { x: 6, y: -8 },
-        rightEyeOffset: { x: 6, y: -8 },
-        glowMultiplier: 1.2,
-        browAngle: -8,
-      };
-    case 'sleepy':
-      return {
-        leftEyeScaleY: 0.25,
-        rightEyeScaleY: 0.25,
-        leftEyeRotation: 0,
-        rightEyeRotation: 0,
-        leftEyeOffset: { x: 0, y: 8 },
-        rightEyeOffset: { x: 0, y: 8 },
-        glowMultiplier: 0.6,
-        browAngle: 5,
-      };
-    case 'glitch':
-      return {
-        leftEyeScaleY: 1.3,
-        rightEyeScaleY: 0.3,
-        leftEyeRotation: -12,
-        rightEyeRotation: 18,
-        leftEyeOffset: { x: -4, y: 2 },
-        rightEyeOffset: { x: 4, y: -2 },
-        glowMultiplier: 2.2,
-        browAngle: 25,
-      };
-    case 'neutral':
-    default:
-      return {
-        leftEyeScaleY: 1.0,
-        rightEyeScaleY: 1.0,
-        leftEyeRotation: 0,
-        rightEyeRotation: 0,
-        leftEyeOffset: { x: 0, y: 0 },
-        rightEyeOffset: { x: 0, y: 0 },
-        glowMultiplier: 1.0,
-        browAngle: 0,
-      };
-  }
+function eyes(leftEyeScaleY: number, rightEyeScaleY: number, leftEyeRotation: number, rightEyeRotation: number,
+  lx: number, ly: number, rx: number, ry: number, glowMultiplier: number, browAngle: number) {
+  return { leftEyeScaleY, rightEyeScaleY, leftEyeRotation, rightEyeRotation,
+    leftEyeOffset: { x: lx, y: ly }, rightEyeOffset: { x: rx, y: ry }, glowMultiplier, browAngle };
+}
+
+// Configurações compartilhadas pelas prévias. O desenho apenas lê estes valores.
+const expressionEyes = {
+  happy: eyes(0.6, 0.6, -6, 6, 0, -4, 0, -4, 1.4, -12),
+  neutral: eyes(1, 1, 0, 0, 0, 0, 0, 0, 1, 0),
+  glitch: eyes(1.3, 0.3, -12, 18, -4, 2, 4, -2, 2.2, 25),
+  sleepy: eyes(0.25, 0.25, 0, 0, 0, 8, 0, 8, 0.6, 5),
+  focused: eyes(0.75, 0.75, 8, -8, 0, 2, 0, 2, 1.5, -18),
+  thinking: eyes(0.9, 1.1, -5, -2, 6, -8, 6, -8, 1.2, -8),
+  talking: eyes(1.05, 1.05, 0, 0, 0, 0, 0, 0, 1.3, 0),
+  surprised: eyes(1.4, 1.4, 0, 0, 0, -6, 0, -6, 1.8, 15),
+} satisfies Record<Expression, ReturnType<typeof eyes>>;
+
+export function getExpressionEyeMod(expression: Expression) {
+  return expressionEyes[expression] ?? expressionEyes.neutral;
 }

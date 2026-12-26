@@ -1,4 +1,4 @@
-import { GroqUpstreamError } from './groqTts';
+import { GroqUpstreamError } from './groqRequests';
 import {
   BRAZILIAN_VOICE_SYSTEM_PROMPT,
   GROQ_DEFAULT_CHAT_MODEL,

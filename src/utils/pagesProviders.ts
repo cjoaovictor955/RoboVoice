@@ -1,7 +1,7 @@
 // This chunk is requested only on the static site. Use the existing provider
 // adapters with fixed HTTPS endpoints and the visitor's session key.
 import { AIChatUpstreamError, generateAIChatReply } from '../../server/aiChat';
-import { GroqUpstreamError, validateGroqAccess } from '../../server/groqTts';
+import { GroqUpstreamError, validateGroqAccess } from '../../server/groqRequests';
 import { generateGroqVoiceReply, transcribeGroqRecording } from '../../server/groqVoiceChat';
 import { AIProxyError } from './providerCredentials';
 import { GroqProxyError } from './groqCredentials';

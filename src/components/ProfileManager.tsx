@@ -52,6 +52,19 @@ const COLOR_PRESETS = [
   '#ffffff', // Pure White
 ];
 
+const COLOR_FIELDS = [
+  { key: 'eyeColor', id: 'eye', label: 'Cor dos Olhos', target: 'nos olhos', palette: COLOR_PRESETS },
+  { key: 'mouthColor', id: 'mouth', label: 'Cor da Boca / Visema', target: 'na boca', palette: COLOR_PRESETS },
+  { key: 'chassisColor', id: 'chassis', label: 'Cor da Carcaça', target: 'na carcaça',
+    palette: ['#09090b', '#0f172a', '#172033', '#1c1917', '#022c22', '#1e1b4b'] },
+] as const;
+
+const SPEECH_FIELDS = [
+  { key: 'rate', label: 'Velocidade Padrão', min: 0.5, max: 2, suffix: 'x' },
+  { key: 'pitch', label: 'Entonação Padrão (Pitch)', min: 0.5, max: 2, suffix: '' },
+  { key: 'volume', label: 'Volume Padrão', min: 0, max: 1, suffix: '%' },
+] as const;
+
 const EXPRESSION_OPTIONS: Array<{ id: Expression; label: string }> = [
   { id: 'neutral', label: 'Neutra' },
   { id: 'happy', label: 'Alegre' },
@@ -511,170 +524,56 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
 
               {/* Color Customizer */}
               <div className="grid grid-cols-1 gap-4 rounded-2xl border border-white/5 bg-white/5 p-3 sm:grid-cols-3 [&_button]:size-7 [&_button[aria-pressed=true]]:ring-2 [&_button[aria-pressed=true]]:ring-white [&_button[aria-pressed=true]]:ring-offset-1 [&_button[aria-pressed=true]]:ring-offset-black [&_input]:size-8">
-                {/* Eye Color */}
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor={`${profileFormId}-eye-color`} className="text-xs font-medium text-slate-300">Cor dos Olhos</label>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono text-slate-400">{editingProfile.eyeColor}</span>
-                      <input
-                        id={`${profileFormId}-eye-color`}
-                        type="color"
-                        value={editingProfile.eyeColor}
-                        onChange={(e) =>
-                          setEditingProfile({
-                            ...editingProfile,
-                            eyeColor: e.target.value,
-                            accentGlow: e.target.value,
-                          })
-                        }
-                        className="w-6 h-6 rounded-md border-0 bg-transparent cursor-pointer"
-                      />
+                {COLOR_FIELDS.map(({ key, id, label, target, palette }) => {
+                  const value = editingProfile[key];
+                  const inputId = profileFormId + '-' + id + '-color';
+                  function applyColor(color: string) {
+                    setEditingProfile(previous => previous && (key === 'eyeColor'
+                      ? { ...previous, eyeColor: color, accentGlow: color }
+                      : { ...previous, [key]: color }));
+                  }
+                  return (
+                    <div key={key} className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between">
+                        <label htmlFor={inputId} className="text-xs font-medium text-slate-300">{label}</label>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono text-slate-400">{value}</span>
+                          <input id={inputId} type="color" value={value} onChange={e => applyColor(e.target.value)}
+                            className="h-6 w-6 cursor-pointer rounded-md border-0 bg-transparent" />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {palette.map(color => (
+                          <button key={color} type="button" onClick={() => applyColor(color)}
+                            className="h-6 w-6 cursor-pointer rounded-md border border-white/10 transition-transform hover:scale-110"
+                            style={{ backgroundColor: color }} aria-label={'Usar ' + color + ' ' + target}
+                            aria-pressed={value.toLowerCase() === color.toLowerCase()} />
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {COLOR_PRESETS.map((color) => (
-                      <button
-                        key={color}
-                        type="button"
-                        onClick={() =>
-                          setEditingProfile({
-                            ...editingProfile,
-                            eyeColor: color,
-                            accentGlow: color,
-                          })
-                        }
-                        className="w-6 h-6 rounded-md border border-white/10 transition-transform hover:scale-110 cursor-pointer"
-                        style={{ backgroundColor: color }}
-                        aria-label={`Usar ${color} nos olhos`}
-                        aria-pressed={editingProfile.eyeColor.toLowerCase() === color.toLowerCase()}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                {/* Mouth Color */}
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor={`${profileFormId}-mouth-color`} className="text-xs font-medium text-slate-300">Cor da Boca / Visema</label>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono text-slate-400">{editingProfile.mouthColor}</span>
-                      <input
-                        id={`${profileFormId}-mouth-color`}
-                        type="color"
-                        value={editingProfile.mouthColor}
-                        onChange={(e) =>
-                          setEditingProfile({ ...editingProfile, mouthColor: e.target.value })
-                        }
-                        className="w-6 h-6 rounded-md border-0 bg-transparent cursor-pointer"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {COLOR_PRESETS.map((color) => (
-                      <button
-                        key={color}
-                        type="button"
-                        onClick={() => setEditingProfile({ ...editingProfile, mouthColor: color })}
-                        className="w-6 h-6 rounded-md border border-white/10 transition-transform hover:scale-110 cursor-pointer"
-                        style={{ backgroundColor: color }}
-                        aria-label={`Usar ${color} na boca`}
-                        aria-pressed={editingProfile.mouthColor.toLowerCase() === color.toLowerCase()}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                {/* Chassis Color */}
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor={`${profileFormId}-chassis-color`} className="text-xs font-medium text-slate-300">Cor da Carcaça</label>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono text-slate-400">{editingProfile.chassisColor}</span>
-                      <input
-                        id={`${profileFormId}-chassis-color`}
-                        type="color"
-                        value={editingProfile.chassisColor}
-                        onChange={(e) => setEditingProfile({ ...editingProfile, chassisColor: e.target.value })}
-                        className="h-6 w-6 cursor-pointer rounded-md border-0 bg-transparent"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {['#09090b', '#0f172a', '#172033', '#1c1917', '#022c22', '#1e1b4b'].map((color) => (
-                      <button
-                        key={color}
-                        type="button"
-                        onClick={() => setEditingProfile({ ...editingProfile, chassisColor: color })}
-                        className="h-6 w-6 cursor-pointer rounded-md border border-white/10 transition-transform hover:scale-110"
-                        style={{ backgroundColor: color }}
-                        aria-label={`Usar ${color} na carcaça`}
-                        aria-pressed={editingProfile.chassisColor.toLowerCase() === color.toLowerCase()}
-                      />
-                    ))}
-                  </div>
-                </div>
+                  );
+                })}
               </div>
 
               {/* Speech & Audio Parameters Tuning */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-white/5 rounded-2xl border border-white/5">
-                {/* Rate */}
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor={`${profileFormId}-rate`} className="text-slate-300">Velocidade Padrão</label>
-                    <span className="font-mono text-cyan-400 font-bold">{editingProfile.rate}x</span>
-                  </div>
-                  <input
-                    id={`${profileFormId}-rate`}
-                    type="range"
-                    min="0.5"
-                    max="2.0"
-                    step="0.05"
-                    value={editingProfile.rate}
-                    onChange={(e) =>
-                      setEditingProfile({ ...editingProfile, rate: parseFloat(e.target.value) })
-                    }
-                    className="w-full accent-cyan-400 bg-white/10 h-1.5 rounded-full cursor-pointer"
-                  />
-                </div>
-
-                {/* Pitch */}
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor={`${profileFormId}-pitch`} className="text-slate-300">Entonação Padrão (Pitch)</label>
-                    <span className="font-mono text-cyan-400 font-bold">{editingProfile.pitch}</span>
-                  </div>
-                  <input
-                    id={`${profileFormId}-pitch`}
-                    type="range"
-                    min="0.5"
-                    max="2.0"
-                    step="0.05"
-                    value={editingProfile.pitch}
-                    onChange={(e) =>
-                      setEditingProfile({ ...editingProfile, pitch: parseFloat(e.target.value) })
-                    }
-                    className="w-full accent-cyan-400 bg-white/10 h-1.5 rounded-full cursor-pointer"
-                  />
-                </div>
-
-                {/* Volume */}
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor={`${profileFormId}-volume`} className="text-slate-300">Volume Padrão</label>
-                    <span className="font-mono font-bold text-cyan-400">{Math.round(editingProfile.volume * 100)}%</span>
-                  </div>
-                  <input
-                    id={`${profileFormId}-volume`}
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={editingProfile.volume}
-                    onChange={(e) => setEditingProfile({ ...editingProfile, volume: parseFloat(e.target.value) })}
-                    className="h-1.5 w-full cursor-pointer rounded-full bg-white/10 accent-cyan-400"
-                  />
-                </div>
+                {SPEECH_FIELDS.map(({ key, min, max, label, suffix }) => {
+                  const id = profileFormId + '-' + key;
+                  const value = editingProfile[key];
+                  return (
+                    <div key={key} className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <label htmlFor={id} className="text-slate-300">{label}</label>
+                        <span className="font-mono font-bold text-cyan-400">
+                          {key === 'volume' ? Math.round(value * 100) : value}{suffix}
+                        </span>
+                      </div>
+                      <input id={id} type="range" min={min} max={max} step={0.05} value={value}
+                        onChange={e => setEditingProfile({ ...editingProfile, [key]: e.target.valueAsNumber })}
+                        className="h-1.5 w-full cursor-pointer rounded-full bg-white/10 accent-cyan-400" />
+                    </div>
+                  );
+                })}
 
                 {/* Audio filter */}
                 <div className="flex flex-col gap-1.5">

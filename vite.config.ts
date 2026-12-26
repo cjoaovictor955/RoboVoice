@@ -53,7 +53,8 @@ export default defineConfig(({ mode }) => {
             "default-src 'self'",
             `script-src 'self' 'sha256-${hash}' 'wasm-unsafe-eval'`,
             "worker-src 'self' blob:",
-            "connect-src 'self' blob: https://api.groq.com https://api.cerebras.ai https://openrouter.ai https://generativelanguage.googleapis.com",
+            // O LAME compila os próprios bytes WASM por uma URL data: local no worker.
+            "connect-src 'self' blob: data: https://api.groq.com https://api.cerebras.ai https://openrouter.ai https://generativelanguage.googleapis.com",
             "img-src 'self' data: blob:",
             "media-src 'self' data: blob:",
             "style-src 'self' 'unsafe-inline'",

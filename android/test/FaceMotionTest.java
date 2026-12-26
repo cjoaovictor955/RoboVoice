@@ -91,9 +91,39 @@ public final class FaceMotionTest {
         check(pose.curiosity == 1 && pose.delay == 0, "State changes remain visible without motion");
     }
 
+    private static int writePose(int phase, float[] out) {
+        return NativeVoice.pose(phase, 1000, 1000, 2000, IDLE, false, true, false,
+                0, 0, 0, 0, 0, -1, 100, out);
+    }
+
+    private static void batch() {
+        float[] out = new float[POSE_SIZE + 1];
+        out[POSE_SIZE] = 123;
+        check(writePose(0, null) < 0 && writePose(0, new float[POSE_SIZE - 1]) < 0,
+                "Reject invalid output buffers");
+        check(writePose(-1, out) < 0 && writePose(16000, out) < 0, "Reject invalid phase");
+        check(writePose(980, out) == 40 && out[POSE_SIZE] == 123, "Respect output bounds");
+
+        FaceMotion pose = new FaceMotion();
+        long start = 4_000_000_000L;
+        pose.enter(start);
+        pose.change(SPEAKING, start);
+        for (int t = 0; t < 16000; t++) {
+            int rate = t % 250;
+            pose.sample(start + t, true, true, t, rate);
+            check(pose.fallbackMouth == mouth(t, rate), "Batched mouth differs from scalar");
+            check(pose.lid == blink(pose.blinkPhase), "Batched eyelid differs from scalar");
+            check(pose.delay > 0 && pose.delay <= SpeechEnvelope.FRAME_MS, "Invalid speech delay");
+        }
+        pose.sample(start + 16000, false, false);
+        check(pose.fallbackMouth == 0 && pose.lid == 0 && pose.delay == 0, "Clear old pose");
+        System.out.println("JNI pose OK: bounds and scalar equivalence over 16000 samples");
+    }
+
     public static void main(String[] args) {
         idle();
         economy();
         events();
+        batch();
     }
 }

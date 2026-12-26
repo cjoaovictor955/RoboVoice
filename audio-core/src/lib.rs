@@ -1,5 +1,10 @@
 #![no_std]
 
+mod intent;
+mod segments;
+mod synth;
+mod wav;
+
 use core::{panic::PanicInfo, slice};
 
 // IDs compartilhados com voiceAnalysis.ts: dental/fricativo dependem do volume suavizado.
@@ -90,10 +95,14 @@ fn mouth_code(code: u8) -> u8 {
 pub unsafe extern "C" fn phoneme_word(input: *const u16, output: *mut u8, len: usize) -> usize {
     let word = slice::from_raw_parts(input, len);
     let output = slice::from_raw_parts_mut(output, len);
+    classify(word, |index, code| output[index] = code)
+}
+
+fn classify(word: &[u16], mut emit: impl FnMut(usize, u8)) -> usize {
     let mut cursor = 0;
     let mut count = 0;
     let mut last_mouth = None;
-    while cursor < len {
+    while cursor < word.len() {
         let first = phoneme_letter(word[cursor]);
         cursor += 1;
         if first == b'h' as u16 {
@@ -109,7 +118,7 @@ pub unsafe extern "C" fn phoneme_word(input: *const u16, output: *mut u8, len: u
         };
         let mouth = mouth_code(code);
         if last_mouth != Some(mouth) || matches!(mouth, 1 | 3) {
-            output[count] = code;
+            emit(count, code);
             count += 1;
             last_mouth = Some(mouth);
         }
@@ -143,10 +152,80 @@ pub unsafe extern "C" fn phoneme_timing(
     let durations = slice::from_raw_parts_mut(durations, count);
     let total_weight: u32 = codes.iter().copied().map(phoneme_weight).sum();
     for (&code, duration) in codes.iter().zip(durations) {
-        let time = f64::from(phoneme_weight(code)) / f64::from(total_weight) * total_ms;
-        *duration = ((time + 0.5) as u32).max(30);
+        *duration = phoneme_duration(code, total_weight, total_ms);
     }
     count
+}
+
+fn phoneme_duration(code: u8, total_weight: u32, total_ms: f64) -> u32 {
+    let time = f64::from(phoneme_weight(code)) / f64::from(total_weight) * total_ms;
+    ((time + 0.5) as u32).max(30)
+}
+
+// Espaços de ECMAScript. U+FEFF separa palavras, U+0085 não separa.
+fn speech_space(unit: u16) -> bool {
+    matches!(unit, 9..=13 | 32 | 0xa0 | 0x1680 | 0x2000..=0x200a |
+        0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff)
+}
+
+/// Um par início/fim UTF-16 por palavra. Os movimentos começam no mesmo
+/// deslocamento do texto, com fim acumulado em ms nos bits altos e código no byte baixo.
+///
+/// # Safety
+/// O adaptador fornece regiões distintas e alinhadas de memória linear:
+/// len u16 de entrada, ceil(len/2) u32 para posições e len u32 para movimentos.
+#[no_mangle]
+pub unsafe extern "C" fn speech_plan(
+    input: *const u16,
+    spans: *mut u32,
+    motion: *mut u32,
+    len: usize,
+    rate: f64,
+    conversation: u32,
+) -> usize {
+    if len == 0 || len > 16_384 || !rate.is_finite() || rate <= 0.0 {
+        return 0;
+    }
+    // No máximo uma palavra a cada duas unidades, contando o separador.
+    let text = unsafe { slice::from_raw_parts(input, len) };
+    let spans = unsafe { slice::from_raw_parts_mut(spans, len.div_ceil(2)) };
+    let motion = unsafe { slice::from_raw_parts_mut(motion, len) };
+    motion.fill(0);
+    let (scale, min_ms, max_ms) = if conversation == 0 {
+        (70.0, 160.0, 800.0)
+    } else {
+        (66.0, 180.0, 680.0)
+    };
+    let mut index = 0;
+    let mut words = 0;
+    while index < len {
+        if speech_space(text[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < len && !speech_space(text[index]) {
+            index += 1;
+        }
+        spans[words] = start as u32 | ((index as u32) << 16);
+        words += 1;
+
+        let word = &text[start..index];
+        let total_ms = (word.len() as f64 * scale / rate).clamp(min_ms, max_ms);
+        let mut weight = 0;
+        let frames = &mut motion[start..index];
+        let count = classify(word, |i, code| {
+            weight += phoneme_weight(code);
+            frames[i] = u32::from(code);
+        });
+        // Até 16.384 movimentos × 800 ms cabem nos 24 bits superiores.
+        let mut end_ms = 0;
+        for frame in &mut frames[..count] {
+            end_ms += phoneme_duration(*frame as u8, weight, total_ms);
+            *frame |= end_ms << 8;
+        }
+    }
+    words
 }
 
 // state = [noise floor, first voiced frame, last voiced frame, level].

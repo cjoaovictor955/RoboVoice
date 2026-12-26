@@ -24,10 +24,6 @@ try {
     throw new Error('O núcleo de áudio deve funcionar sem importações externas.');
   }
   writeFileSync(path.join(root, 'audio-core', 'audio-core.wasm'), bytes);
-  writeFileSync(
-    path.join(root, 'src', 'utils', 'audioCoreBinary.ts'),
-    `// Gerado por npm run build:audio-core. Não edite manualmente.\nexport const AUDIO_CORE_BASE64 = '${bytes.toString('base64')}';\n`,
-  );
   console.log(`Núcleo Rust: ${bytes.length} bytes de WebAssembly.`);
 } finally {
   rmSync(buildDirectory, { recursive: true, force: true });

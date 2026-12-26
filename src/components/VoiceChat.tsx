@@ -41,7 +41,8 @@ import { AIAudioController } from '../utils/aiAudioPlayer';
 import { loadBrowserAudioCore } from '../utils/browserAudioCore';
 import { CaptureStage, VoiceCapture } from '../utils/voiceCapture';
 import { takeCodePoints } from '../utils/unicodeText';
-import { VISEME_TARGETS, wordToVisemes } from '../utils/phonemeEngine';
+import { VISEME_TARGETS } from '../utils/phonemeEngine';
+import { createSpeechPlan } from '../utils/speechPlan';
 import {
   estimateSpeechDurationMs,
   listPortugueseVoices,
@@ -146,7 +147,7 @@ interface VoiceChatProps {
   volume: number;
   onOpenStudio: (provider?: 'groq' | 'azure' | 'elevenlabs') => void;
   onStageChange?: (stage: ConversationStage) => void;
-  onSpeechStart?: (text: string) => void;
+  onSpeechStart?: (text: string, words: string[]) => void;
   onSpeechWord?: (word: string, index: number) => void;
   onSpeechFrame?: (level: number, viseme: VisemeType, progress: number) => void;
   onSpeechEnd?: () => void;
@@ -198,10 +199,6 @@ function loadSavedConversation(): GroqChatMessage[] {
   }
 }
 
-function wordSpans(text: string): Array<{ word: string; start: number }> {
-  return Array.from(text.matchAll(/\S+/gu), (match) => ({ word: match[0], start: match.index }));
-}
-
 function MessageForm({ inputRef, stage, send }: {
   inputRef: React.RefObject<HTMLInputElement | null>; stage: ConversationStage; send: (text: string) => boolean;
 }) {
@@ -215,6 +212,7 @@ function MessageForm({ inputRef, stage, send }: {
       <input
         ref={inputRef}
         value={draft}
+        onFocus={() => { void loadBrowserAudioCore(); }}
         onChange={(event) => setDraft(event.target.value)}
         maxLength={GROQ_MAX_MESSAGE_CHARS}
         placeholder="Digite sua mensagem"
@@ -665,7 +663,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
       clearFaceAnimation();
       const spokenText = text;
       const chunks = segmentSpeechText(spokenText, 280);
-      const words = wordSpans(spokenText);
+      const plan = createSpeechPlan(spokenText, voicePace, 'conversation');
       let completedChunks = 0;
       let settled = false;
       let started = false;
@@ -674,7 +672,6 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
       let lastBoundaryAt = 0;
       let lastPaintAt = 0;
       let wordStartedAt = 0;
-      let wordVisemes: ReturnType<typeof wordToVisemes> = [];
       let activeChunk: { start: number; length: number; startedAt: number; duration: number } | null = null;
       let drawnViseme: VisemeType | undefined;
       let drawnProgress = -1;
@@ -717,21 +714,13 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
       }, Math.min(120_000, Math.max(12_000, estimatedPlaybackDuration * 2 + 5_000)));
 
       const animateWordAt = (globalCharIndex: number, now: number) => {
-        let wordIndex = lastWordIndex;
-        let nextWord = words[wordIndex + 1];
-        while (nextWord && nextWord.start <= globalCharIndex) {
-          wordIndex += 1;
-          nextWord = words[wordIndex + 1];
-        }
-        const word = words[wordIndex]?.word || '';
+        const wordIndex = plan.indexAt(globalCharIndex);
+        const word = plan.words[wordIndex];
         if (!word || wordIndex <= lastWordIndex) return;
         lastWordIndex = wordIndex;
-        lastProgress = words[wordIndex].start / spokenText.length;
+        lastProgress = plan.starts[wordIndex] / spokenText.length;
         wordStartedAt = now;
         onSpeechWord?.(word, wordIndex);
-
-        const estimatedDuration = Math.max(180, Math.min(680, (word.length * 66) / voicePace));
-        wordVisemes = wordToVisemes(word, estimatedDuration);
       };
 
       const drawFace = (now: number) => {
@@ -745,17 +734,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
           animateWordAt(activeChunk.start + fraction * activeChunk.length, now);
         }
 
-        let viseme: VisemeType = 'REST';
-        if (activeChunk) {
-          let end = wordStartedAt;
-          for (const item of wordVisemes) {
-            end += item.durationMs;
-            if (now < end) {
-              viseme = item.viseme;
-              break;
-            }
-          }
-        }
+        const viseme = activeChunk ? plan.visemeAt(lastWordIndex, now - wordStartedAt) : 'REST';
         if (viseme === drawnViseme && lastProgress === drawnProgress) return;
         drawnViseme = viseme;
         drawnProgress = lastProgress;
@@ -779,7 +758,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
             started = true;
             if (startWatchdogTimer) clearTimeout(startWatchdogTimer);
             startWatchdogTimer = null;
-            onSpeechStart?.(spokenText);
+            onSpeechStart?.(spokenText, plan.words);
             faceFrameRef.current = requestAnimationFrame(drawFace);
           }
           animateWordAt(chunk.start, now);
@@ -854,7 +833,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   ): Promise<void> => {
     if (signal.aborted) return;
     const audioUrl = URL.createObjectURL(audioBlob);
-    const words = wordSpans(text);
+    const words = text.split(/\s+/u).filter(Boolean);
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       let started = false;
@@ -889,14 +868,14 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
         playbackRate,
         onPlay: () => {
           started = true;
-          onSpeechStart?.(text);
+          onSpeechStart?.(text, words);
         },
         onFrame: (level, viseme, progress) => {
           onSpeechFrame?.(level, viseme, progress);
           const wordIndex = Math.min(words.length - 1, Math.max(0, Math.floor(progress * words.length)));
           if (wordIndex !== lastWordIndex && words[wordIndex]) {
             lastWordIndex = wordIndex;
-            onSpeechWord?.(words[wordIndex].word, wordIndex);
+            onSpeechWord?.(words[wordIndex], wordIndex);
           }
         },
         onEnded: () => finish(),

@@ -73,6 +73,13 @@ html = html
     '  </head>',
   ].join('\n'));
 
+// A cópia portátil pode ser distribuída sem a árvore do projeto.
+const notices = await Promise.all(['LICENSE', 'LICENSE.lame', 'LICENSE.swc-helpers', 'LICENSE.wasm-media-encoders'].map(
+  name => fs.readFile(path.join(projectRoot, 'public', 'licenses', 'encode-mp3', name + '.txt'), 'utf8'),
+));
+const licenseText = notices.join('\n\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+html = html.replace('</body>', () => `<template id="licencas-mp3">${licenseText}</template></body>`);
+
 const remainingAssetReferences = [
   ...html.matchAll(/\b(?:src|href)=["'](\.\/assets\/[^"']*)/giu),
 ].map((match) => match[1]);

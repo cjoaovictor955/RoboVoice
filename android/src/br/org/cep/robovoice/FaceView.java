@@ -150,12 +150,12 @@ final class FaceView extends View {
         removeCallbacks(frame);
         long now = SystemClock.uptimeMillis();
         boolean talking = pose.state == SPEAKING && envelope != null;
-        pose.sample(now, animated, talking);
-        if (pose.delay > 0 && resumed && hasWindowFocus() && isShown()) postDelayed(frame, pose.delay);
         int elapsed = (int) (now - speechStart);
         int level = !talking ? 0 : animated ? envelope.at(elapsed) : 530;
-        float opening = (level < 0 ? mouth(elapsed, rate) : level) / 1000f;
-        float lid = pose.blinkPhase < 0 ? 0 : blink(pose.blinkPhase) / 1000f;
+        pose.sample(now, animated, talking, level < 0 ? elapsed : -1, rate);
+        if (pose.delay > 0 && resumed && hasWindowFocus() && isShown()) postDelayed(frame, pose.delay);
+        float opening = (level < 0 ? pose.fallbackMouth : level) / 1000f;
+        float lid = pose.lid / 1000f;
         float scale = Math.min(getWidth() * .00098f, getHeight() * .00152f);
         canvas.save();
         canvas.translate(getWidth() * .5f, getHeight() * .5f);

@@ -1,6 +1,8 @@
 # Build do RoboVoice para Android
 
-O APK instala o pacote `br.org.cep.robovoice` no Android 6 ou superior (API 23). O mesmo arquivo inclui ARM de 32 bits, ARM de 64 bits e x86 de 64 bits. A compilação é independente do Vite. Execute os comandos na raiz do repositório.
+A prévia **5.1.0-experimental.1** instala o pacote separado `br.org.cep.robovoice.experimental`. O ícone aparece como **RoboVoice Experimental**. A versão estável `br.org.cep.robovoice` continua instalada e mantém seus dados. A prévia tem suas próprias configurações e permissões.
+
+O aplicativo funciona no Android 6 ou superior (API 23). O mesmo arquivo inclui ARM de 32 bits, ARM de 64 bits e x86 de 64 bits. A compilação é independente do Vite. Execute os comandos na raiz do repositório.
 
 ## IA opcional e privacidade
 
@@ -37,12 +39,15 @@ No aparelho, confira também Ajustes → Ajuste avançado do rosto. Alterne entr
 
 ```powershell
 pwsh -File android/build.ps1 -TestNative
+pwsh -File android/build.ps1 -CheckAndroid
 pwsh -File android/build.ps1
 ```
 
 O primeiro comando compila uma DLL de teste com os mesmos fontes e executa `test/NativeVoiceTest.java` com verificação JNI na JVM do Windows. Ele cobre confirmação manual, 1.000 turnos automáticos, cancelamento, limites dos inteiros, boca e piscar. Também executa `test/VoiceComponentsTest.java` para verificar respostas locais e o cálculo da amplitude do áudio. Dispensa assinatura e SDK Android. Para validar o microfone, a voz em português, a latência e a instalação, teste também no tablet.
 
-O segundo comando gera `public/robovoice-android.apk`. O script compila os recursos com AAPT2, o Java com javac e D8 e as três bibliotecas com rustc, Clang e LLD. Ele compara os símbolos JNI com os cabeçalhos gerados por javac, alinha o pacote, assina, verifica a assinatura e o alinhamento e informa o SHA-256 do arquivo. Gere o APK antes de montar a versão do site que o distribui.
+O segundo comando compila recursos, Java, DEX e as três bibliotecas nativas, confere os símbolos JNI e verifica o alinhamento do APK temporário. O script descarta o pacote sem usar chaves de assinatura nem alterar o APK público.
+
+O terceiro comando gera `public/robovoice-android.apk`. O script compila os recursos com AAPT2, o Java com javac e D8 e as três bibliotecas com rustc, Clang e LLD. Ele compara os símbolos JNI com os cabeçalhos gerados por javac, alinha o pacote, assina, verifica a assinatura e o alinhamento e informa o SHA-256 do arquivo. Gere o APK antes de montar a versão do site que o distribui.
 
 ## Teste de contrato da Groq sem rede
 
@@ -84,14 +89,25 @@ Para **atualizar uma instalação existente**, preserve a chave original, aument
 
 Proteja a chave e mantenha uma cópia de recuperação em um cofre privado. Copiar apenas os dois arquivos para outro computador não garante o acesso à senha vinculada ao perfil. Antes de trocar ou remover o perfil, prepare e teste uma cópia PKCS#12 com uma senha independente em ambiente seguro. Mantenha os arquivos de chave e as senhas fora do Git, do site, do APK e dos pacotes de código-fonte. Perder a chave impede instalar uma atualização sobre a versão já distribuída.
 
-O comando com `-TestNative` também executa `test/FaceMotionTest.java`. O teste usa um relógio simulado para conferir a entrada, as transições entre turnos, o retorno do olhar, as piscadas, os toques e a redução de movimento. A contagem de poses agendadas serve para detectar regressões na frequência de desenho. Para medir a taxa de quadros real, execute no tablet.
+O comando com `-TestNative` também executa `test/FaceMotionTest.java`. O teste usa um relógio simulado para conferir a entrada, as transições entre turnos, o retorno do olhar, as piscadas, os toques e a redução de movimento. Compara o resultado integrado de boca e pálpebras com as funções individuais em 16.000 instantes. A contagem de poses agendadas serve para detectar regressões na frequência de desenho. Para medir a taxa de quadros real, execute no tablet.
 
 ## Limites do módulo nativo
 
 | Chamada | Contrato e saída |
 | --- | --- |
 | `NativeVoice.next(int, int, boolean)` | JNI encaminha estado, evento e modo para `rv_next` por ABI C. O Rust devolve o próximo estado por valor. Um estado inválido retorna repouso. |
+| `NativeVoice.localIntent(byte[])` | Recebe texto ASCII normalizado e devolve 1 a 7 para uma das respostas locais, zero para pergunta sem correspondência ou −1 para entrada inválida. |
+| `NativeVoice.pose(…, float[])` | Recebe a fase do ciclo de 0 a 15.999 ms, tempos relativos, estado, opções, expressão anterior, alvo e dados da fala. Escreve 11 valores e devolve o intervalo até o próximo desenho em ms. Zero suspende os desenhos e −1 indica fase ou vetor inválido. |
 | `NativeVoice.mouth(int, int)` | O C++ recebe milissegundos e velocidade em porcentagem. A velocidade é limitada ao intervalo de 50 a 200. A abertura vai de 0 a 1.000. |
 | `NativeVoice.blink(int)` | O C++ recebe milissegundos e retorna o fechamento dos olhos de 0 a 1.000. Tempos negativos retornam zero nas duas animações. |
+| `NativeVoice.peakPcm16(byte[], int, int)` | O C++ recebe o PCM16 little-endian, o deslocamento e o comprimento em bytes. Devolve o pico absoluto de 0 a 32.768, zero para intervalo vazio e −1 para vetor nulo, comprimento ímpar ou intervalo inválido. |
 
-Os argumentos são inteiros de 32 bits e o booleano JNI ocupa um byte. Os métodos são estáticos, síncronos e sem estado compartilhado. Nenhum ponteiro ou objeto Java é guardado ou liberado pelo módulo. O código usa Rust `no_std` e C++ sem exceções. O linker recusa símbolos indefinidos. Isso permite compilar os objetos sem bibliotecas do sistema Android. Reavalie o uso do NDK ao acrescentar novas interfaces nativas ou dependências de runtime.
+Os inteiros JNI têm 32 bits e o booleano ocupa um byte. Os métodos são estáticos, síncronos e sem estado compartilhado. Nenhum ponteiro ou objeto Java é guardado ou liberado pelo módulo. O código usa Rust `no_std` e C++ sem exceções. O linker recusa símbolos indefinidos. O build usa a tabela JNI de `jni.h` do JDK 17 com tipos definidos para as três ABIs Android e o teste Win64. O cabeçalho inclui `stdio.h` sem utilizar suas declarações, por isso o build fornece um arquivo vazio no diretório temporário. Se o cabeçalho passar a exigir a biblioteca C, reavalie o uso do NDK.
+
+Mantenha `audio-core/src/intent.rs` ao lado do projeto Android. O Rust o inclui diretamente no build, sem Cargo. No modo local, `LocalReply` normaliza a pergunta e cria um vetor ASCII exclusivo. O C++ empresta os bytes a `rv_intent` durante a chamada e os libera com `JNI_ABORT`. O Rust usa o byte inferior de `classify(texto, 1)`. O Java mantém as frases e a seleção da voz. A comparação de prefixos usa uma implementação interna de `memcmp`, sem exportação adicional.
+
+`FaceMotion` mantém o relógio e um vetor de 11 valores `float` por rosto. Em uma chamada por desenho, o C++ calcula posição horizontal e vertical, elevação, foco, pensamento, curiosidade, piscadela, sorriso, fase da piscada, fechamento das pálpebras e abertura da boca sem PCM, nessa ordem. O vetor ocupa 44 bytes de dados e é reutilizado na thread da interface. O Clang desativa a fusão de multiplicações e somas para preservar o arredondamento do Java. `FaceView` continua responsável pelo Canvas e pela postagem do próximo desenho. O custo da chamada JNI pode superar o do cálculo Java isolado.
+
+`SpeechEnvelope` divide o áudio em quadros de 50 ms. O Java reúne bytes de amostras incompletas, processa fragmentos menores que 256 bytes e publica os quadros completos para a animação. Em trechos maiores, a chamada JNI calcula o pico por lote na mesma thread do callback de síntese. O C++ lê regiões de até 2.048 bytes na pilha, respeita deslocamentos ímpares e propaga exceções da JVM. Atingida a amplitude máxima, o Java avança até o fim do quadro sem recalcular o pico.
+
+O teste `-TestNative` compara picos com uma referência Java em intervalos de tamanhos variados e cobre cortes de amostra, canais estéreo, troca de tamanho de quadro, saturação e limites do vetor. Antes de ajustar o limiar de 256 bytes, compare a mesma sequência de PCM no aparelho com e sem a chamada nativa. Separe o tempo de processamento da amplitude do tempo de síntese de voz.

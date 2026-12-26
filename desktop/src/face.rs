@@ -141,6 +141,10 @@ pub fn paint(ui: &mut Ui, r: Rect, v: &Value, t: f32, mode: &str, filter: &str) 
 
 fn draw(ui: &mut Ui, r: Rect, v: &Value, t: f32, mode: &str, filter: &str, level: f32) {
     let p = ui.painter_at(r);
+    // A clipped preview still reserves its layout space and updates its live meter.
+    if !p.clip_rect().is_positive() {
+        return;
+    }
     let scale = face_scale(r, v);
     if scale <= 0. {
         return;
@@ -459,10 +463,14 @@ fn draw(ui: &mut Ui, r: Rect, v: &Value, t: f32, mode: &str, filter: &str, level
                         p.circle_stroke(pos, rad * 1.1, stroke(1.6, dim(ic, pct("outer") * glow)));
                     }
                     let count = n("sectors", 32.) as usize;
-                    for j in 0..count {
+                    let sector_stroke = stroke(1., dim(ic, 0.58));
+                    p.extend((0..count).map(|j| {
                         let d = Vec2::angled(j as f32 * TAU / count as f32) * rad;
-                        p.line_segment([pos + d * 0.71, pos + d * 0.9], stroke(1., dim(ic, 0.58)));
-                    }
+                        Shape::LineSegment {
+                            points: [pos + d * 0.71, pos + d * 0.9],
+                            stroke: sector_stroke,
+                        }
+                    }));
                     p.circle_filled(
                         pos + vec2(0.26, -0.41) * rad,
                         rad * 0.105,
@@ -480,15 +488,14 @@ fn draw(ui: &mut Ui, r: Rect, v: &Value, t: f32, mode: &str, filter: &str, level
                 ) * scale
                 + off;
             let rot = emath::Rot2::from_angle((tilt + s * n("browTilt", 0.)).to_radians());
+            let width = pct("browWidth");
+            let arch = n("arch", 10.);
             let pts = (0..=22)
                 .map(|i| {
                     let x = i as f32 / 11. - 1.;
                     brow_center
                         + rot
-                            * vec2(
-                                x * 112. * pct("browWidth"),
-                                x * x * n("arch", 10.) * 2. + s * x * 6.,
-                            )
+                            * vec2(x * 112. * width, x * x * arch * 2. + s * x * 6.)
                             * (scale * size)
                 })
                 .collect();
@@ -504,21 +511,21 @@ fn draw(ui: &mut Ui, r: Rect, v: &Value, t: f32, mode: &str, filter: &str, level
         let r = emath::Rot2::from_angle(angle.to_radians());
         let mid = center + vec2(0., 103.) * scale + off;
         let jaw = level * 40.;
+        let opening = pct("jaw");
+        let width = pct("lipWidth");
+        let smile = 1.65 * n("smile", 11.);
+        let mouth_scale = scale * k * n("mouthScale", 1.);
         let lipline = |d: f32| {
+            let bend = smile + d * jaw * opening;
             (0..=24)
                 .map(|i| {
                     let x = i as f32 / 12. - 1.;
-                    mid + r
-                        * vec2(
-                            x * 103. * pct("lipWidth"),
-                            (1. - x * x) * (1.65 * n("smile", 11.) + d * jaw * pct("jaw")),
-                        )
-                        * (scale * k * n("mouthScale", 1.))
+                    mid + r * vec2(x * 103. * width, (1. - x * x) * bend) * mouth_scale
                 })
                 .collect::<Vec<_>>()
         };
         let lo = lipline(1.);
-        if talk && pct("jaw") > 0. {
+        if talk && opening > 0. {
             let up = lipline(-0.75);
             // During quiet syllables both lips curve down. A single convex fill
             // would paint across the smile even when the opening is tiny.
@@ -545,9 +552,61 @@ fn draw(ui: &mut Ui, r: Rect, v: &Value, t: f32, mode: &str, filter: &str, level
 }
 
 #[cfg(test)]
+#[path = "face_bench.rs"]
+mod bench;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn iris_brow_and_lip_controls_follow_the_current_frame() {
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(900., 490.));
+        let mut profile = crate::lab::config::defaults();
+        for (width, level, sectors, expected) in [(100, 0., 0, 368.625), (50, 0.5, 48, 381.125)] {
+            profile["sectors"] = json!(sectors);
+            profile["browWidth"] = json!(width);
+            profile["arch"] = json!(15);
+            profile["smile"] = json!(10);
+            profile["lipWidth"] = json!(80);
+            profile["mouthScale"] = json!(1.25);
+            profile["jaw"] = json!(50);
+            let output = ctx.run(RawInput::default(), |ctx| {
+                let mut ui = Ui::new(
+                    ctx.clone(),
+                    Id::new("stage"),
+                    UiBuilder::new().max_rect(rect),
+                );
+                draw(&mut ui, rect, &profile, 0., "Falando", "", level);
+            });
+            let lines = output
+                .shapes
+                .iter()
+                .filter(|s| matches!(s.shape, Shape::LineSegment { .. }));
+            assert_eq!(lines.count(), sectors * 2);
+            let paths = |len| {
+                output.shapes.iter().filter_map(move |s| match &s.shape {
+                    Shape::Path(path) if path.points.len() == len => Some(&path.points),
+                    _ => None,
+                })
+            };
+            let brows: Vec<_> = paths(23).collect();
+            assert_eq!(brows.len(), 2);
+            let half = if width == 100 { 112. } else { 56. };
+            assert_eq!(brows[0][0], pos2(245. - half, 149.));
+            assert_eq!(brows[1][0], pos2(655. - half, 137.));
+            let lips: Vec<_> = paths(25).collect();
+            assert_eq!(lips.len(), if level == 0. { 1 } else { 2 });
+            let lower = lips.last().unwrap();
+            assert_eq!(lower[0], pos2(347., 348.));
+            assert_eq!(lower[12], pos2(450., expected));
+            if level > 0. {
+                assert_eq!(lips[0][12], pos2(450., 359.25));
+            }
+        }
+    }
 
     #[test]
     fn live_meter_smooths_syllables_and_resets_after_a_pause() {
