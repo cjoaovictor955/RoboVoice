@@ -189,6 +189,20 @@
   border-bottom: 1px solid var(--edge);
   padding-top: 6px;
 }
+.rv-dial[data-sliding] {
+  contain: strict;
+  transform: translateZ(0);
+}
+.rv-dial[data-sliding] input[type='range']:focus-visible {
+  outline-offset: -2px;
+}
+.rv-workshop .rv-pupil {
+  will-change: transform;
+}
+.rv-monitor,
+.rv-fields {
+  transform: translateZ(0);
+}
 .rv-dial button,
 .rv-color button {
   border: 0;
@@ -203,6 +217,7 @@
   padding-right: 6px;
 }
 .rv-readout input {
+  contain: strict;
   width: 56px;
   text-align: center;
   height: 40px;
@@ -216,6 +231,7 @@
   font-size: 11px;
 }
 .rv-dial input[type='range'] {
+  contain: strict;
   width: 100%;
   cursor: pointer;
   height: 36px;
@@ -290,7 +306,7 @@
     border-left: 0;
   }
 }
-@media (max-height: 540px) and (min-width: 550px) {
+@media (max-height: 540px) and (min-width: 460px) {
   .rv-workspace {
     grid-template-columns: 43% 57%;
     grid-template-rows: 100%;
@@ -310,5 +326,24 @@
   .rv-scenes button {
     padding: 0 3px;
     font-size: 11px;
+  }
+}
+@media (max-height: 540px) and (min-width: 460px) and (max-width: 600px) {
+  .rv-scenes {
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+  .rv-scenes button {
+    flex: 1 0 auto;
+  }
+  .rv-fields {
+    padding: 3px 6px 10px;
+  }
+  .rv-fields label {
+    gap: 4px;
+  }
+  .rv-fields select {
+    padding: 0 4px;
+    max-width: 55%;
   }
 }

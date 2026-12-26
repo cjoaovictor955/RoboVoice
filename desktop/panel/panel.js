@@ -1,6 +1,8 @@
-import { $, canvas, el, log, metrics, notice, num, report, request } from './shared.js';
-import { analyze, configureFilters, drawWave, stopAudio } from './audio.js';
-import './studio.js';
+import { $, canvas, el, log, metrics, notice, num, report, request, values } from './shared.js';
+import { analyze, drawWave, stopAudio } from './audio.js';
+import { configureDraft, snapshotDraft, restoreDraft } from './studio.js';
+import { runSuite, getResults } from './bench.js';
+import { refreshTablet } from './tablet.js';
 
 function navigate() {
   const links = document.querySelectorAll('nav a');
@@ -19,6 +21,7 @@ function navigate() {
   }
   draw();
   drawWave();
+  refreshTablet();
 }
 window.addEventListener('hashchange', navigate);
 document.querySelector('.skip').onclick = (event) => {
@@ -224,6 +227,7 @@ async function benchmark() {
     $('arc').parentNode.parentNode.title = num(Math.max(0, 100 - cpuPct), 2) + '% do tempo de áudio livre';
     $('benchResult').textContent = num(elapsedMs, 2) + ' ms · ' + num(cpuPct, 3) + '% do tempo de áudio';
     log('DSP processou ' + seconds + ' s a ' + num(rate / 1000) + ' kHz em ' + num(elapsedMs, 2) + ' ms.');
+    return true;
   } catch {
     if (current === generation) {
       $('benchResult').textContent = 'Falha ao testar o motor';
@@ -251,6 +255,7 @@ async function latency() {
     metrics.latencyMs = times[2];
     $('ping').textContent = 'Mediana de ' + num(times[2]) + ' ms · de ' + num(times[0]) + ' a ' + num(times[4]) + ' ms';
     log('Latência local em 5 medições · ' + num(times[2]) + ' ms.');
+    return true;
   } catch {
     if (current === generation) {
       $('ping').textContent = 'Não foi possível medir a conexão.';
@@ -265,9 +270,12 @@ $('latency').onclick = latency;
 // The desktop bridge only accepts named, silent operations and numeric DSP changes.
 const commands = new Map([
   ['benchmark', benchmark], ['latency', latency], ['analyze-tone', () => analyze(true)],
-  ['reset-metrics', reset], ['pause', () => pause(true)], ['resume', () => pause(false)],
-  ['configure', configureFilters],
+  ['reset-metrics', () => { reset(); return true; }],
+  ['pause', () => { pause(true); return true; }], ['resume', () => { pause(false); return true; }],
+  ['configure', configureDraft], ['snapshot', snapshotDraft], ['restore', restoreDraft],
+  ['suite', runSuite],
 ]);
+const state = () => ({ values: values(), results: getResults() });
 let closing = false;
 let online;
 function connection(value) {
@@ -281,28 +289,35 @@ function connection(value) {
 async function poll() {
   if (!closing && !document.hidden) {
     try {
-      const { action, config, studio } = await request('commands');
+      const { action, config, studio, id, preset } = await request('commands');
       if (studio?.updated) {
         const ms = value => Number.isFinite(value) ? num(value,0)+' ms' : '—';
         $('appTiming').textContent = 'Abertura ' + ms(studio.startupMs) + ' · Estúdio ' + ms(studio.studioMs) +
           ' · Digitação ' + ms(studio.typingMs) + ' · ' + num(studio.nodes,0) + ' elementos · ' +
           new Date(studio.updated).toLocaleTimeString('pt-BR');
       }
-      if (!closing && !document.hidden && commands.has(action)) {
-        log('Comando recebido · ' + action, 'MCP');
-        commands.get(action)(config);
+      if (action || id != null) {
+        let ok = false;
+        if (!closing && !document.hidden && commands.has(action)) {
+          log('Comando recebido · ' + action, 'MCP');
+          try {
+            ok = await commands.get(action)(action === 'suite' ? preset : config) === true;
+          } catch { ok = false; }
+        }
+        if (!ok) log('Comando recusado ou interrompido. Verifique o estado do painel e os parâmetros.', 'Erro');
+        if (id != null && !closing) await request('ack', { body: JSON.stringify({ id, ok, ...state() }) });
       }
       connection(true);
     } catch {
       connection(false);
     }
   }
-  setTimeout(poll, 2050);
+  setTimeout(poll, mcp === '1' && !document.hidden ? 500 : 2050);
 }
 async function sync() {
   if (!closing && !document.hidden) {
     try {
-      await request('metrics', { body: JSON.stringify(metrics) });
+      await request('metrics', { body: JSON.stringify({ ...metrics, ...state() }) });
     } catch {
       connection(false);
     }

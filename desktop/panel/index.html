@@ -30,9 +30,11 @@
     <aside>
       <nav aria-label="Testes e configurações">
         <a href="#monitor" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Desempenho</a>
+        <a href="#bancada"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8M10 3v6l-7 11h18L14 9V3M7 14h10"/></svg>Bancada</a>
         <a href="#sinal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>Sinal e filtros</a>
         <a href="#voz"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-4 0h8"/></svg>Fala e escuta</a>
         <a href="#rosto"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="6"/><path d="M7 10v2m10-2v2m-8 3q3 2 6 0"/></svg>Rosto e palco</a>
+        <a href="#tablet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M18 11v2"/></svg>Simular tablet</a>
         <a href="#eventos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h1m0 6H3m0 6h1M9 6h12M9 12h12M9 18h12"/></svg>Eventos <span id="count">0</span></a>
       </nav>
       <div class="config">
@@ -90,6 +92,36 @@
           </article>
         </div>
         <p class="foot">Medições desta aba, atualizadas a cada segundo. P95 indica o limite de tempo de 95% dos quadros. A memória JavaScript é uma estimativa do navegador.</p>
+      </section>
+
+      <section id="bancada" hidden>
+        <div class="heading">
+          <div><div class="eyebrow">Testes automáticos</div><h1>Bancada</h1></div>
+          <div class="actions"><button id="suiteCancel" disabled>Interromper</button><button id="runSuite" class="primary">Executar testes</button></div>
+        </div>
+        <article>
+          <div class="row"><h2>Plano de teste</h2><span class="tag">Sem microfone e sem reprodução</span></div>
+          <div id="plan" class="fields"></div>
+          <p id="planInfo"></p>
+          <details><summary>Varredura de frequência e carga</summary><div class="fields" id="sweep"></div>
+            <p>A varredura usa os filtros e a taxa de amostragem da aba Sinal e filtros. Os ensaios de silêncio e limite usam parâmetros de controle fixos.</p>
+          </details>
+          <progress id="suiteProgress" value="0" max="1" aria-label="Progresso dos testes"></progress>
+          <p id="suiteStatus" role="status">Escolha um plano e execute os testes.</p>
+        </article>
+        <div class="metrics" id="suiteCards"></div>
+        <article>
+          <div class="row"><h2>Resultados</h2><div class="actions">
+            <button id="setReference" disabled>Usar como referência</button>
+            <button id="suiteExport" disabled>Baixar relatório</button>
+          </div></div>
+          <p id="comparison">Guarde um resultado nesta aba para comparar as próximas medições.</p>
+          <div id="suiteRows"></div>
+        </article>
+        <article class="stageActions">
+          <a class="button" href="/?diagnostico=1" target="_blank" rel="noopener">Medir editor de rosto</a>
+          <p>Mantenha essa janela visível. O MCP pode repetir o teste de arraste sem salvar alterações.</p>
+        </article>
       </section>
 
       <section id="sinal" hidden>
@@ -174,7 +206,52 @@
             <p>Selecione o enquadramento completo para exibir o fundo e os efeitos. No robô, desligue “Preferir cores do perfil” para usar as cores acima.</p>
           </article>
         </div>
-        <div class="actions"><a class="button" href="/?robo=1" target="_blank" rel="noopener">Abrir apresentação ↗</a></div>
+        <article>
+          <h2>Acabamento do rosto leve</h2>
+          <details><summary>Lentes e reflexos</summary><div id="lenses" class="fields"></div></details>
+          <details><summary>Sobrancelhas e boca</summary><div id="expression" class="fields"></div></details>
+          <details><summary>Cores por elemento</summary><p>Marque o elemento para substituir a cor do perfil. Desmarque para restaurar a cor herdada.</p><div id="tints" class="fields"></div></details>
+        </article>
+        <div class="actions stageActions"><a class="button" href="/?robo=1" target="_blank" rel="noopener">Abrir apresentação ↗</a></div>
+      </section>
+
+      <section id="tablet" hidden>
+        <div class="heading">
+          <div><div class="eyebrow">Janela isolada</div><h1>Simular tablet</h1></div>
+          <div class="actions">
+            <button id="tabletClose" disabled>Encerrar simulação</button>
+            <button id="tabletOpen" class="primary" type="submit" form="tabletForm" disabled>Abrir simulação</button>
+          </div>
+        </div>
+        <article>
+          <div class="row"><h2>Estado do simulador</h2><span class="tag" id="tabletStatus" role="status">Consultando</span></div>
+          <p id="tabletInfo">O teste abre o editor em uma janela separada neste computador.</p>
+          <p id="tabletError" role="alert" class="error" hidden></p>
+        </article>
+        <form id="tabletForm" class="columns">
+          <article>
+            <h2>Dispositivo</h2>
+            <label>Perfil de teste
+              <select id="tabletPreset">
+                <option value="basic">Básico · 1 GB de RAM</option>
+                <option value="low">Restrito · 512 MB de RAM</option>
+                <option value="busy">Sob carga · 1 GB de RAM</option>
+                <option value="wide">Tela ampla · 1,5 GB de RAM</option>
+                <option value="custom" disabled>Personalizado</option>
+              </select>
+            </label>
+            <div class="fields" id="tabletHardware"></div>
+            <p>A RAM declarada orienta a pressão de memória. O limite do heap restringe a memória do JavaScript, sem limitar toda a memória física do PC.</p>
+            <p>A CPU é desacelerada pelo protocolo de depuração do Chrome (CDP). O espaço livre é uma cota virtual e não preenche o disco.</p>
+          </article>
+          <article>
+            <h2>Tela e travamentos</h2>
+            <div class="fields" id="tabletDisplay"></div>
+            <p>Os modos de cor simulam telas desbotadas, tons quentes e a paleta de 16 bits RGB565.</p>
+            <p>O bloqueio sintético pausa a execução apenas no editor simulado. Use 0 ms para desligar. A simulação aproxima o comportamento de um tablet e precisa de confirmação no aparelho.</p>
+          </article>
+        </form>
+        <p>Estes ajustes ficam separados do perfil de teste. Para mudar a janela em execução, encerre a simulação e abra outra.</p>
       </section>
 
       <section id="eventos" hidden>

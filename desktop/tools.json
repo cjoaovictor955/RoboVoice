@@ -1,0 +1,1103 @@
+[
+  {
+    "name": "studio_status",
+    "description": "Versão, processo local, filas e disponibilidade do painel e editor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_metrics",
+    "description": "Últimas medições do painel e do Estúdio.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_benchmark",
+    "description": "Cronometra o motor nativo com sinal sintético.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {
+          "type": "number",
+          "minimum": 8000,
+          "maximum": 96000,
+          "multipleOf": 1
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 60,
+          "multipleOf": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_probe",
+    "description": "Analisa um tom de teste sem microfone.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "hz": {
+          "type": "number",
+          "minimum": 80,
+          "maximum": 3000,
+          "multipleOf": 1
+        },
+        "gainDb": {
+          "type": "number",
+          "minimum": -24,
+          "maximum": 24
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_run",
+    "description": "Agenda uma ação no painel. Verifique o id com studio_command.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "benchmark",
+            "latency",
+            "analyze-tone",
+            "reset-metrics",
+            "pause",
+            "resume"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_configure",
+    "description": "Ajusta o rascunho do painel. Não grava o perfil nem inicia dispositivos.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "gainDb": {
+          "type": "number",
+          "minimum": -24,
+          "maximum": 24
+        },
+        "gateDb": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": -10
+        },
+        "highpassHz": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "lowpassHz": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 20000
+        },
+        "limiterDb": {
+          "type": "number",
+          "minimum": -24,
+          "maximum": 0
+        },
+        "gateReductionDb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 80
+        },
+        "voiceMarginDb": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 40
+        },
+        "signal": {
+          "type": "string",
+          "enum": [
+            "voice",
+            "sine",
+            "noise",
+            "silence"
+          ]
+        },
+        "rate": {
+          "type": "number",
+          "enum": [
+            16000,
+            24000,
+            44100,
+            48000
+          ]
+        },
+        "tone": {
+          "type": "number",
+          "minimum": 60,
+          "maximum": 4000,
+          "multipleOf": 10
+        },
+        "level": {
+          "type": "number",
+          "minimum": -72,
+          "maximum": -3,
+          "multipleOf": 1
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2,
+          "multipleOf": 0.5
+        },
+        "echoCancellation": {
+          "type": "boolean"
+        },
+        "noiseSuppression": {
+          "type": "boolean"
+        },
+        "autoGainControl": {
+          "type": "boolean"
+        },
+        "speedRate": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2,
+          "multipleOf": 0.05
+        },
+        "pitch": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2,
+          "multipleOf": 0.05
+        },
+        "volume": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "multipleOf": 1
+        },
+        "language": {
+          "type": "string",
+          "enum": [
+            "pt-BR",
+            "pt-PT",
+            "en-US",
+            "es-ES"
+          ]
+        },
+        "interim": {
+          "type": "boolean"
+        },
+        "presentation": {
+          "type": "string",
+          "enum": [
+            "face-only",
+            "complete"
+          ]
+        },
+        "lightweight": {
+          "type": "boolean"
+        },
+        "primaryColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "secondaryColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "useProfileColors": {
+          "type": "boolean"
+        },
+        "motionStyle": {
+          "type": "string",
+          "enum": [
+            "calm",
+            "natural",
+            "expressive"
+          ]
+        },
+        "gestureMode": {
+          "type": "string",
+          "enum": [
+            "contextual",
+            "off"
+          ]
+        },
+        "animationIntensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1.5,
+          "multipleOf": 0.01
+        },
+        "glowIntensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1.5,
+          "multipleOf": 0.01
+        },
+        "eyeScale": {
+          "type": "number",
+          "minimum": 0.75,
+          "maximum": 1.3,
+          "multipleOf": 0.01
+        },
+        "mouthScale": {
+          "type": "number",
+          "minimum": 0.75,
+          "maximum": 1.35,
+          "multipleOf": 0.01
+        },
+        "background": {
+          "type": "string",
+          "enum": [
+            "aurora",
+            "nebula",
+            "sunset",
+            "midnight",
+            "matrix"
+          ]
+        },
+        "eyeStyle": {
+          "type": "string",
+          "enum": [
+            "orb",
+            "capsule",
+            "minimal",
+            "digital",
+            "anime",
+            "pixel"
+          ]
+        },
+        "showGrid": {
+          "type": "boolean"
+        },
+        "showRings": {
+          "type": "boolean"
+        },
+        "showParticles": {
+          "type": "boolean"
+        },
+        "showHalo": {
+          "type": "boolean"
+        },
+        "showShoulders": {
+          "type": "boolean"
+        },
+        "sweepStart": {
+          "type": "number",
+          "minimum": 80,
+          "maximum": 500,
+          "multipleOf": 1
+        },
+        "sweepEnd": {
+          "type": "number",
+          "minimum": 550,
+          "maximum": 1200,
+          "multipleOf": 1
+        },
+        "sweepSteps": {
+          "type": "number",
+          "minimum": 3,
+          "maximum": 12,
+          "multipleOf": 1
+        },
+        "sweepLevel": {
+          "type": "number",
+          "minimum": -48,
+          "maximum": -3,
+          "multipleOf": 1
+        },
+        "suiteRounds": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 5,
+          "multipleOf": 1
+        },
+        "suiteSeconds": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10,
+          "multipleOf": 1
+        },
+        "suitePreset": {
+          "type": "string",
+          "enum": [
+            "quick",
+            "audio",
+            "performance",
+            "full"
+          ]
+        },
+        "eyeWidth": {
+          "type": "number",
+          "minimum": 65,
+          "maximum": 125,
+          "multipleOf": 1
+        },
+        "eyeHeight": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 135,
+          "multipleOf": 1
+        },
+        "eyeTilt": {
+          "type": "number",
+          "minimum": -18,
+          "maximum": 18,
+          "multipleOf": 1
+        },
+        "rim": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 150,
+          "multipleOf": 1
+        },
+        "lower": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "multipleOf": 1
+        },
+        "glass": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60,
+          "multipleOf": 1
+        },
+        "iris": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 115,
+          "multipleOf": 1
+        },
+        "pupil": {
+          "type": "number",
+          "minimum": 45,
+          "maximum": 130,
+          "multipleOf": 1
+        },
+        "ring": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 150,
+          "multipleOf": 1
+        },
+        "sectors": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 48,
+          "multipleOf": 1
+        },
+        "outer": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "multipleOf": 1
+        },
+        "reflection": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "multipleOf": 1
+        },
+        "browWidth": {
+          "type": "number",
+          "minimum": 45,
+          "maximum": 135,
+          "multipleOf": 1
+        },
+        "browWeight": {
+          "type": "number",
+          "minimum": 25,
+          "maximum": 200,
+          "multipleOf": 1
+        },
+        "browTilt": {
+          "type": "number",
+          "minimum": -25,
+          "maximum": 25,
+          "multipleOf": 1
+        },
+        "arch": {
+          "type": "number",
+          "minimum": -10,
+          "maximum": 26,
+          "multipleOf": 1
+        },
+        "browLift": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 160,
+          "multipleOf": 1
+        },
+        "lipWidth": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 140,
+          "multipleOf": 1
+        },
+        "lipWeight": {
+          "type": "number",
+          "minimum": 30,
+          "maximum": 180,
+          "multipleOf": 1
+        },
+        "smile": {
+          "type": "number",
+          "minimum": -16,
+          "maximum": 27,
+          "multipleOf": 1
+        },
+        "jaw": {
+          "type": "number",
+          "minimum": 20,
+          "maximum": 155,
+          "multipleOf": 1
+        },
+        "lipFill": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "multipleOf": 1
+        },
+        "blink": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 200,
+          "multipleOf": 1
+        },
+        "travel": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 135,
+          "multipleOf": 1
+        },
+        "breath": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 180,
+          "multipleOf": 1
+        },
+        "pulse": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 150,
+          "multipleOf": 1
+        },
+        "pulseTime": {
+          "type": "number",
+          "minimum": 600,
+          "maximum": 4000,
+          "multipleOf": 1
+        },
+        "tintLeftEye": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "useLeftEye": {
+          "type": "boolean"
+        },
+        "tintRightEye": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "useRightEye": {
+          "type": "boolean"
+        },
+        "tintLeftBrow": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "useLeftBrow": {
+          "type": "boolean"
+        },
+        "tintRightBrow": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "useRightBrow": {
+          "type": "boolean"
+        },
+        "tintMouth": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "useMouth": {
+          "type": "boolean"
+        },
+        "tintIris": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "useIris": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_settings",
+    "description": "Lê apenas parâmetros permitidos, sem texto, áudio ou chaves.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_snapshot",
+    "description": "Guarda uma cópia temporária dos ajustes do painel.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_restore",
+    "description": "Restaura a cópia temporária dos ajustes no painel.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_suite",
+    "description": "Executa uma bateria de testes na Bancada.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "preset": {
+          "type": "string",
+          "enum": [
+            "quick",
+            "audio",
+            "performance",
+            "full"
+          ]
+        }
+      },
+      "required": [
+        "preset"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_results",
+    "description": "Último resultado da Bancada e do arraste no editor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_timeline",
+    "description": "Série de até 60 amostras de desempenho da sessão.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 60,
+          "multipleOf": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_command",
+    "description": "Situação de uma ação pelo id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "multipleOf": 1
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_cancel",
+    "description": "Cancela um comando ainda na fila.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "multipleOf": 1
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_tablet",
+    "description": "Abre uma simulação descartável de tablet no PC. Feche a anterior antes de repetir.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ramMB": {
+          "type": "integer",
+          "enum": [
+            512,
+            1024,
+            1536
+          ]
+        },
+        "storageGB": {
+          "type": "integer",
+          "enum": [
+            8,
+            16
+          ]
+        },
+        "freeMB": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 1024,
+          "multipleOf": 1
+        },
+        "cores": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            4
+          ]
+        },
+        "cpu": {
+          "type": "integer",
+          "enum": [
+            4,
+            8,
+            12,
+            20,
+            32
+          ]
+        },
+        "width": {
+          "type": "number",
+          "minimum": 480,
+          "maximum": 1280,
+          "multipleOf": 1
+        },
+        "height": {
+          "type": "number",
+          "minimum": 320,
+          "maximum": 900,
+          "multipleOf": 1
+        },
+        "colors": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "washed",
+            "warm",
+            "rgb565"
+          ]
+        },
+        "stallMs": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 400,
+          "multipleOf": 1
+        },
+        "periodMs": {
+          "type": "number",
+          "minimum": 1000,
+          "maximum": 5000,
+          "multipleOf": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_tablet_close",
+    "description": "Fecha apenas o simulador e descarta seu perfil.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_tablet_status",
+    "description": "Estado, limites e observações do tablet descartável.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_storage",
+    "description": "Testa uma reserva virtual no tablet. Não grava arquivos.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sizeMB": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 2048,
+          "multipleOf": 1
+        }
+      },
+      "required": [
+        "sizeMB"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_render",
+    "description": "Mede a prévia do editor aberto por Medir editor de rosto. Não aplica mudanças.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "frames": {
+          "type": "number",
+          "minimum": 20,
+          "maximum": 160,
+          "multipleOf": 1
+        },
+        "field": {
+          "type": "string",
+          "enum": [
+            "iris",
+            "pupil",
+            "ring",
+            "sectors",
+            "eyeWidth",
+            "eyeHeight",
+            "eyeTilt"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_system",
+    "description": "Plataforma, arquitetura e paralelismo disponíveis. Sem dados de identidade.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_memory",
+    "description": "Memória física e uso do processo local em MiB.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_event_loop",
+    "description": "Atraso dos temporizadores e ocupação do servidor local.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "durationMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 1500,
+          "default": 250
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_frequency_sweep",
+    "description": "Resposta em dB dos filtros de 200 Hz e 3 kHz com tons sintéticos.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 96000,
+          "default": 48000
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_gain",
+    "description": "Ganho aplicado e erro de nível com um tom de referência.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 96000,
+          "default": 48000
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_noise",
+    "description": "Mede ruído branco sintético em três níveis e silêncio digital.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 96000,
+          "default": 48000
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_clipping",
+    "description": "Compara a saturação de entrada em três amplitudes sintéticas.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 96000,
+          "default": 48000
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_gate",
+    "description": "Mede a atenuação do gate acima e abaixo do limiar de −45 dBFS.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 96000,
+          "default": 48000
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_limiter",
+    "description": "Compara o pico de saída com três tetos do limitador.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 96000,
+          "default": 48000
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_batch_benchmark",
+    "description": "Repete o benchmark nativo e calcula a mediana. O percentual mede tempo relativo ao áudio.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 96000,
+          "default": 48000
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 3
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 5,
+          "default": 3
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_regression",
+    "description": "Verifica silêncio, frequência, ganho, gate, limitador e saturação contra referências fixas.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 96000,
+          "default": 48000
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "studio_integrity",
+    "description": "Compara os arquivos da distribuição com o inventário SHA-256 local. Retorna apenas contagens e sucesso.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  }
+]

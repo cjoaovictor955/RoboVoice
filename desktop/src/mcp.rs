@@ -11,68 +11,11 @@ use std::{
 const MAX: u64 = 65536;
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-fn tool(name: &str, description: &str, properties: Value, required: &[&str], read: bool) -> Value {
-    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,
-        "additionalProperties":false,"required":required},"annotations":{"readOnlyHint":read,"destructiveHint":false,"openWorldHint":false}})
-}
-
-fn tools() -> Value {
-    let mut dsp = json!({});
-    for (key, min, max) in [
-        ("gainDb", -24, 24),
-        ("gateDb", -90, -10),
-        ("highpassHz", 0, 2000),
-        ("lowpassHz", 0, 20000),
-        ("limiterDb", -24, 0),
-        ("gateReductionDb", 0, 80),
-        ("voiceMarginDb", 1, 40),
-    ] {
-        dsp[key] = json!({"type":"number","minimum":min,"maximum":max});
-    }
-    json!([
-        tool(
-            "studio_status",
-            "Versão, tempo ativo e memória do processo local.",
-            json!({}),
-            &[],
-            true
-        ),
-        tool(
-            "studio_metrics",
-            "Últimas medições numéricas do painel e idade da amostra. Sem áudio.",
-            json!({}),
-            &[],
-            true
-        ),
-        tool(
-            "studio_benchmark",
-            "Mede o processamento Rust e C++ com sinal sintético e sem microfone.",
-            json!({"seconds":{"type":"integer","minimum":1,"maximum":60},"rate":{"type":"integer","minimum":8000,"maximum":96000}}),
-            &[],
-            true
-        ),
-        tool(
-            "studio_probe",
-            "Processa um tom sintético e devolve nível, ruído, frequência e clipping.",
-            json!({"hz":{"type":"integer","minimum":80,"maximum":3000},"gainDb":{"type":"number","minimum":-24,"maximum":24}}),
-            &[],
-            true
-        ),
-        tool(
-            "studio_run",
-            "Agenda um teste no painel aberto. Consulte studio_metrics para observar o resultado.",
-            json!({"action":{"type":"string","enum":["benchmark","latency","analyze-tone","reset-metrics","pause","resume"]}}),
-            &["action"],
-            false
-        ),
-        tool(
-            "studio_configure",
-            "Ajusta o DSP do laboratório aberto. Não altera credenciais nem ativa o microfone.",
-            dsp,
-            &[],
-            false
-        )
-    ])
+fn tools() -> &'static Value {
+    static TOOLS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    TOOLS.get_or_init(|| {
+        serde_json::from_str(include_str!("../tools.json")).expect("valid MCP catalog")
+    })
 }
 
 fn bridge(request: &Value) -> io::Result<Value> {
@@ -190,7 +133,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            6
+            31
         );
         assert_eq!(
             respond(&req("tools/call"), &mut state).unwrap()["error"]["code"],

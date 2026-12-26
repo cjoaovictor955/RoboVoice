@@ -4,7 +4,7 @@ Projeto desenvolvido para o CEP Bairro da Juventude de Criciúma.
 
 [Site](https://cjoaovictor955.github.io/RoboVoice/) · [Windows x64](https://github.com/cjoaovictor955/RoboVoice/releases/latest/download/RoboVoice-Windows-x64.zip) · [Android](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk) · [Fontes e HTML portátil](https://github.com/cjoaovictor955/RoboVoice/releases/latest/download/RoboVoice-fontes.zip)
 
-Extraia o ZIP do Windows e execute **RoboVoice.exe**. Em **Modo teste**, a senha libera ajustes, medições e o MCP opcional. [Configuração e compilação](desktop/README.md).
+Extraia o ZIP do Windows e execute **RoboVoice.exe**. O iniciador em Rust abre o servidor Node.js incluído no ZIP e a interface web em uma janela do Chrome ou Edge instalado. Em **Modo teste**, a senha libera ajustes, medições e o MCP opcional. [Configuração e compilação](desktop/README.md).
 
 O GitHub Pages serve a interface estática. Com uma chave própria, a conversa e a transcrição vão diretamente ao provedor se ele permitir o acesso pelo navegador. Para síntese em nuvem e busca na Web, use o app Windows ou execute o servidor local. Perfis, chaves e personalizações não são transferidos automaticamente entre endereços.
 
@@ -221,6 +221,6 @@ npm.cmd start
 
 O projeto usa a licença [MIT](LICENSE). A atribuição anterior de src/App.tsx foi preservada em [Apache 2.0](LICENSES/Apache-2.0.txt). As dependências conservam suas licenças.
 
-Para testar o aplicativo compilado, configure PLAYWRIGHT_CORE para a instalação de playwright-core e RV_TEST_PASSWORD com a senha do build. Com a porta 48763 livre, rode `node desktop/test.mjs`. Ele inicia o executável em modo servidor, abre o Estúdio no Chrome e chama o adaptador MCP pelo protocolo stdio.
+Para testar o aplicativo compilado, configure PLAYWRIGHT_CORE para a instalação de playwright-core e RV_TEST_PASSWORD com a senha do build. Com a porta 48763 livre, rode `node desktop/test.mjs`. O teste abre a janela do Modo teste em um perfil temporário, confere o build, entra no painel, chama as 31 ferramentas de RoboVoice-MCP.exe por stdio e verifica o editor e o Estúdio sob restrições simuladas. Não usa microfone nem provedores externos.
 
 O GitHub Pages publica a pasta docs da branch main. Gere os arquivos com `npm run build`, atualize docs com o conteúdo de dist/client e preserve o arquivo .nojekyll. Os pacotes do Windows e de fontes são distribuídos pelo GitHub Releases.

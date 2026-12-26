@@ -1,3 +1,6 @@
+import { catalog, controls, valid, validateCall } from './catalog.mjs';
+import { openTablet,closeTablet,tabletStatus } from './tablet.mjs';
+import { diagnosticTools, runDiagnostic } from './diagnostics.mjs';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,12 +65,76 @@ function analyze(args, pcm) {
   return native(['analyze',rate,...Object.values(config(args,rate))],audioKeys,pcm);
 }
 
+const suiteFields = ['running','completed','total','passed','failed','elapsedMs','latencyMs','latencyP95Ms','speedup','cpuPct','frameP95Ms','fps','heapMB','maxPitchErrorHz','maxPeakDb','meanGainDb'];
+const renderFields = ['fps','p95ms','medianMs','maxMs','frames','over50','durationMs','changes','heapMiB'];
+function ingest(s,body) {
+  if (body?.values) s.values=Object.fromEntries(Object.entries(body.values)
+    .filter(([key,value])=>Object.hasOwn(controls,key)&&valid(value,controls[key])));
+  if (body?.results) s.results=pick(body.results,suiteFields);
+}
+function expire(s) {
+  const now=Date.now();
+  for(const job of s.jobs.values()) {
+    if ((job.state==='queued'||job.state==='running') && now>job.until) job.state='expired';
+  }
+  s.queue=s.queue.filter(cmd=>s.jobs.get(cmd.id)?.state==='queued');
+}
+async function startTablet(s,config) {
+  if (s.starting || tabletStatus().config) return {error:'Encerre a simulação atual.'};
+  s.starting=true;
+  s.tabletKey=secret();
+  s.tabletPoll=0;
+  s.observed={};
+  try {
+    return await openTablet({ramMB:1024,storageGB:8,freeMB:256,cores:2,cpu:8,width:800,height:480,
+      colors:'normal',stallMs:0,periodMs:3000,...config},s.tabletKey);
+  } finally { s.starting=false; }
+}
+async function endTablet(s) {
+  s.tabletKey=undefined; s.tabletPoll=0;
+  for (const job of s.jobs.values()) {
+    if(job.target==='tablet' && ['queued','running'].includes(job.state)) job.state='cancelled';
+  }
+  return closeTablet();
+}
+function dequeue(s,target) {
+  expire(s);
+  const i=s.queue.findIndex(cmd=>cmd.target===target);
+  if(i<0) return {action:null};
+  const [cmd]=s.queue.splice(i,1);
+  const job=s.jobs.get(cmd.id);
+  job.state='running';
+  job.until=Date.now()+120000;
+  return cmd;
+}
 function dispatch(session, name, args) {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) fail();
-  const allowed = {studio_status:[],studio_metrics:[],studio_benchmark:['seconds','rate'],studio_probe:['hz','gainDb'],
-    studio_run:['action'],studio_configure:Object.keys(fields)};
-  if (!Object.hasOwn(allowed,name) || Object.keys(args).some(k => !allowed[name].includes(k))) fail();
-  if (name === 'studio_status') return {version:'4.0.0',uptimeSec:Math.floor(process.uptime()),serverMB:Math.round(process.memoryUsage().rss/1048576),pending:session.queue.length};
+  if (!validateCall(name,args)) fail();
+  expire(session);
+  const panel=Date.now()-session.lastPoll<12000;
+  const target=tabletStatus().running?'tablet':'editor';
+  const renderer=Date.now()-(target==='tablet'?session.tabletPoll:session.renderPoll)<12000;
+  if(name==='studio_tablet') return startTablet(session,args);
+  if(name==='studio_tablet_close') return endTablet(session);
+  if(name==='studio_tablet_status') return {...tabletStatus(),observed:session.observed};
+  if (name==='studio_status') return {version:'4.1.0',uptimeSec:Math.floor(process.uptime()),serverMB:Math.round(process.memoryUsage().rss/1048576),pending:session.queue.length,panel,renderer,tools:catalog.length};
+  if (name==='studio_settings') return session.values;
+  if (name==='studio_results') return {suite:session.results,render:session.render};
+  if (name==='studio_timeline') return {samples:session.timeline.slice(-(args.limit??30))};
+  if (name==='studio_command'||name==='studio_cancel') {
+    const job=session.jobs.get(args.id);
+    if(!job) return {error:'Comando desconhecido ou fora do histórico.'};
+    if(name==='studio_cancel') {
+      if(job.state!=='queued') return {error:'A ação já saiu da fila.'};
+      job.state='cancelled';
+      expire(session);
+    }
+    return job;
+  }
+  if (diagnosticTools.some(t=>t.name===name)) {
+    if(session.testing) return {error:'Um diagnóstico já está em andamento.'};
+    session.testing=true;
+    return Promise.resolve().then(()=>runDiagnostic(name,args,{benchmark,analyze})).finally(()=>{session.testing=false;});
+  }
   if (name === 'studio_metrics') return {ageMs:session.time ? Date.now()-session.time : null,metrics:session.metrics,studio};
   if (name === 'studio_benchmark') return benchmark(args);
   if (name === 'studio_probe') {
@@ -78,25 +145,40 @@ function dispatch(session, name, args) {
       ...pick(data,audioKeys), freqHz: hz > 1200 ? data.zeroCrossingHz : data.freqHz, sourceHz:hz,
     }));
   }
-  if (session.queue.length >= 8 || Date.now() - session.lastPoll > 12000) fail('Abra o painel para receber comandos.');
-  if (name === 'studio_configure') {
-    const patch = pick(args,Object.keys(fields));
-    if (Object.keys(patch).length !== Object.keys(args).length || !Object.keys(patch).length) fail();
-    config({...pick(session.metrics,Object.keys(fields)),...patch},session.metrics.rate ?? 48000);
-    session.queue.push({action:'configure',config:patch});
-  } else {
-    if (!['benchmark','latency','analyze-tone','reset-metrics','pause','resume'].includes(args.action)) fail();
-    session.queue.push({action:args.action});
+  if (session.queue.length>=8) return {error:'Fila cheia.'};
+  const editor=name==='studio_render'||name==='studio_storage';
+  if(name==='studio_storage' && target!=='tablet') fail();
+  if(editor ? !renderer : !panel) return {error:'Mantenha a janela de destino aberta e visível.'};
+  let command;
+  if (name==='studio_configure') {
+    if(!Object.keys(args).length) fail();
+    const proposed={...session.values,...args};
+    config(proposed,proposed.rate??48000);
+    command={action:'configure',config:args};
+  } else if(name==='studio_render') {
+    command={action:'render',field:args.field??'iris',frames:args.frames??80};
+  } else if(name==='studio_storage') command={action:'storage',sizeMB:args.sizeMB};
+  else if(name==='studio_run') command={action:args.action};
+  else if(name==='studio_suite') command={action:'suite',preset:args.preset};
+  else if(name==='studio_snapshot'||name==='studio_restore') command={action:name.slice(7)};
+  else fail();
+  const id=++session.sequence;
+  if(session.jobs.size>=100) {
+    const done=[...session.jobs.values()].find(job=>!['queued','running'].includes(job.state));
+    if(!done) fail();
+    session.jobs.delete(done.id);
   }
-  const command = session.queue.at(-1);
-  command.until = Date.now()+16000;
-  return {queued:true,expiresInMs:16000};
+  command.target=editor?target:'panel';
+  session.jobs.set(id,{id,target:command.target,action:command.action,state:'queued',until:Date.now()+16000});
+  session.queue.push({...command,id});
+  return {id,queued:true,expiresInMs:16000};
 }
 
 let active;
 function lock() {
   const old = active;
   active = undefined;
+  if(old?.tabletKey) void endTablet(old).catch(()=>undefined);
   if (old?.server) {
     old.server.close();
     if (fs.existsSync(bridgePath)) fs.unlinkSync(bridgePath);
@@ -143,7 +225,7 @@ export function installDesktop(app) {
   process.on('exit',lock);
   setInterval(() => {
     if (active && (active.expires < Date.now() || Date.now() - active.lastSeen > 150000)) lock();
-    if (Date.now()-last > 180000) process.exit(0);
+    if (Date.now()-last > (process.env.ROBOVOICE_QA==='1' ? 30000 : 180000)) process.exit(0);
   },10000).unref();
   app.use((req,res,next) => {
     if (req.headers.host !== '127.0.0.1:48763' || (req.headers.origin && req.headers.origin !== origin)
@@ -151,7 +233,7 @@ export function installDesktop(app) {
     last = Date.now();
     next();
   });
-  app.get('/pc-ping',(_req,res) => res.set('Cache-Control','no-store').send('RoboVoice-PC-4'));
+  app.get('/pc-ping',(_req,res) => res.set('Cache-Control','no-store').send('RoboVoice-PC-4.1.0'));
   app.post('/pc-metrics',express.json({limit:1024}),(req,res) => {
     studio = { ...pick(req.body,studioFields), updated:Date.now() };
     res.sendStatus(204);
@@ -175,7 +257,7 @@ export function installDesktop(app) {
       }
       tries = 0;
       lock();
-      active = { id:secret(), expires:Date.now()+8*3600000, metrics:{}, time:0, queue:[], lastPoll:0, lastSeen:Date.now() };
+      active = { id:secret(), expires:Date.now()+8*3600000, metrics:{}, values:{}, results:{}, render:{}, jobs:new Map(), sequence:0, timeline:[], renderPoll:0, time:0, queue:[], lastPoll:0, lastSeen:Date.now() };
       if (req.body.mcp === 'on') await openBridge(active);
       res.cookie('rvtest',active.id,{path:'/tester',httpOnly:true,sameSite:'strict'}).redirect(303,'/tester/');
     } catch {
@@ -184,6 +266,12 @@ export function installDesktop(app) {
     } finally { checking = false; }
   });
   panel.use((req,res,next) => {
+    if(active?.tabletKey && active.expires>Date.now() && req.headers['x-robovoice-tablet']===active.tabletKey &&
+        (req.path==='/render'||req.path==='/ack')) {
+      res.locals.session=active;
+      res.locals.tablet=true;
+      return next();
+    }
     if (!active || active.expires <= Date.now() || !req.headers.cookie?.split(/;\s*/).includes('rvtest='+active.id)) {
       if (req.method === 'GET' && req.path === '/') return res.send(login());
       return res.sendStatus(401);
@@ -195,17 +283,61 @@ export function installDesktop(app) {
   panel.get('/ping',(_req,res) => res.set('X-RoboVoice-MCP',active.server?'1':'0').sendStatus(204));
   panel.use(express.static(path.join(runtime,'panel')));
   panel.use((req,res,next) => req.headers['x-robovoice'] === '1' ? next() : res.sendStatus(403));
-  panel.post('/lock',(_req,res) => { lock(); res.clearCookie('rvtest',{path:'/tester'}).sendStatus(204); });
-  panel.post('/metrics',express.json({limit:4096}),(req,res) => {
+  panel.post('/lock',(req,res) => {
+    lock();
+    if (process.env.ROBOVOICE_QA==='1' && req.headers['x-qa-end']==='1') {
+      setTimeout(()=>process.exit(0),500).unref();
+    }
+    res.clearCookie('rvtest',{path:'/tester'}).sendStatus(204);
+  });
+  panel.post('/metrics',express.json({limit:16384}),(req,res) => {
     const s = res.locals.session;
     s.metrics = pick(req.body,metrics);
+    ingest(s,req.body);
     s.time = Date.now();
+    s.timeline.push({time:s.time,...pick(s.metrics,['fps','frameP95Ms','heapMB','lagMs','longTasks','latencyMs','cpuPct'])});
+    if (s.timeline.length>60) s.timeline.shift();
     res.sendStatus(204);
   });
   panel.get('/commands',(_req,res) => {
     active.lastPoll = Date.now();
-    while (active.queue.length && active.queue[0].until < active.lastPoll) active.queue.shift();
-    res.json({ ...active.queue.shift() || {action:null}, studio });
+    res.json({...dequeue(active,'panel'),studio});
+  });
+  panel.get('/tablet',(_req,res)=>res.json(tabletStatus()));
+  panel.post('/tablet',express.json({limit:2048}),async(req,res)=>{
+    try {
+      const state=await startTablet(res.locals.session,req.body);
+      res.status(state.error?409:200).json(state);
+    } catch { res.status(400).json({error:'Não foi possível abrir o simulador.'}); }
+  });
+  panel.post('/tablet/close',async(_req,res)=>{
+    try {res.json(await endTablet(res.locals.session));}
+    catch { res.sendStatus(500); }
+  });
+  panel.get('/render',(req,res)=>{
+    if (res.locals.tablet) {
+      active.tabletPoll=Date.now();
+      const fields=['ramMB','cores','width','height','freeMB','storageGB','stalls','blockedMs','colorsApplied'];
+      active.observed=pick(Object.fromEntries(fields.map(k=>[k,Number(req.query[k])])),fields);
+    } else active.renderPoll=Date.now();
+    res.json(dequeue(active,res.locals.tablet?'tablet':'editor'));
+  });
+  panel.post('/ack',express.json({limit:16384}),(req,res)=>{
+    const s=res.locals.session;
+    expire(s);
+    const job=s.jobs.get(req.body?.id);
+    if(!job || (job.target==='tablet')!==!!res.locals.tablet || job.state!=='running' || typeof req.body.ok!=='boolean') return res.sendStatus(409);
+    job.state=req.body.ok?'done':'failed';
+    job.finished=Date.now();
+    if(job.action==='storage') job.result=pick(req.body.results,['sizeMB','freeMB','wouldFit']);
+    else if(job.action==='render') {
+      job.result=pick(req.body.results,renderFields);
+      s.render={...job.result,id:job.id,ok:req.body.ok};
+    } else {
+      ingest(s,req.body);
+      if(job.action==='suite') job.result=s.results;
+    }
+    res.sendStatus(204);
   });
   const measure = fn => async (req,res) => {
     try { res.json(await fn(req.query,req.body)); }
@@ -222,7 +354,7 @@ export function reportDesktopStart(server) {
     if (error.code === 'EADDRINUSE') {
       try {
         const res = await fetch(origin+'/pc-ping',{signal:AbortSignal.timeout(1500),redirect:'error'});
-        if (await res.text() === 'RoboVoice-PC-4') return process.stdout.write('READY\n', () => process.exit(0));
+        if (await res.text() === 'RoboVoice-PC-4.1.0') return process.stdout.write('READY\n', () => process.exit(0));
       } catch { /* A different service is using the port. */ }
     }
     process.exit(1);

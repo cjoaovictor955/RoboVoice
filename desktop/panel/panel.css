@@ -179,3 +179,21 @@ summary { cursor: pointer; font-size: .92rem; }
 @media (forced-colors: active) {
   nav a[aria-current] { border: 1px solid; }
 }
+#suiteProgress { display: block; width: 100%; height: .65rem; }
+#suiteCards { margin: 1rem 0; }
+#suiteCards article { padding-bottom: 1.2rem; }
+#suiteCards strong { display: block; font-size: 1.6rem; }
+#suiteRows > div { display: grid; grid-template-columns: 1.4fr 1fr 1fr; align-items: center; gap: .5rem; border-top: 1px solid var(--line); padding: 1rem 0; }
+#suiteRows small { grid-column: 1 / -1; }
+#suiteRows, .stageActions { margin-top: 1rem; }
+#suiteRows .ok { color: var(--mint); }
+#tabletForm input[type=number] {
+  width: 100%; display: block; margin-top: .42rem; padding: .6rem .8rem; min-height: 42px;
+  border: 1px solid #38495e; background: #0c1521; border-radius: 10px; color: var(--text);
+}
+#tabletForm select { text-overflow: ellipsis; }
+#tabletStatus[data-state=error] { color: var(--amber); background: #392513; border-color: #77522d; }
+@media (max-width: 620px) {
+  #suiteRows > div { grid-template-columns: 1fr 1fr; }
+  #suiteRows strong { grid-column: 1 / -1; }
+}

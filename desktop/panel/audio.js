@@ -125,17 +125,10 @@ $('rate').onchange = () => {
 $('signal').onchange = controls;
 $('filters').oninput = configureAudio;
 $('flat').onclick = () => { defaults('filters'); configureAudio(); };
-export function configureFilters(config) {
-  if (busy() || !validFilters({ ...values('source', 'filters'), ...config }) || !apply(config, 'filters')) {
-    log('Ajustes DSP recusados. Verifique os limites e a atividade de áudio.', 'Erro');
-    return;
-  }
-  configureAudio();
-  log('Ajustes do processador atualizados.', 'MCP');
-}
+export function hasRecording() { return !!input && !input.synthetic; }
 configureAudio();
 
-function toPCM(samples) {
+export function toPCM(samples) {
   const buffer = new ArrayBuffer(samples.length * 2);
   const view = new DataView(buffer);
   for (let i = 0; i < samples.length; i++) {
@@ -144,7 +137,7 @@ function toPCM(samples) {
   }
   return buffer;
 }
-function fromPCM(encoded, length) {
+export function fromPCM(encoded, length) {
   if (typeof encoded !== 'string' || encoded.length !== 4 * Math.ceil(length * 2 / 3)) throw new Error();
   const raw = atob(encoded);
   if (raw.length !== length * 2) throw new Error();
@@ -243,6 +236,7 @@ export async function analyze(remote = false) {
       : result.limiterGainDb < -1 ? 'O limitador está reduzindo o pico. Compare com um ganho menor.'
       : 'Compare as duas faixas. A detecção de atividade também pode reagir a sinais sintéticos.';
     finish(job, sampleLabel(input) + ' · análise concluída.');
+    return true;
   } catch {
     finish(job, 'Falha no processamento local. Confira o motor de áudio e tente outra vez.', true);
   }

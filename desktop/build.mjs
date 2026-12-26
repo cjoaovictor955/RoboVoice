@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes, scryptSync } from 'node:crypto';
+import { createHash, randomBytes, scryptSync } from 'node:crypto';
+import { catalog } from './catalog.mjs';
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,7 @@ if (process.env.RV_TEST_PASSWORD) {
 }
 const run = (exe,args)=>execFileSync(exe,args,{stdio:'inherit'});
 if (!process.argv.includes('--assembled')) {
+  fs.writeFileSync('desktop/tools.json', JSON.stringify(catalog,null,2)+'\n');
   const flags = process.env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') || process.env.RUSTFLAGS?.split(/\s+/).filter(Boolean) || [];
   for (const src of [process.cwd(),process.env.USERPROFILE,process.env.CARGO_HOME].filter(Boolean)) {
     flags.push('--remap-path-prefix='+src+'=/build');
@@ -71,6 +73,16 @@ for (const [,pkg,version] of fs.readFileSync('desktop/Cargo.lock','utf8').matchA
   }
 }
 fs.writeFileSync(path.join(runtime,'NOTICES.txt'),notices.join('\n\n'));
+const manifest = {};
+for (const item of fs.readdirSync(root,{recursive:true,withFileTypes:true})) {
+  if (!item.isFile()) continue;
+  const file=path.join(item.parentPath,item.name);
+  const relative=path.relative(root,file).split(path.sep).join('/');
+  if (!['runtime/integrity.json','runtime/lock.json'].includes(relative)) {
+    manifest[relative]=createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  }
+}
+fs.writeFileSync(path.join(runtime,'integrity.json'),JSON.stringify(manifest));
 if (!process.argv.includes('--no-zip')) {
   run('tar.exe',['-a','-cf','desktop/out/RoboVoice-Windows-x64.zip','-C','desktop/out','RoboVoice']);
 }

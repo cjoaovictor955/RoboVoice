@@ -6,10 +6,11 @@ import { registerRobovoicePwa } from './utils/pwa';
 import { isDesktopApp } from './utils/runtimeMode';
 import App from './App';
 
-if (isDesktopApp()) {
+const diagnostic = isDesktopApp() && new URLSearchParams(location.search).get('diagnostico') === '1';
+if (isDesktopApp() && !diagnostic) {
   void import('./utils/desktopMetrics').then(({observeDesktopStudio}) => observeDesktopStudio());
   window.setInterval(() => void fetch('/pc-ping').catch(() => undefined), 30000);
-} else registerRobovoicePwa();
+} else if (!isDesktopApp()) registerRobovoicePwa();
 
 const CHUNK_RECOVERY_KEY = 'robovoice_chunk_recovery';
 const currentRevision = `${__ROBOVOICE_VERSION__}-${__ROBOVOICE_BUILD_TIME__}`;
@@ -30,7 +31,12 @@ window.addEventListener('vite:preloadError', (event) => {
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('O contêiner principal do RoboVoice não foi encontrado.');
 
-createRoot(rootElement).render(
+const root = createRoot(rootElement);
+if (diagnostic) {
+  void import('./utils/editorBenchmark').then(({EditorBenchmark}) => root.render(
+    <AppErrorBoundary><EditorBenchmark /></AppErrorBoundary>
+  ));
+} else root.render(
   <StrictMode>
     <AppErrorBoundary>
       <App />

@@ -145,33 +145,49 @@ type DialProps = {
 };
 
 function Dial({ id, label, value, range: [min, max, initial], unit = '%', onValue, onEnd }: DialProps) {
-  const [text, setText] = useState<string | null>(null);
-  const [drag, setDrag] = useState<number | null>(null);
-  React.useEffect(() => setDrag(null), [value]);
-  const displayed = drag ?? value;
+  const container = useRef<HTMLDivElement>(null);
+  const slider = useRef<HTMLInputElement>(null);
+  const readout = useRef<HTMLInputElement>(null);
+  const reset = useRef<HTMLButtonElement>(null);
+  // Keep native controls in sync without a React commit for each pointer sample.
+  // A committed change (including undo and redo) always takes precedence.
+  const display = (next: number) => {
+    const text = String(next);
+    if (readout.current && readout.current.value !== text) readout.current.value = text;
+    if (slider.current) {
+      if (slider.current.value !== text) slider.current.value = text;
+      slider.current.setAttribute('aria-valuetext', text + unit);
+    }
+    if (reset.current && reset.current.disabled !== (next === initial)) reset.current.disabled = next === initial;
+  };
+  React.useLayoutEffect(() => display(value), [value, unit]);
   const finish = () => {
-    setDrag(null);
+    if (container.current) {
+      container.current.style.removeProperty('height');
+      delete container.current.dataset.sliding;
+    }
     onEnd();
   };
-  const commit = () => {
-    if (text?.trim() && Number.isFinite(Number(text)))
-      onValue(Math.min(max, Math.max(min, Math.round(Number(text)))));
-    setText(null);
+  const commit = (event: React.FocusEvent<HTMLInputElement>) => {
+    const number = event.currentTarget.valueAsNumber;
+    const next = Number.isFinite(number) ? Math.min(max, Math.max(min, Math.round(number))) : value;
+    display(next);
+    if (next !== value) onValue(next);
     onEnd();
   };
   return (
-    <div className="rv-dial">
+    <div className="rv-dial" ref={container}>
       <label htmlFor={id}>{label}</label>
       <div className="rv-readout">
         <input
+          ref={readout}
           aria-label={label + ' · valor exato'}
           type="number"
           step="1"
           min={min}
           max={max}
-          value={text ?? displayed}
+          defaultValue={value}
           onFocus={(e) => e.target.select()}
-          onChange={(e) => setText(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur();
@@ -180,27 +196,37 @@ function Dial({ id, label, value, range: [min, max, initial], unit = '%', onValu
         <span>{unit}</span>
       </div>
       <button
+        ref={reset}
         type="button"
         aria-label={'Restaurar ' + label}
         title={'Padrão · ' + initial + unit}
-        disabled={displayed === initial}
+        disabled={value === initial}
         onClick={() => {
+          display(initial);
           onValue(initial);
-          onEnd();
+          finish();
         }}
       >
         <RotateCcw size={15} />
       </button>
       <input
+        ref={slider}
         id={id}
         type="range"
-        aria-valuetext={displayed + unit}
+        aria-valuetext={value + unit}
         min={min}
         max={max}
-        value={displayed}
+        defaultValue={value}
         onChange={(e) => {
-          setDrag(e.target.valueAsNumber);
-          onValue(e.target.valueAsNumber);
+          const box = container.current;
+          if (box && !box.dataset.sliding) {
+            // Preserve wrapped labels on compact screens while isolating range layout.
+            box.style.height = box.getBoundingClientRect().height + 'px';
+            box.dataset.sliding = 'true';
+          }
+          const next = e.currentTarget.valueAsNumber;
+          display(next);
+          onValue(next);
         }}
         onBlur={finish}
         onPointerUp={finish}
@@ -240,7 +266,13 @@ export function FaceWorkshop({
   const scale = useFaceStageScale(stage, art, 1.38, true);
   const d = draft.details;
   const h = history.current;
+  const lenses = useRef<NodeListOf<HTMLElement> | null>(null);
   const end = () => {
+    lenses.current?.forEach((lens) => {
+      lens.style.removeProperty('scale');
+      lens.style.removeProperty('animation-play-state');
+    });
+    lenses.current = null;
     h.field = undefined;
     setDraft(latest.current);
   };
@@ -261,6 +293,18 @@ export function FaceWorkshop({
     const next = { ...look, details: { ...look.details, [field]: value } };
     const property = previewProperties[field];
     if (property && h.field === field) {
+      // An inherited variable on the face would invalidate every SVG node.
+      // Override only the two moving parts until the final value is committed.
+      if (field === 'iris' && art.current) {
+        if (!lenses.current) {
+          lenses.current = art.current.querySelectorAll<HTMLElement>('.rv-pupil');
+          lenses.current.forEach((lens) => { lens.style.animationPlayState = 'paused'; });
+        }
+        const scale = String(value / 100);
+        lenses.current.forEach((lens) => { lens.style.scale = scale; });
+        latest.current = next;
+        return;
+      }
       const face = art.current?.querySelector<HTMLElement>('.rv-tablet');
       if (face) {
         const css = field.endsWith('Tilt') ? value + 'deg' : field === 'pulseTime' ? value + 'ms' : String(value / 100);

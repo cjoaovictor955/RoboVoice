@@ -20,7 +20,17 @@ fn open_window(url: &str) -> io::Result<()> {
                 if path.is_file() {
                     let mut app = Command::new(path);
                     app.arg(format!("--app={url}")).arg("--no-first-run");
-                    if let Some(home) = env::var_os("LOCALAPPDATA") {
+                    if env::args().nth(2).as_deref() == Some("--qa-window") {
+                        // Test automation must never attach to the user's normal studio profile.
+                        let profile = env::temp_dir().join(format!("rvqa-{}", std::process::id()));
+                        std::fs::create_dir(&profile)?;
+                        app.arg(format!("--user-data-dir={}", profile.display()))
+                            .arg("--remote-debugging-port=0")
+                            .arg("--no-default-browser-check")
+                            .arg("--disable-background-networking")
+                            .arg("--disable-component-update")
+                            .arg("--disable-sync");
+                    } else if let Some(home) = env::var_os("LOCALAPPDATA") {
                         let profile = PathBuf::from(home).join("RoboVoice").join(
                             if browser.contains("Edge") {
                                 "Edge"
@@ -55,6 +65,14 @@ fn start() -> io::Result<()> {
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")
         .env("ROBOVOICE_PC", "1")
+        .env(
+            "ROBOVOICE_QA",
+            if env::args().nth(2).as_deref() == Some("--qa-window") {
+                "1"
+            } else {
+                "0"
+            },
+        )
         .env("NODE_ENV", "production")
         .creation_flags(NO_WINDOW)
         .stdin(Stdio::null())
