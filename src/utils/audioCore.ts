@@ -1,0 +1,156 @@
+interface AudioCoreExports extends WebAssembly.Exports {
+  memory: WebAssembly.Memory;
+  scratch_base(): number;
+  encode_pcm16(input: number, output: number, frames: number, channels: number, clip: number): void;
+  pcm_silence_edge(input: number, frames: number, channels: number, fromEnd: number): number;
+  pcm_squared_sum(input: number, samples: number): number;
+  pcm_gain_tail_squared_sum(input: number, samples: number, gain: number, tailSamples: number): number;
+  pcm_crossfade(left: number, right: number, frames: number, channels: number): void;
+  mic_energy(samples: number, length: number): number;
+  voice_frame(samples: number, length: number, bins: number): number;
+  phoneme_timing(input: number, codes: number, durations: number, length: number, totalMs: number): number;
+  microphone_activity(rms: number, state: number, elapsed: number): number;
+}
+
+const BLOCK_BYTES = 128 * 1024;
+const SILENCE_PROBE_BYTES = 8 * 1024;
+const PAGE_BYTES = 65_536;
+
+export function decodeAudioCore(base64: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+}
+
+export class AudioCore {
+  private readonly engine: AudioCoreExports;
+  private readonly base: number;
+
+  constructor(module: WebAssembly.Module) {
+    this.engine = new WebAssembly.Instance(module).exports as AudioCoreExports;
+    this.base = this.engine.scratch_base();
+  }
+
+  private scratch(bytes: number): ArrayBuffer {
+    const memory = this.engine.memory;
+    const extra = this.base + bytes - memory.buffer.byteLength;
+    if (extra > 0) memory.grow(Math.ceil(extra / PAGE_BYTES));
+    return memory.buffer as ArrayBuffer;
+  }
+
+  micEnergy(samples: Uint8Array): number {
+    new Uint8Array(this.scratch(samples.length), this.base, samples.length).set(samples);
+    return this.engine.mic_energy(this.base, samples.length) >>> 0;
+  }
+
+  voiceFrame(samples: Uint8Array, bins: Uint8Array): number {
+    const input = new Uint8Array(this.scratch(samples.length + bins.length), this.base, samples.length + bins.length);
+    input.set(samples);
+    input.set(bins, samples.length);
+    return this.engine.voice_frame(this.base, samples.length, bins.length) >>> 0;
+  }
+
+  phonemeTiming(word: string, totalMs: number): { codes: Uint8Array; durations: Uint32Array } {
+    const codesOffset = this.base + word.length * 2;
+    const durationsOffset = this.base + Math.ceil(word.length * 3 / 4) * 4;
+    const memory = this.scratch(durationsOffset - this.base + word.length * 4);
+    const input = new Uint16Array(memory, this.base, word.length);
+    for (let index = 0; index < word.length; index += 1) input[index] = word.charCodeAt(index);
+    const count = this.engine.phoneme_timing(this.base, codesOffset, durationsOffset, word.length, totalMs);
+    // Both views are consumed before the next call that can reuse scratch memory.
+    return {
+      codes: new Uint8Array(memory, codesOffset, count),
+      durations: new Uint32Array(memory, durationsOffset, count),
+    };
+  }
+
+  microphoneActivity(samples: Uint8Array, state: Float64Array, elapsed: number): number {
+    const stateOffset = this.base + Math.ceil(samples.length / 8) * 8;
+    const memory = this.scratch(stateOffset - this.base + state.byteLength);
+    new Uint8Array(memory, this.base, samples.length).set(samples);
+    const rms = samples.length === 0 ? 0 : Math.sqrt(this.engine.mic_energy(this.base, samples.length) / samples.length) / 128;
+    const sharedState = new Float64Array(memory, stateOffset, state.length);
+    sharedState.set(state);
+    const activity = this.engine.microphone_activity(rms, stateOffset, elapsed);
+    state.set(sharedState);
+    return activity;
+  }
+
+  encodePcm16(channels: readonly Float32Array[], output: Uint8Array, clip: boolean): void {
+    const frames = channels[0].length;
+    const framesPerBlock = Math.floor(BLOCK_BYTES / (channels.length * 4));
+    for (let start = 0; start < frames; start += framesPerBlock) {
+      const count = Math.min(framesPerBlock, frames - start);
+      const samples = count * channels.length;
+      const pcm = this.base + samples * 4;
+      const memory = this.scratch(samples * 6);
+      const input = new Float32Array(memory, this.base, samples);
+      for (const [channel, data] of channels.entries()) {
+        input.set(data.subarray(start, start + count), channel * count);
+      }
+      this.engine.encode_pcm16(this.base, pcm, count, channels.length, Number(clip));
+      output.set(new Uint8Array(memory, pcm, samples * 2), start * channels.length * 2);
+    }
+  }
+
+  silenceEdge(data: Uint8Array, channels: number, fromEnd: boolean): number {
+    const frameBytes = channels * 2;
+    const frames = data.byteLength / frameBytes;
+    const framesPerBlock = Math.floor(BLOCK_BYTES / frameBytes);
+    for (let visited = 0; visited < frames;) {
+      const probeFrames = visited === 0 ? Math.max(1, Math.floor(SILENCE_PROBE_BYTES / frameBytes)) : framesPerBlock;
+      const count = Math.min(probeFrames, frames - visited);
+      const start = (fromEnd ? frames - visited - count : visited) * frameBytes;
+      const memory = this.scratch(count * frameBytes);
+      new Uint8Array(memory, this.base, count * frameBytes).set(data.subarray(start, start + count * frameBytes));
+      const silent = this.engine.pcm_silence_edge(this.base, count, channels, Number(fromEnd));
+      visited += silent;
+      if (silent < count) return visited;
+    }
+    return frames;
+  }
+
+  rms(data: Uint8Array): number {
+    if (data.byteLength === 0) return 0;
+    const memory = this.scratch(data.byteLength);
+    new Uint8Array(memory, this.base, data.byteLength).set(data);
+    const samples = data.byteLength / 2;
+    return Math.sqrt(this.engine.pcm_squared_sum(this.base, samples) / samples);
+  }
+
+  gainInto(source: Uint8Array, destination: Uint8Array, gain: number, tailBytes: number): number {
+    const memory = this.scratch(Math.min(BLOCK_BYTES, source.byteLength));
+    const tailStart = source.byteLength - tailBytes;
+    let squared = 0;
+    for (let start = 0; start < source.byteLength; start += BLOCK_BYTES) {
+      const block = source.subarray(start, start + BLOCK_BYTES);
+      const samples = new Uint8Array(memory, this.base, block.byteLength);
+      samples.set(block);
+      const tailLength = Math.max(0, start + block.byteLength - Math.max(start, tailStart));
+      squared += this.engine.pcm_gain_tail_squared_sum(this.base, block.byteLength / 2, gain, tailLength / 2);
+      destination.set(samples, start);
+    }
+    return tailBytes > 0 ? Math.sqrt(squared / (tailBytes / 2)) : 0;
+  }
+
+  crossfade(left: Uint8Array, right: Uint8Array, channels: number): void {
+    const rightOffset = this.base + left.byteLength;
+    const memory = this.scratch(left.byteLength * 2);
+    const leftView = new Uint8Array(memory, this.base, left.byteLength);
+    leftView.set(left);
+    new Uint8Array(memory, rightOffset, right.byteLength).set(right);
+    this.engine.pcm_crossfade(this.base, rightOffset, left.byteLength / (channels * 2), channels);
+    left.set(leftView);
+  }
+}
+
+export function encodePcm16Js(channels: readonly Float32Array[], output: Uint8Array, clip: boolean): void {
+  const view = new DataView(output.buffer, output.byteOffset, output.byteLength);
+  const frames = channels[0].length;
+  let offset = 0;
+  for (let frame = 0; frame < frames; frame += 1) {
+    for (const data of channels) {
+      const value = clip ? Math.max(-1, Math.min(1, data[frame])) : data[frame];
+      view.setInt16(offset, value * (value < 0 ? 32768 : 32767), true);
+      offset += 2;
+    }
+  }
+}

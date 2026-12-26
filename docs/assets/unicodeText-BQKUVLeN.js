@@ -1,0 +1,1 @@
+function i(t,n){if(t.length<=n)return t;let o=0;for(let e=0;e<n&&o<t.length;e+=1){const r=t.codePointAt(o)??0;o+=r>65535?2:1}return t.slice(0,o)}function c(t,n){return i(t.trim(),n)}export{c as a,i as t};

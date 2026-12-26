@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>RoboVoice · Painel de testes</title>
+  <link rel="stylesheet" href="./panel.css">
+  <script type="module" src="./panel.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Ir para o conteúdo</a>
+  <header>
+    <div class="wordmark">
+      <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
+        <rect x="1" y="1" width="38" height="38" rx="12" fill="#62ebc1"/>
+        <path d="M9 18v4m5.5-10v16m5.5-20v24m5.5-18v12m5.5-9v6" stroke="#08241f" stroke-width="3.2" stroke-linecap="round"/>
+      </svg>
+      <div>RoboVoice<small>Painel de testes</small></div>
+    </div>
+    <span class="connection" id="connection" role="status">Conectando</span>
+    <div class="actions">
+      <a class="button" href="/" target="_blank" rel="noopener">Abrir Estúdio <span aria-hidden="true">↗</span></a>
+      <button id="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></svg>Bloquear</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <nav aria-label="Testes e configurações">
+        <a href="#monitor" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Desempenho</a>
+        <a href="#sinal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>Sinal e filtros</a>
+        <a href="#voz"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-4 0h8"/></svg>Fala e escuta</a>
+        <a href="#rosto"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="6"/><path d="M7 10v2m10-2v2m-8 3q3 2 6 0"/></svg>Rosto e palco</a>
+        <a href="#eventos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h1m0 6H3m0 6h1M9 6h12M9 12h12M9 18h12"/></svg>Eventos <span id="count">0</span></a>
+      </nav>
+      <div class="config">
+        <span class="eyebrow">Perfil de teste</span>
+        <button id="export">Exportar ajustes <span aria-hidden="true">↓</span></button>
+        <button id="import">Importar ajustes <span aria-hidden="true">↑</span></button>
+        <input id="file" type="file" hidden accept=".json,application/json">
+        <small>Sem chaves, gravações ou textos de conversa.</small>
+      </div>
+    </aside>
+    <main id="content" tabindex="-1">
+      <div class="notice" hidden id="notice"><span role="status" id="message"></span><button id="dismiss" aria-label="Fechar aviso">×</button></div>
+      <section id="monitor">
+        <div class="heading">
+          <div><div class="eyebrow">Sessão local</div><h1>Desempenho</h1></div>
+          <div class="actions"><button id="reset">Zerar medições</button><button id="pause">Pausar monitor</button></div>
+        </div>
+        <div class="metrics" id="metrics"></div>
+        <div class="columns dashboard">
+          <article>
+            <div class="row">
+              <h2>Tempo de resposta</h2>
+              <select id="window" aria-label="Janela do gráfico"><option value="15">15 segundos</option><option value="30" selected>30 segundos</option><option value="60">60 segundos</option></select>
+            </div>
+            <div class="legend"><span>Quadro P95</span><span>Atraso da fila</span></div>
+            <canvas id="graph" aria-hidden="true"></canvas>
+            <div class="row compact"><span id="frames">Aguardando amostras</span><span id="tasks">Tarefas longas · —</span></div>
+          </article>
+          <article>
+            <div class="row"><h2>Motor de áudio</h2><span class="tag">DSP</span></div>
+            <div class="gauge">
+              <svg aria-hidden="true" viewBox="0 0 220 124">
+                <path d="M12 110A98 98 0 0 1 208 110" class="track"/>
+                <path d="M12 110A98 98 0 0 1 208 110" id="arc" pathLength="100" stroke-dasharray="0 100"/>
+              </svg>
+              <div><strong id="speed">—</strong><small>tempo real</small></div>
+            </div>
+            <div id="benchResult" class="compact">Teste com sinal sintético</div>
+            <div class="row bench">
+              <select id="seconds" aria-label="Duração simulada"><option value="1">1 s</option><option value="3" selected>3 s</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">60 s</option></select>
+              <button id="benchmark" class="primary">Testar motor</button>
+            </div>
+          </article>
+        </div>
+        <div class="columns">
+          <article>
+            <div class="row"><h2>Conexão local</h2><button id="latency">Medir latência</button></div>
+            <p id="ping">Tempo de ida e volta ao app neste PC.</p>
+            <div class="row compact"><span id="viewSize"></span><span id="cores"></span></div>
+            <p id="appTiming">Abra o Estúdio para medir a abertura e a digitação.</p>
+          </article>
+          <article>
+            <div class="row"><h2>Atividade recente</h2><a href="#eventos">Ver tudo →</a></div>
+            <ol class="events" id="recent"></ol>
+          </article>
+        </div>
+        <p class="foot">Medições desta aba, atualizadas a cada segundo. P95 indica o limite de tempo de 95% dos quadros. A memória JavaScript é uma estimativa do navegador.</p>
+      </section>
+
+      <section id="sinal" hidden>
+        <div class="heading">
+          <div><div class="eyebrow">Laboratório de áudio</div><h1>Sinal e filtros</h1></div>
+          <button class="stop">Parar áudio</button>
+        </div>
+        <div class="columns signal">
+          <div class="stack">
+            <article>
+              <h2>Amostra de entrada</h2>
+              <div class="fields" id="source"></div>
+              <details>
+                <summary>Ajustes do microfone</summary>
+                <div class="fields" id="capture"></div>
+                <p>O dispositivo pode ignorar estes pedidos. Para medir o ruído bruto, desligue o processamento do navegador.</p>
+              </details>
+              <div class="actions">
+                <button id="generate">Gerar sinal</button>
+                <button id="record" class="primary">Gravar microfone</button>
+              </div>
+              <p id="sample" role="status">Grave até 2 s ou gere um sinal aqui. A amostra só é processada neste PC.</p>
+              <canvas id="wave" aria-hidden="true"></canvas>
+              <div class="actions"><button id="dry" disabled>Ouvir entrada</button><button id="wet" disabled>Ouvir saída</button><button id="forget" disabled>Descartar</button></div>
+            </article>
+            <article>
+              <div class="row"><h2>Diagnóstico</h2><span id="vad" class="tag">Sem análise</span></div>
+              <dl class="readings" id="readings"></dl>
+              <p id="advice">Compare a entrada com a saída após aplicar os filtros.</p>
+            </article>
+          </div>
+          <article>
+            <div class="row"><h2>Processamento</h2><button id="flat">Padrão</button></div>
+            <div id="filters"></div>
+            <button id="analyze" class="primary wide" disabled>Aplicar filtros e analisar</button>
+            <p>Zero Hz desativa o filtro. Redução em zero desativa o corte de ruído. Os ajustes desta bancada valem só para a amostra.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="voz" hidden>
+        <div class="heading">
+          <div><div class="eyebrow">Recursos do navegador</div><h1>Fala e escuta</h1></div>
+          <button class="stop">Parar áudio</button>
+        </div>
+        <div class="columns">
+          <article>
+            <h2>Síntese de voz</h2>
+            <label>Frase de teste<textarea id="phrase" maxlength="280" rows="3">Oi! Eu sou a Aura, do CEP Bairro da Juventude. Como posso ajudar?</textarea></label>
+            <label>Voz instalada<select id="voice"></select></label>
+            <div id="speech"></div>
+            <button class="primary wide" id="speak">Ouvir frase</button>
+            <p id="speechStatus" role="status"></p>
+          </article>
+          <div class="stack">
+            <article>
+              <h2>Reconhecimento local</h2>
+              <p>Usa o microfone padrão e o idioma instalado no navegador. O teste termina após uma frase ou em 12 segundos.</p>
+              <div class="fields" id="recognition"></div>
+              <button id="listen" class="primary wide">Iniciar escuta</button>
+              <p id="listenStatus" role="status"></p>
+              <div class="transcript" id="transcript" aria-label="Transcrição"></div>
+              <button id="clearText">Limpar transcrição</button>
+            </article>
+            <article>
+              <h2>Disponibilidade</h2>
+              <dl class="checks" id="checks"></dl>
+              <p>A transcrição fica nesta aba. Este painel usa apenas vozes e pacotes de idioma locais.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="rosto" hidden>
+        <div class="heading"><div><div class="eyebrow">Ajustes do Estúdio</div><h1>Rosto e palco</h1></div>
+          <div class="actions"><button id="reload">Reler Estúdio</button><button id="save" class="primary">Aplicar ao Estúdio</button></div>
+        </div>
+        <p id="draft" role="status">Ao aplicar, as janelas abertas do Estúdio recebem as alterações.</p>
+        <div class="columns">
+          <article><h2>Apresentação</h2><div id="stage" class="fields"></div><h2>Movimento</h2><div id="motion" class="fields"></div></article>
+          <article><h2>Expressão</h2><div id="look" class="fields"></div><h2>Rosto completo</h2><div class="fields" id="full"></div>
+            <p>Selecione o enquadramento completo para exibir o fundo e os efeitos. No robô, desligue “Preferir cores do perfil” para usar as cores acima.</p>
+          </article>
+        </div>
+        <div class="actions"><a class="button" href="/?robo=1" target="_blank" rel="noopener">Abrir apresentação ↗</a></div>
+      </section>
+
+      <section id="eventos" hidden>
+        <div class="heading"><div><div class="eyebrow">Últimos 100 registros</div><h1>Eventos</h1></div>
+          <div class="actions"><button id="report">Baixar medições</button><button id="clear">Limpar eventos</button></div>
+        </div>
+        <article>
+          <div class="row">
+            <h2>Diário da sessão</h2>
+            <select id="filter" aria-label="Filtrar eventos"><option value="">Todos</option><option>Sistema</option><option>Áudio</option><option>Estúdio</option><option>MCP</option><option>Erro</option></select>
+          </div>
+          <ol class="events" id="events"></ol>
+          <p>O relatório JSON contém as últimas medições, o histórico dos gráficos e os eventos técnicos. Não inclui áudio, nomes de dispositivos, frases ou transcrições.</p>
+        </article>
+      </section>
+      <noscript>Ative o JavaScript para usar os instrumentos.</noscript>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,132 @@
+/* Logical coordinates stay constant while the editor scales the whole artwork. */
+.rv-tablet {
+  position: relative;
+  width: 390px;
+  height: 220px;
+  user-select: none;
+  -webkit-touch-callout: none;
+  --rv-look-x: 0px;
+  --rv-look-y: 0px;
+  --rv-openness: 1;
+}
+.rv-tablet[data-interactive=true] { touch-action: manipulation; }
+.rv-breathe { position: absolute; inset: 0; }
+.rv-tablet [data-side=left] { --rv-center: 25%; --rv-side: 1; }
+.rv-tablet [data-side=right] { --rv-center: 75%; --rv-side: -1; }
+.rv-brow, .rv-eye-anchor, .rv-smile { position: absolute; }
+.rv-brow { top: 30px; width: 106px; left: var(--rv-center); }
+.rv-brow { transform: rotate(calc(var(--rv-brow-tilt) * var(--rv-side))) scale(var(--rv-brow-width),var(--rv-brow-weight)); }
+.rv-brow svg {
+  overflow: visible;
+  transform: scaleX(var(--rv-side)) translateY(calc(var(--rv-raise,0px) * var(--rv-lift))) rotate(var(--rv-angle,0deg));
+  transition: transform 245ms ease-out;
+}
+.rv-eye-anchor { left: calc(var(--rv-center) - 64px); top: 54px; width: 128px; height: 68px; }
+.rv-eyelid, .rv-blink, .rv-tablet-eye {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+}
+.rv-eyelid {
+  transform: rotate(calc(var(--rv-eye-tilt) * var(--rv-side))) scale(var(--rv-iris-size)) scale(var(--rv-eye-width),var(--rv-eye-height));
+  transition: transform .25s ease-out;
+}
+.rv-blink { transform: scaleY(var(--rv-openness)); }
+.rv-tablet-eye { position: relative; }
+.rv-rim { position: absolute; inset: 0; width: 100%; transform: scaleX(var(--rv-side)); }
+.rv-pupil {
+  position: relative; width: 55px; height: 55px; scale: var(--rv-lens);
+  transform: translate(var(--rv-look-x),var(--rv-look-y));
+  transition: transform .22s ease-out;
+}
+.rv-pupil::before {
+  content: ""; position: absolute; inset: -10px; z-index: -1;
+  background: radial-gradient(circle closest-side,currentColor 32%,transparent);
+  opacity: calc(.45 * var(--rv-glow));
+}
+.rv-pupil svg { width: 100%; }
+.rv-tablet-eye[data-eye=orb] .rv-pupil { top: 2px; }
+.rv-smile { left: 50%; top: 153px; width: 160px; height: 78px; }
+.rv-smile-curve { transition: transform .26s ease-out; }
+.rv-surprise { display: none; }
+.rv-tablet[data-pose=surprised] .rv-grin { display: none; }
+.rv-tablet[data-pose=surprised] .rv-surprise { display: block; }
+
+.rv-tablet-eye:not([data-eye=orb]):not([data-eye=anime]) .rv-rim { display: none; }
+.rv-tablet-eye[data-eye=capsule], .rv-tablet-eye[data-eye=pixel] {
+  width: 108px; height: 56px; border-radius: 30px; border: 3px solid currentColor;
+}
+.rv-tablet-eye[data-eye=capsule] .rv-pupil { width: 46px; height: 46px; }
+.rv-tablet-eye[data-eye=anime] { transform: scale(.86,1.2); }
+.rv-tablet-eye[data-eye=anime] .rv-pupil { width: 54px; height: 54px; }
+.rv-tablet-eye[data-eye=pixel] { border-radius: 4px; width: 80px; }
+.rv-tablet-eye[data-eye=pixel] .rv-pupil { width: 32px; height: 32px; background: currentColor; }
+.rv-tablet-eye[data-eye=pixel] .rv-pupil svg,
+.rv-tablet-eye[data-eye=minimal] .rv-pupil, .rv-tablet-eye[data-eye=digital] .rv-pupil { display: none; }
+.rv-tablet-eye[data-eye=minimal] { height: 10px; width: 94px; border-radius: 8px; background: currentColor; }
+.rv-tablet-eye[data-eye=digital] {
+  border-radius: 8px; width: 94px; height: 42px;
+  background: repeating-linear-gradient(90deg,currentColor 0 6px,transparent 6px 8px);
+}
+
+.rv-tablet[data-pose=rest] .rv-smile-curve { transform: scale(.95,.72); }
+.rv-tablet[data-pose=gentle] .rv-smile-curve { transform: scale(.86,.9); }
+.rv-tablet[data-pose=curious] .rv-smile-curve { transform: rotate(-3deg) scale(.84,.76); }
+.rv-tablet[data-gesture=confirm] .rv-smile-curve { transform: scale(1.05,1.28); }
+.rv-tablet[data-pose=attentive], .rv-tablet[data-pose=surprised] { --rv-openness: 1.06; --rv-raise: -5px; --rv-angle: -3deg; }
+.rv-tablet[data-pose=attentive] .rv-smile-curve { transform: scale(.78,.59); }
+.rv-tablet[data-pose=thinking], .rv-tablet[data-pose=curious] { --rv-look-x: 9px; --rv-look-y: -3px; --rv-openness: .94; }
+.rv-tablet[data-pose=thinking] .rv-brow[data-side=right], .rv-tablet[data-pose=curious] .rv-brow[data-side=left] { --rv-raise: -6px; --rv-angle: -4deg; }
+.rv-tablet[data-pose=thinking] .rv-smile-curve { transform: translateX(4px) rotate(-3deg) scale(.67,.45); }
+.rv-tablet[data-pose=ready] { --rv-look-y: 3px; --rv-raise: -2px; }
+.rv-tablet[data-pose=ready] .rv-smile-curve { transform: scale(.92,.8); }
+.rv-tablet[data-pose=gentle] { --rv-angle: -5deg; --rv-openness: .94; }
+.rv-tablet[data-pose=sleepy] { --rv-raise: 8px; --rv-openness: .34; --rv-look-y: 3px; }
+.rv-tablet[data-pose=delighted] { --rv-raise: -4px; --rv-openness: .95; }
+
+/* Separate rhythms keep a glance, a blink and a breath from repeating together. */
+@keyframes rv-breathe {
+  0%, 100% { transform: translateY(0); }
+  48% { transform: translateY(calc(-2px * var(--rv-motion) * var(--rv-float))); }
+}
+@keyframes rv-blink {
+  0%, 6%, 8.4%, 42%, 44.2%, 45.4%, 47.5%, 82%, 84.5%, 100% { transform: scaleY(var(--rv-openness)); }
+  7%, 43%, 46.3%, 83% { transform: scaleY(.085); }
+}
+@keyframes rv-explore {
+  0%, 12%, 33%, 54%, 77%, 100% { transform: translateX(0); }
+  3%, 8% { transform: translate(calc(-8px * var(--rv-motion) * var(--rv-travel)),calc(-2px * var(--rv-motion) * var(--rv-travel))); }
+  35%, 44% { transform: translate(calc(8px * var(--rv-motion) * var(--rv-travel)),calc(1px * var(--rv-motion) * var(--rv-travel))); }
+  79%, 86% { transform: translate(calc(-4px * var(--rv-motion) * var(--rv-travel)),calc(2px * var(--rv-motion) * var(--rv-travel))); }
+}
+@keyframes rv-raise {
+  0%, 14%, 53%, 66%, 100% { transform: scaleX(var(--rv-side)); }
+  4%, 9%, 58%, 61% { transform: scaleX(var(--rv-side)) translateY(calc(-4px * var(--rv-motion) * var(--rv-lift))) rotate(-3deg); }
+}
+@keyframes rv-refocus {
+  0%, 100% { transform: scaleY(var(--rv-openness)); }
+  42% { transform: scaleY(.075); }
+}
+@keyframes rv-listen {
+  0%, 100% { transform: scale(calc(1 - .06 * var(--rv-pulse))); }
+  50% { transform: scale(calc(1 + .03 * var(--rv-pulse))); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rv-tablet[data-motion=true] .rv-breathe { animation: rv-breathe var(--rv-breath) ease-in-out infinite; }
+  .rv-tablet[data-motion=true][data-blinking=true]:not([data-wink]) .rv-blink { animation: rv-blink var(--rv-blink) ease-in-out infinite; }
+  .rv-tablet[data-stage=idle][data-motion=true][data-track=true]:not([data-wink]):is([data-pose=rest],[data-pose=welcome]) .rv-pupil {
+    animation: rv-explore 10.8s ease-in-out infinite;
+  }
+  .rv-tablet[data-stage=idle][data-motion=true]:not([data-wink]):is([data-pose=rest],[data-pose=welcome]) .rv-brow[data-side=left] svg {
+    animation: rv-raise 10.8s ease-in-out infinite;
+  }
+  .rv-tablet[data-wink] .rv-pupil { transform: translate(var(--rv-gaze-x),var(--rv-gaze-y)); }
+  .rv-tablet[data-wink=left] .rv-brow[data-side=left],
+  .rv-tablet[data-wink=right] .rv-brow[data-side=right] { --rv-raise: -5px; }
+  .rv-tablet[data-wink] .rv-blink { animation: rv-refocus .23s ease-in-out; }
+  .rv-tablet[data-motion=true][data-stage=listening] .rv-pupil svg { animation: rv-listen var(--rv-period) ease-in-out infinite; }
+}
+.rv-tablet[data-paused=true] * { animation-play-state: paused !important; }
+.rv-tablet[data-motion=false] * { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .rv-tablet * { transition: none; }
+}
