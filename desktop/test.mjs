@@ -45,6 +45,12 @@ try {
   await main.goto(url);
   await main.locator('#speech-input').fill('Verificação local do Estúdio.');
   await shot(main,'studio');
+  await main.setViewportSize({width:800,height:480});
+  await main.evaluate(()=>window.scrollTo(0,0));
+  const speak=await main.getByRole('button',{name:'Sintetizar e falar'}).boundingBox();
+  assert.ok(speak && speak.y >= 0 && speak.y+speak.height <= 480,'A fala precisa caber na primeira tela');
+  await shot(main,'tablet');
+  await main.setViewportSize({width:1366,height:860});
   assert.equal(await main.locator('a[href="/tester/"]').count(),1);
   const opening=ctx.waitForEvent('page');
   await main.getByText('Modo teste',{exact:true}).click();

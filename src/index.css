@@ -163,6 +163,21 @@
 
 .rv-robot-actions .rv-power { color:#bad0df; background-color:#101c2c; font-size:13px; }
 .rv-power option { background:#101c2c; }
+/* Keep the editor above the fold in landscape. Presentation has its own full-screen layout. */
+@media (max-width: 1279px) {
+  #main-content[data-view=studio] { gap:12px; padding:12px; }
+  #main-content[data-view=studio] .rv-robot-launch { order:2; }
+  .rv-studio-layout .rv-studio-face { order:1; }
+  .rv-studio-layout > .rv-panel { gap:10px; padding:12px; }
+}
+@media (min-width: 940px) and (max-width: 1279px) {
+  .rv-studio-layout { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap:12px; }
+  .rv-studio-layout .rv-studio-face { min-height:360px; }
+}
+@media (min-width: 621px) and (max-width: 1200px) {
+  .rv-robot-actions { gap:6px; }
+  .rv-robot-actions > * { padding:8px; font-size:13px; }
+}
 /* Skip work below the fold without removing controls from search or keyboard navigation. */
 [data-rv-card] { content-visibility:auto; contain-intrinsic-block-size:auto 150px; }
 [data-rv-card=profile] { contain-intrinsic-block-size:auto 320px; }

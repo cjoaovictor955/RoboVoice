@@ -1651,7 +1651,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       />
 
       {/* Main Content Body */}
-      <main id="main-content" tabIndex={-1} className="flex-1 max-w-[1500px] w-full mx-auto p-3.5 sm:p-6 lg:p-8 flex flex-col gap-5 sm:gap-7">
+      <main id="main-content" data-view={activeTab} tabIndex={-1} className="flex-1 max-w-[1500px] w-full mx-auto p-3.5 sm:p-6 lg:p-8 flex flex-col gap-5 sm:gap-7">
         <DeviceModeBanner
           power={power} onPowerChange={changePower}
           onOpenConversation={openConversation}
@@ -1659,7 +1659,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         />
         {/* Tab Views */}
         {activeTab === 'studio' && (
-          <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(340px,0.72fr)_minmax(0,1.28fr)] 2xl:gap-7">
+          <div className="rv-studio-layout grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(340px,0.72fr)_minmax(0,1.28fr)] 2xl:gap-7">
             <ConversationFace
               profile={activeProfile}
               currentMorph={currentMorph}
@@ -1673,7 +1673,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
               onAppearanceChange={handleConversationAppearanceChange}
               faceOnly={faceOnlyMode}
               onFaceOnlyChange={setFaceOnlyMode}
-              className="min-w-0 max-w-full xl:sticky xl:top-[5.5rem]"
+              className="rv-studio-face min-w-0 max-w-full xl:sticky xl:top-[5.5rem]"
             />
             <Suspense fallback={<p role="status">Carregando estúdio…</p>}>
             <SpeechStudio
