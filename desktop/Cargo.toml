@@ -1,6 +1,6 @@
 [package]
 name = "robovoice-pc"
-version = "5.1.0-experimental.3"
+version = "5.1.0-experimental.5"
 edition = "2024"
 license = "MIT"
 publish = false

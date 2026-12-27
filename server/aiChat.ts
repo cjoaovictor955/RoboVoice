@@ -30,6 +30,8 @@ interface ToolContext {
   photo: boolean;
   vision: boolean;
 }
+// Somente o servidor injeta o módulo de Node. O Pages usa o código direto.
+type ServerPlanner = { planProvider: typeof import('./speechRequest').planProvider };
 type ToolPlanner = (fields: ToolContext) => Record<string, unknown>[];
 
 export class AIChatUpstreamError extends Error {
@@ -69,57 +71,18 @@ function providerError(
   detail: string,
   retryAfter?: string,
 ): AIChatUpstreamError {
-  const provider = getAIProvider(providerId);
-  const invalidKey = status === 401
-    || (status === 400 && /api.?key.+(invalid|not valid)|invalid.+api.?key/iu.test(detail));
-  if (invalidKey) {
-    return new AIChatUpstreamError(
-      `A chave da ${provider.shortName} é inválida ou foi revogada.`,
-      401,
-      `${providerId}_invalid_api_key`,
-    );
+  const { shortName } = getAIProvider(providerId);
+  const fail = (code: string, message: string, http = status) =>
+    new AIChatUpstreamError(message, http, `${providerId}_${code}`, http === 429 ? retryAfter : undefined);
+  if (status === 401 || (status === 400 && /api.?key.+(invalid|not valid)|invalid.+api.?key/iu.test(detail))) {
+    return fail('invalid_api_key', `A chave da ${shortName} é inválida ou foi revogada.`, 401);
   }
-  if (status === 429) {
-    return new AIChatUpstreamError(
-      `O limite gratuito da ${provider.shortName} foi atingido. Aguarde antes de tentar novamente.`,
-      429,
-      `${providerId}_rate_limit`,
-      retryAfter,
-    );
-  }
-  if (status === 403) {
-    return new AIChatUpstreamError(
-      `Esta conta da ${provider.shortName} não tem acesso ao modelo selecionado.`,
-      403,
-      `${providerId}_access_denied`,
-    );
-  }
-  if (status === 404) {
-    return new AIChatUpstreamError(
-      `O modelo selecionado não está disponível na ${provider.shortName}.`,
-      404,
-      `${providerId}_model_unavailable`,
-    );
-  }
-  if (status === 400 || status === 422) {
-    return new AIChatUpstreamError(
-      detail || `A ${provider.shortName} recusou a solicitação enviada.`,
-      status,
-      `${providerId}_invalid_request`,
-    );
-  }
-  if (status >= 500) {
-    return new AIChatUpstreamError(
-      `A ${provider.shortName} está temporariamente indisponível.`,
-      502,
-      `${providerId}_unavailable`,
-    );
-  }
-  return new AIChatUpstreamError(
-    detail || `A ${provider.shortName} não conseguiu concluir a resposta.`,
-    status,
-    `${providerId}_chat_error`,
-  );
+  if (status === 429) return fail('rate_limit', `O limite gratuito da ${shortName} foi atingido. Aguarde antes de tentar novamente.`);
+  if (status === 403) return fail('access_denied', `Esta conta da ${shortName} não tem acesso ao modelo selecionado.`);
+  if (status === 404) return fail('model_unavailable', `O modelo selecionado não está disponível na ${shortName}.`);
+  if (status === 400 || status === 422) return fail('invalid_request', `A ${shortName} recusou a solicitação enviada.`);
+  if (status >= 500) return fail('unavailable', `A ${shortName} está temporariamente indisponível.`, 502);
+  return fail('chat_error', `A ${shortName} não conseguiu concluir a resposta.`);
 }
 
 function extractTextContent(value: unknown): string {
@@ -231,7 +194,9 @@ async function fetchProviderCompletion(params: {
   apiKey: string;
   body: Record<string, unknown>;
   signal?: AbortSignal;
-}): Promise<Record<string, unknown>> {
+  enabledTools: Set<AIToolName>;
+  plan?: ServerPlanner['planProvider'];
+}) {
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort(params.signal?.reason);
   if (params.signal?.aborted) abortFromCaller();
@@ -249,7 +214,9 @@ async function fetchProviderCompletion(params: {
       body: JSON.stringify(params.body),
     });
     if (!response.ok) {
-      const detail = await readProviderError(response);
+      // Somente um erro 400 usa o corpo para reconhecer chave inválida.
+      const detail = response.status === 400 ? await readProviderError(response) : '';
+      if (response.status !== 400) await response.body?.cancel();
       throw providerError(
         params.provider,
         response.status,
@@ -258,7 +225,18 @@ async function fetchProviderCompletion(params: {
       );
     }
     try {
-      return await response.json() as Record<string, unknown>;
+      const { enabledTools, plan } = params;
+      // A política Rust é a mesma que valida a volta da ferramenta no histórico.
+      // Um turno sem ferramentas não precisa atravessar a fronteira WASM.
+      if (plan && enabledTools.size) {
+        return plan('completion', {
+          data: new Uint8Array(await response.arrayBuffer()),
+          search: enabledTools.has('web_search'), photo: enabledTools.has('take_photo'),
+        });
+      }
+      const payload = await response.json();
+      const message = Array.isArray(payload?.choices) ? payload.choices[0]?.message : undefined;
+      return { reply: extractTextContent(message?.content), toolCalls: parseToolCalls(message?.tool_calls, enabledTools) };
     } catch {
       throw new AIChatUpstreamError(
         `A ${getAIProvider(params.provider).shortName} devolveu uma resposta inválida.`,
@@ -297,7 +275,7 @@ export async function generateAIChatReply(params: {
   enableCamera: boolean;
   toolHistory?: unknown;
   signal?: AbortSignal;
-}, history: ToolPlanner = directHistory): Promise<{ reply: string; model: string; provider: AIProviderId; toolCalls: AIToolCall[] }> {
+}, planner: ToolPlanner | ServerPlanner = directHistory): Promise<{ reply: string; model: string; provider: AIProviderId; toolCalls: AIToolCall[] }> {
   const model = getAIModel(params.provider, params.model);
   if (!model) {
     throw new AIChatUpstreamError('O modelo de conversa selecionado não é suportado.', 400, 'ai_model_invalid');
@@ -313,7 +291,9 @@ export async function generateAIChatReply(params: {
   }
   const vision = !!model.supportsVision;
   const rounds = enabledTools.size ? projectHistory(params.toolHistory, photo && vision) : [];
-  const extra = rounds.length ? history({ rounds, search, photo, vision }) : [];
+  const fields = { rounds, search, photo, vision };
+  const extra = !rounds.length ? [] : typeof planner === 'function'
+    ? planner(fields) : planner.planProvider('dialog', fields);
   const content = buildAssistantSystemPrompt({ systemPrompt: params.systemPrompt,
     knowledge: params.knowledge, enableWebSearch: search, enableCamera: photo });
   const tools = definitions.filter(t => enabledTools.has(t.function.name as AIToolName));
@@ -330,17 +310,13 @@ export async function generateAIChatReply(params: {
     body.top_p = 0.8;
   }
 
-  const payload = await fetchProviderCompletion({
+  const { reply, toolCalls } = await fetchProviderCompletion({
+    enabledTools, plan: typeof planner === 'function' ? undefined : planner.planProvider,
     provider: params.provider,
     apiKey: params.apiKey,
     body,
     signal: params.signal,
   });
-  const choices = Array.isArray(payload.choices) ? payload.choices : [];
-  const firstChoice = isRecord(choices[0]) ? choices[0] : {};
-  const responseMessage = isRecord(firstChoice.message) ? firstChoice.message : {};
-  const reply = extractTextContent(responseMessage.content);
-  const toolCalls = parseToolCalls(responseMessage.tool_calls, enabledTools);
   if (!reply && toolCalls.length === 0) {
     throw new AIChatUpstreamError(
       `A ${getAIProvider(params.provider).shortName} respondeu sem texto nem ação.`,

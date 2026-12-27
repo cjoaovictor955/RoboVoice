@@ -1,7 +1,7 @@
 import { memo, useContext, useEffect, useState } from 'react';
 import { Economy, type PowerChoice } from '../utils/economy';
 import { Download, Expand, MessageCircle, MonitorSmartphone, ShieldCheck, Smartphone } from 'lucide-react';
-import { getRoboVoiceRuntimeMode, isDesktopApp } from '../utils/runtimeMode';
+import { getRoboVoiceRuntimeMode } from '../utils/runtimeMode';
 import { NATIVE_VERSION, WINDOWS_URL } from '../utils/siteLinks';
 import { isLoopbackHostname } from '../utils/voiceRuntime';
 
@@ -118,13 +118,9 @@ export const DeviceModeBanner = memo(function DeviceModeBanner({
         <a href={`./robovoice-android.apk?v=${NATIVE_VERSION}`} download={`RoboVoice-${NATIVE_VERSION}.apk`} title={`Android 6 ou superior · ${NATIVE_VERSION}`}>
           {!economical && <Download size={17} aria-hidden="true" />}Baixar APK Android
         </a>
-        {isDesktopApp() ? (
-          <a href="/tester/" target="_blank" rel="noopener"><MonitorSmartphone size={17} aria-hidden="true" />Modo teste</a>
-        ) : (
-          <a href={WINDOWS_URL} title={`Windows x64 · ${NATIVE_VERSION} · extraia o ZIP para abrir o app`}>
-            {!economical && <Download size={17} aria-hidden="true" />}Baixar para PC
-          </a>
-        )}
+        <a href={WINDOWS_URL} title={`Windows x64 · ${NATIVE_VERSION} · extraia o ZIP para abrir o app`}>
+          {!economical && <Download size={17} aria-hidden="true" />}Baixar para PC
+        </a>
         <button type="button" onClick={onOpenConversation}>
           {!economical && <MessageCircle size={17} aria-hidden="true" />}Conversar
         </button>

@@ -1,7 +1,7 @@
-#include "rvdsp.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 // All state belongs to an individual Rust stream. No process-global mixer,
@@ -39,9 +39,9 @@ void clear_tail(Delay& delay) noexcept {
 }
 
 extern "C" void rv_render(State* state, const Parameters* parameters,
-                           const int16_t* src, int16_t* dst, std::size_t count) noexcept {
-    const auto input = std::span<const int16_t>{src, count};
-    auto output = std::span<int16_t>{dst, count};
+                           const std::int16_t* src, std::int16_t* dst, std::size_t count) noexcept {
+    const auto input = std::span<const std::int16_t>{src, count};
+    auto output = std::span<std::int16_t>{dst, count};
     auto& s = *state;
     const auto& p = *parameters;
     const int limit = std::min(32768, static_cast<int>(p.ceiling * 32768.0));
@@ -62,7 +62,7 @@ extern "C" void rv_render(State* state, const Parameters* parameters,
         s.limiter = std::min(max_gain, s.limiter + (1.0 - s.limiter) * p.recovery);
         const auto value = sample * s.limiter * 32768.0;
         const auto rounded = static_cast<int>(value + (value < 0.0 ? -0.5 : 0.5));
-        output[i] = static_cast<int16_t>(std::clamp(rounded, -limit, std::min(limit, 32767)));
+        output[i] = static_cast<std::int16_t>(std::clamp(rounded, -limit, std::min(limit, 32767)));
     }
     clear_tail(s.hp);
     clear_tail(s.lp);

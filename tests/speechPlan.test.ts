@@ -4,7 +4,7 @@ import { AudioCore } from '../src/utils/audioCore';
 import { readFileSync } from 'node:fs';
 import { wordToVisemes } from '../src/utils/phonemeEngine';
 import { estimateSpeechDurationMs } from '../src/utils/browserSpeech';
-import { createSpeechPlan } from '../src/utils/speechPlan';
+import { createSpeechPlan, prepareSpeechPlan } from '../src/utils/speechPlan';
 
 const core = new AudioCore(new WebAssembly.Module(readFileSync('audio-core/audio-core.wasm')));
 
@@ -52,6 +52,7 @@ test('o índice compatível continua disponível se a memória do WASM não pude
     override speechPlan(): never { throw new RangeError('memória insuficiente'); }
   }
   const blocked = new NoMemory(new WebAssembly.Module(readFileSync('audio-core/audio-core.wasm')));
+  assert.equal(prepareSpeechPlan(blocked, 'Oi, oi!', 1, false, []), null);
   const plan = createSpeechPlan('Oi, oi!', 1, 'studio', blocked);
   assert.equal(plan.native, false);
   assert.equal(plan.indexAt(4), 1);
@@ -109,4 +110,30 @@ test('prazos e índices Rust preservam os limites de palavra mesmo após a memó
   assert.equal(capped?.timeout, 120000);
   assert.equal(capped.offsets, undefined);
   assert.equal(core.speechClock('x'.repeat(17000), 1)?.timeout, null);
+});
+
+test('a arena reúne fonemas, índices e prazos de trechos partidos sem reter a memória WASM', () => {
+  for (const text of ['A'.repeat(813) + ' olá!', 'ação 123, sim! '.repeat(370), ' 🥰 ação olá 🌍 '.repeat(56), 'a '.repeat(8192)]) {
+    const chunks = [];
+    for (let start = 0; start < text.length; start += 257) chunks.push({ start, text: text.slice(start, start + 257) });
+    for (const rate of [0.6, 1.3, 2]) {
+      const prepared = core.speechPlan(text, rate, true, chunks);
+      assert.ok(prepared?.durations && prepared.offsets);
+      assert.equal(prepared.offsets.buffer, prepared.motion.buffer);
+      assert.equal(prepared.spans.buffer, prepared.durations.buffer);
+      const reference = core.speechClock(text, rate);
+      const plan = createSpeechPlan(text, rate, 'conversation', core, undefined, prepared);
+      core.rms(new Uint8Array(900_000));
+      assert.deepEqual(prepared.offsets, reference?.offsets);
+      assert.equal(prepared.timeout, reference?.timeout);
+      chunks.forEach((chunk, i) => {
+        const unsupported = /[\ud800-\udfff]/u.test(chunk.text) || /🥰|🌍/u.test(chunk.text);
+        assert.equal(prepared.durations![i], unsupported ? 0 : estimateSpeechDurationMs(chunk.text, rate));
+        assert.equal(plan.indexAt(chunk.start), reference!.offsets![chunk.start] - 1);
+      });
+    }
+  }
+  const text = 'olá mundo';
+  assert.equal(core.speechPlan(text, 1, true, [{ text: 'outro', start: 0 }])?.durations, undefined);
+  assert.equal(core.speechPlan(text, 1, false, [{ text, start: 0 }])?.durations, undefined);
 });

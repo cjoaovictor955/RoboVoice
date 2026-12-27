@@ -230,25 +230,17 @@ fn plan(
 // O prazo é estimado pelas sequências de letras e números, enquanto os
 // eventos do sintetizador usam os trechos sem espaços. "oi-tudo" tem um
 // único índice de fala e duas unidades para a duração.
-fn clock(input: &mut [u16], rate: f64, partial: bool) -> f64 {
-    let mut token = 0;
-    let mut gap = true;
-    let mut previous = false;
-    let mut words = 0;
-    let mut known = true;
-    for unit in input {
-        let c = *unit;
-        let blank = space(c);
-        if gap && !blank {
-            token += 1;
-        }
-        gap = blank;
-        // A entrada já foi consumida. O zero representa o espaço inicial.
-        *unit = token;
+#[derive(Default)]
+struct Spoken {
+    previous: bool,
+    unknown: bool,
+    words: u32,
+}
 
-        // Equivalente a \p{L} e \p{N} em Latin-1. Para idiomas fora dessa
-        // faixa, a expressão Unicode do navegador decide o prazo completo.
-        let alnum = match c {
+impl Spoken {
+    fn accept(&mut self, unit: u16) {
+        // \p{L} e \p{N} em Latin-1. Outros alfabetos recorrem ao navegador.
+        let alnum = match unit {
             48..=57
             | 65..=90
             | 97..=122
@@ -264,24 +256,108 @@ fn clock(input: &mut [u16], rate: f64, partial: bool) -> f64 {
             | 248..=255 => true,
             0..=255 | 0x2000..=0x206f | 0xfeff => false,
             _ => {
-                known = false;
+                self.unknown = true;
                 false
             }
         };
-        if alnum && !previous {
-            words += 1;
+        if alnum && !self.previous {
+            self.words += 1;
         }
-        previous = alnum;
+        self.previous = alnum;
     }
-    if !known {
+
+    fn duration(&self, rate: f64) -> f64 {
+        if self.unknown {
+            return 0.0;
+        }
+        (f64::from(self.words) / (165.0 * rate.clamp(0.6, 1.5)) * 60_000.0).max(600.0)
+    }
+}
+
+// Cada trecho pode ser cortado no meio de uma palavra. Reinicie o contador
+// local, preservando o global. As posições são relativas ao texto UTF-16.
+fn schedule(input: &mut [u16], rate: f64, partial: bool, chunks: &mut [f64]) -> f64 {
+    let mut total = Spoken::default();
+    let mut token = 0;
+    let mut gap = true;
+    let mut consume = |unit: &mut u16| {
+        let c = *unit;
+        let blank = space(c);
+        if gap && !blank {
+            token += 1;
+        }
+        gap = blank;
+        *unit = token;
+        total.accept(c);
+    };
+    let mut position = 0;
+    for span in chunks {
+        let bits = *span as u32;
+        let start = (bits & 0xffff) as usize;
+        let end = (bits >> 16) as usize;
+        if f64::from(bits) != *span || start < position || start >= end || end > input.len() {
+            return -1.0;
+        }
+        for unit in &mut input[position..start] {
+            consume(unit);
+        }
+        let mut part = Spoken::default();
+        for unit in &mut input[start..end] {
+            part.accept(*unit);
+            consume(unit);
+        }
+        *span = part.duration(rate);
+        position = end;
+    }
+    for unit in &mut input[position..] {
+        consume(unit);
+    }
+    let estimate = total.duration(rate);
+    if estimate == 0.0 {
         return 0.0;
     }
-    let estimate = f64::from(words) / (165.0 * rate.clamp(0.6, 1.5)) * 60_000.0;
     let deadline = (estimate * 2.0 + 5000.0).clamp(12_000.0, 120_000.0);
     if partial && deadline < 120_000.0 {
         return 0.0;
     }
     deadline
+}
+
+fn clock(input: &mut [u16], rate: f64, partial: bool) -> f64 {
+    schedule(input, rate, partial, &mut [])
+}
+
+/// Reutiliza o texto já lido por speech_plan. Substitui cada par de posições
+/// por sua duração em ms. Zero indica que apenas esse trecho requer o navegador.
+/// Um retorno negativo invalida todo o bloco por erro nas posições.
+///
+/// # Safety
+/// O adaptador fornece len u16 e count f64 inicializados, exclusivos,
+/// alinhados e sem sobreposição. Os pares seguem a ordem do sintetizador.
+#[no_mangle]
+pub unsafe extern "C" fn speech_schedule(
+    input: *mut u16,
+    len: usize,
+    rate: f64,
+    chunks: *mut f64,
+    count: usize,
+) -> f64 {
+    if input.is_null()
+        || !input.is_aligned()
+        || chunks.is_null()
+        || !chunks.is_aligned()
+        || len == 0
+        || len > MAX_UNITS
+        || count == 0
+        || count > len
+        || !rate.is_finite()
+    {
+        return -1.0;
+    }
+    // SAFETY: os limites acima impedem estouro. A arena é exclusiva na chamada.
+    let text = unsafe { slice::from_raw_parts_mut(input, len) };
+    let durations = unsafe { slice::from_raw_parts_mut(chunks, count) };
+    schedule(text, rate, false, durations)
 }
 
 /// # Safety
@@ -300,6 +376,26 @@ pub unsafe extern "C" fn speech_clock(input: *mut u16, len: usize, rate: f64, pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn segmented_clock_counts_split_words_and_keeps_utf16_offsets() {
+        let mut text: Vec<_> = "um-dois! oi   📷 abc".encode_utf16().collect();
+        let mut parts = [
+            f64::from(4 << 16),
+            f64::from((11 << 16) | 4),
+            f64::from((20 << 16) | 14),
+        ];
+        assert_eq!(schedule(&mut text, 1.0, false, &mut parts), 0.0);
+        assert_eq!(parts, [2.0 / 165.0 * 60_000.0, 2.0 / 165.0 * 60_000.0, 0.0]);
+        assert_eq!(&text[14..], &[3, 3, 3, 4, 4, 4]);
+    }
+
+    #[test]
+    fn rejects_invalid_chunk_order() {
+        let mut text = [b'a' as u16; 5];
+        let mut parts = [f64::from(4 << 16), f64::from((5 << 16) | 3)];
+        assert_eq!(schedule(&mut text, 1.0, false, &mut parts), -1.0);
+    }
 
     #[test]
     fn playback_clock_reuses_input_and_marks_unsupported_unicode() {

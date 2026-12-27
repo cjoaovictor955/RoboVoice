@@ -31,6 +31,33 @@ fn catalog_and_defaults_agree() {
 }
 
 #[test]
+fn tablet_rejects_invalid_options_without_starting_simulation() {
+    let mut lab = Lab::new();
+    let defaults = config::tablet_defaults();
+    assert!(valid("studio_tablet", &defaults));
+    for patch in [
+        json!({"ramMB":0}),
+        json!({"storageGB":4}),
+        json!({"freeMB":7}),
+        json!({"cpu":3}),
+        json!({"width":400}),
+        json!({"height":901}),
+        json!({"colors":"unknown"}),
+        json!({"stallMs":401}),
+        json!({"periodMs":999}),
+        json!({"cores":8}),
+        json!({"freeMB":8.5}),
+        json!({"cpu":"8"}),
+        json!({"userDataDir":"."}),
+        json!({"url":"unknown"}),
+    ] {
+        let result = lab.call("studio_tablet", merged(&defaults, &patch));
+        assert!(result.get("error").is_some(), "{patch}");
+        assert!(lab.tablet.is_none());
+    }
+}
+
+#[test]
 fn cancel_before_tick_and_snapshot_round_trip() {
     let mut lab = Lab::new();
     let initial = lab.values.clone();
@@ -147,6 +174,20 @@ fn check_native_audio_and_reference_suites() {
             _ => assert!(report["medianMs"].as_f64().unwrap() > 0.),
         }
     }
+    let batch = run(
+        &mut lab,
+        "studio_batch_benchmark",
+        json!({"runs":4, "seconds":1}),
+    );
+    let mut times: Vec<_> = batch["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["elapsedMs"].as_f64().unwrap())
+        .collect();
+    assert_eq!(times.len(), 4);
+    times.sort_by(f64::total_cmp);
+    assert_eq!(batch["medianMs"], (times[1] + times[2]) / 2.);
     for preset in ["quick", "audio", "performance", "full"] {
         let suite = run(&mut lab, "studio_suite", json!({"preset":preset}));
         assert_eq!(suite["passed"], suite["total"], "{suite}");

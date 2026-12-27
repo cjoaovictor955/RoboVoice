@@ -11,6 +11,18 @@ async function verify(browser, url, fallback) {
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(disable => {
     if (disable) Object.defineProperty(window, 'WebAssembly', { value: undefined });
+    // Observe mensagens reais. Não substitua o worker nem o sintetizador Rust.
+    window.synthModules = 0;
+    window.synthCopies = 0;
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...args) {
+      const result = send.call(this, message, ...args);
+      if (message?.settings?.frames) {
+        if (typeof message.binary === 'string') window.synthCopies++;
+        if (!disable && message.module instanceof WebAssembly.Module) window.synthModules++;
+      }
+      return result;
+    };
     // Sem microfone, conta, provedor ou voz instalada.
     window.speechSynthesis.speak = utterance => {
       window.utterance = utterance;
@@ -55,6 +67,8 @@ async function verify(browser, url, fallback) {
     assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
       .some(e => e.name.includes('/synthWorker-'))), !fallback);
   }
+  assert.deepEqual(await page.evaluate(() => [window.synthModules, window.synthCopies]),
+    [fallback ? 0 : 1, 0], 'O worker deve reutilizar a compilação do módulo');
   assert.deepEqual(errors, []);
   console.log(url.startsWith('file') ? 'portátil' : 'web', format, bytes.length, audio);
   await page.close();

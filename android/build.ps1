@@ -7,6 +7,7 @@ param(
     [string]$Rustc = "$HOME\.rustup\toolchains\1.100.1-x86_64-pc-windows-msvc\bin\rustc.exe",
     [Parameter(ParameterSetName='Release')][switch]$InitializeSigning,
     [Parameter(ParameterSetName='Check', Mandatory)][switch]$CheckAndroid,
+    [Parameter(ParameterSetName='Test')][switch]$MeasureMemory,
     [Parameter(ParameterSetName='Test', Mandatory)][switch]$TestNative
 )
 
@@ -49,7 +50,7 @@ function New-AndroidLibrary([string]$Abi, [string]$Target, [string]$ClangTarget)
     $library = "$work\$Abi.so"
     Invoke-BuildTool $Rustc @(
         "$PSScriptRoot\native\voice.rs", '--edition=2021', '--crate-type=lib', '--emit=obj',
-        '--target', $Target, '-Cpanic=abort', '-Copt-level=z', '-Ccodegen-units=1',
+        '--target', $Target, '-Cpanic=abort', '-Copt-level=3', '-Ccodegen-units=1',
         '-Crelocation-model=pic', '-o', "$work\voice.o"
     )
     # Allow vectorization of the PCM16 min/max loop.
@@ -80,20 +81,26 @@ function Test-NativeVoice {
     )
     Invoke-BuildTool $Rustc @(
         "$PSScriptRoot\native\voice.rs", '--edition=2021', '--crate-type=lib', '--emit=obj',
-        '--target', 'x86_64-pc-windows-msvc', '-Cpanic=abort', '-Copt-level=z', '-o', "$work\voice.obj"
+        '--target', 'x86_64-pc-windows-msvc', '-Cpanic=abort', '-Copt-level=3', '-o', "$work\voice.obj"
     )
     Invoke-BuildTool "$Llvm\clang++.exe" @(
         '--target=x86_64-pc-windows-msvc', '-std=c++17', '-O2', '-ffreestanding', '-fno-exceptions',
         '-I', $work, '-isystem', "$Jdk\include", '-ffp-contract=off', '-Wall', '-Wextra', '-Werror',
         '-fno-rtti', '-c', "$PSScriptRoot\native\bridge.cpp", '-o', "$work\bridge.obj"
     )
-    $exports = 'next', 'mouth', 'blink', 'peakPcm16', 'pose', 'localIntent' | ForEach-Object { "/export:Java_br_org_cep_robovoice_NativeVoice_$_" }
+    $exports = 'next', 'mouth', 'blink', 'peakPcm16', 'envelope', 'pose', 'localIntent' | ForEach-Object { "/export:Java_br_org_cep_robovoice_NativeVoice_$_" }
     Invoke-BuildTool "$Llvm\lld-link.exe" (@(
         '/dll', '/noentry', '/nodefaultlib', "/out:$work\robovoice.dll", "$work\bridge.obj", "$work\voice.obj"
     ) + $exports)
     Invoke-BuildTool $java @('-Xcheck:jni', "-Djava.library.path=$work", '-cp', $work, 'br.org.cep.robovoice.NativeVoiceTest')
     Invoke-BuildTool $java @('-Xcheck:jni', "-Djava.library.path=$work", '-cp', $work, 'br.org.cep.robovoice.VoiceComponentsTest')
     Invoke-BuildTool $java @('-Xcheck:jni', "-Djava.library.path=$work", '-cp', $work, 'br.org.cep.robovoice.FaceMotionTest')
+    if ($MeasureMemory) {
+        Invoke-BuildTool "$Jdk\bin\javac.exe" @(
+            '-encoding', 'UTF-8', '-cp', $work, '-d', $work, "$PSScriptRoot\test\EnvelopeBenchmark.java"
+        )
+        Invoke-BuildTool $java @('-Xms32m', '-Xmx32m', "-Djava.library.path=$work", '-cp', $work, 'br.org.cep.robovoice.EnvelopeBenchmark')
+    }
 }
 
 function New-SignedApk {

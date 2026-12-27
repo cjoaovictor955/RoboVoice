@@ -33,6 +33,8 @@ export default defineConfig(({ mode }) => {
   const portable = mode === 'portable';
   const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as { version: string };
   const release = { version: packageJson.version, build: new Date().toISOString() };
+  const downloadVersion = process.env.ROBOVOICE_DOWNLOAD_VERSION || release.version;
+  if (!/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(downloadVersion)) throw new Error('Versão de download inválida.');
   return {
     base: './',
     // Only the Studio is a dev entry. The exported offline HTML already contains bundled code.
@@ -67,12 +69,39 @@ export default defineConfig(({ mode }) => {
       },
     }, {
       name: 'robovoice-version',
-      generateBundle() {
-        if (!portable) this.emitFile({ type: 'asset', fileName: 'app-version.json', source: JSON.stringify(release) });
+      generateBundle(_, bundle) {
+        if (portable) return;
+        this.emitFile({ type: 'asset', fileName: 'app-version.json', source: JSON.stringify(release) });
+
+        // Apenas a entrada, o Estúdio e suas dependências estáticas. Não
+        // seguir imports dinâmicos de IA, exportação ou outras ferramentas.
+        const files = new Set<string>();
+        function include(file: string) {
+          const chunk = bundle[file];
+          if (files.has(file) || chunk?.type !== 'chunk') return;
+          files.add(file);
+          for (const css of chunk.viteMetadata?.importedCss ?? []) files.add(css);
+          chunk.imports.forEach(include);
+        }
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type === 'chunk' && (chunk.isEntry || chunk.name === 'App' || chunk.name === 'SpeechStudio')) {
+            include(chunk.fileName);
+          }
+        }
+        const worker = fs.readFileSync(path.resolve(__dirname, 'public/sw.js'), 'utf8');
+        const marker = '/* RV_STUDIO_FILES */';
+        if (!worker.includes(marker) || ![...files].some(file => file.includes('/SpeechStudio-'))) {
+          throw new Error('Não foi possível montar a lista de arquivos offline do Estúdio.');
+        }
+        this.emitFile({
+          type: 'asset', fileName: 'sw.js',
+          source: worker.replace(marker, () => [...files].map(file => JSON.stringify(file)).join(',')),
+        });
       },
     }],
     define: {
       __ROBOVOICE_VERSION__: JSON.stringify(release.version),
+      __ROBOVOICE_DOWNLOAD_VERSION__: JSON.stringify(downloadVersion),
       __ROBOVOICE_BUILD_TIME__: JSON.stringify(release.build),
     },
     build: {

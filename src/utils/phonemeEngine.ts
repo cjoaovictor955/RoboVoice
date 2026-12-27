@@ -140,24 +140,20 @@ export function interpolateVisemes(
 // de um bloco próprio até a primeira terminar de calcular a pose.
 let blendScratch: Float64Array | undefined;
 
-export function advanceVisemes(
-  from: VisemeMorphTarget, to: VisemeMorphTarget, speed: number, core: AudioCore | null = getBrowserAudioCore(),
-) {
-  // Dois vetores de seis canais e a velocidade. O último campo recebe o erro máximo.
-  const data = blendScratch ?? new Float64Array(13);
-  blendScratch = undefined;
-  data[0] = from.openY;
-  data[1] = from.scaleX;
-  data[2] = from.roundness;
-  data[3] = from.curve;
-  data[4] = from.teeth;
-  data[5] = from.glowBoost;
-  data[6] = to.openY;
-  data[7] = to.scaleX;
-  data[8] = to.roundness;
-  data[9] = to.curve;
-  data[10] = to.teeth;
-  data[11] = to.glowBoost;
+function writePose(data: Float64Array, i: number, pose: VisemeMorphTarget) {
+  data[i] = pose.openY;
+  data[i + 1] = pose.scaleX;
+  data[i + 2] = pose.roundness;
+  data[i + 3] = pose.curve;
+  data[i + 4] = pose.teeth;
+  data[i + 5] = pose.glowBoost;
+}
+
+function snapshot(data: Float64Array) {
+  return mouth(data[0], data[1], data[2], data[3], data[4], data[5]);
+}
+
+function step(data: Float64Array, speed: number, core: AudioCore | null) {
   data[12] = speed;
   if (!core?.runKernel('avatar', data)) {
     data[12] = 0;
@@ -166,8 +162,57 @@ export function advanceVisemes(
       data[12] = Math.max(data[12], Math.abs(data[i + 6] - data[i]));
     }
   }
+}
+
+export function advanceVisemes(
+  from: VisemeMorphTarget, to: VisemeMorphTarget, speed: number, core: AudioCore | null = getBrowserAudioCore(),
+) {
+  const data = blendScratch ?? new Float64Array(13);
+  blendScratch = undefined;
+  writePose(data, 0, from);
+  writePose(data, 6, to);
+  step(data, speed, core);
   blendScratch = data;
-  return { morph: mouth(data[0], data[1], data[2], data[3], data[4], data[5]), remainingDifference: data[12] };
+  return { morph: snapshot(data), remainingDifference: data[12] };
+}
+
+// As duas poses ficam no mesmo bloco durante toda a vida da prévia.
+// Quadros intermediários avançam a simulação, mas só se materializa um
+// objeto quando o React vai exibi-lo. Uma troca de alvo preserva a posição.
+export function createVisemeAnimator(initial = VISEME_TARGETS.REST) {
+  const data = new Float64Array(13);
+  writePose(data, 0, initial);
+  let target = initial;
+  let settled = true;
+  let last = 0;
+  let committed = 0;
+  let decay = 0;
+  let interval = 0;
+  return {
+    aim(to: VisemeMorphTarget, speaking: boolean, economy: boolean) {
+      if (settled && target === to) return false;
+      target = to;
+      writePose(data, 6, to);
+      settled = false;
+      last = committed = 0;
+      decay = speaking ? 1 - 0.28 : 1 - 0.18;
+      interval = economy ? 50 : 32;
+      return true;
+    },
+    frame(now: number, core: AudioCore | null = getBrowserAudioCore()) {
+      const delta = last === 0 ? 16.67 : Math.min(50, now - last);
+      last = now;
+      step(data, 1 - Math.pow(decay, delta / 16.67), core);
+      if (data[12] < 0.002) {
+        settled = true;
+        writePose(data, 0, target);
+        return target;
+      }
+      if (now - committed < interval) return null;
+      committed = now;
+      return snapshot(data);
+    },
+  };
 }
 
 export function blendVisemes(from: VisemeMorphTarget, to: VisemeMorphTarget, smoothT: number): VisemeMorphTarget {

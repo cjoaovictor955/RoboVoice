@@ -141,9 +141,98 @@ pub(super) fn history(request: &Value) -> Value {
     Value::Array(messages)
 }
 
+// A resposta vem de fora. O provedor não define quais ferramentas estão
+// autorizadas e não pode introduzir argumentos além dos campos permitidos.
+pub(super) fn completion(bytes: &[u8], search: bool, photo: bool) -> Option<Value> {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let response: Value = serde_json::from_slice(bytes).ok()?;
+    let message = &response["choices"][0]["message"];
+    let parts: String;
+    let content = match &message["content"] {
+        Value::String(text) => text.as_str(),
+        Value::Array(items) => {
+            parts = items
+                .iter()
+                .filter_map(|part| {
+                    part["text"].as_str().or_else(|| {
+                        if part["type"] == "text" {
+                            part["content"].as_str()
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .collect();
+            &parts
+        }
+        _ => "",
+    };
+    let policy = Policy {
+        search,
+        photo,
+        vision: false,
+    };
+    let mut calls = Vec::new();
+    if let Some(items) = message["tool_calls"].as_array() {
+        // Conte posições antes de filtrar. Uma chamada inválida não promove a quarta.
+        for (index, item) in items.iter().take(MAX_CALLS).enumerate() {
+            let function = &item["function"];
+            let Some(name) = function["name"].as_str() else {
+                continue;
+            };
+            let decoded;
+            let raw = match &function["arguments"] {
+                Value::String(text) => {
+                    decoded = serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({}));
+                    &decoded
+                }
+                obj @ (Value::Object(_) | Value::Array(_)) => obj,
+                _ => &json!({}),
+            };
+            let Some(arguments) = policy.arguments(name, raw) else {
+                continue;
+            };
+            let id = item["id"]
+                .as_str()
+                .filter(|v| valid_id(v))
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("tool-call-{}", index + 1));
+            calls.push(json!({"id":id, "name":name, "arguments":arguments}));
+        }
+    }
+    Some(json!({"reply":content.trim_matches(space), "toolCalls":calls}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_limits_calls_and_collects_text_only() {
+        let data = json!({"choices":[{"message":{
+            "content":[{"text":"  Bom "},{"type":"image","content":"extra"},{"type":"text","content":"dia!  "}],
+            "tool_calls":[
+                {"function":{"name":"other"}},
+                {"id":"bad id","function":{"name":"web_search","arguments":"{\"query\":\"  teste \",\"extra\":1}"}},
+                {"id":"pic","function":{"name":"take_photo","arguments":"{"}},
+                {"function":{"name":"web_search"}}
+            ]
+        }}]}).to_string();
+        assert_eq!(
+            completion(data.as_bytes(), true, true),
+            Some(json!({
+                "reply":"Bom dia!", "toolCalls":[
+                    {"id":"tool-call-2","name":"web_search","arguments":{"query":"teste"}},
+                    {"id":"pic","name":"take_photo","arguments":{"facing_mode":"user"}}
+                ]
+            }))
+        );
+        assert_eq!(
+            completion(data.as_bytes(), false, false).unwrap()["toolCalls"],
+            json!([])
+        );
+        assert!(completion(b"{", true, true).is_none());
+    }
 
     fn request() -> Value {
         json!({

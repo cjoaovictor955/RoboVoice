@@ -1,67 +1,50 @@
 package br.org.cep.robovoice;
 
-// PCM is only sampled during synthesis. Never keep the actual speech buffer.
+// As páginas guardam somente a abertura da boca. O PCM pertence ao motor de voz.
 final class SpeechEnvelope {
     static final int FRAME_MS = 50;
-    private final short[] amplitude = new short[3000];
-    private int frameSize, samples, peak, low = -1;
+    private static final int PAGE = 300, LIMIT = 3000;
+    private int[][] pages;
+    // Estado do acumulador Rust. Só os callbacks de síntese escrevem nele.
+    private int[] state;
     private volatile int frames;
 
-    // Serialize synthesis callbacks. The UI only reads completed frames.
     synchronized void configure(int sampleRate, int channels) {
         if (sampleRate < 4000 || sampleRate > 192000 || channels < 1 || channels > 8) return;
-        int size = sampleRate * channels / (1000 / FRAME_MS);
-        if (frameSize != size) {
-            // A partial sample or frame belongs to the old format.
-            low = -1;
-            samples = peak = 0;
-            frameSize = size;
+        int bytes = (sampleRate * channels / (1000 / FRAME_MS)) * 2;
+        if (state == null) state = new int[5];
+        if (state[0] != bytes) {
+            state[0] = bytes;
+            // Descarte a amostra incompleta, preservando os quadros já publicados.
+            state[1] = state[2] = state[3] = 0;
         }
-    }
-
-    private static int blockPeak(byte[] pcm, int offset, int bytes) {
-        // Small fragments cost less to scan here than to send through JNI.
-        if (bytes >= 256) {
-            int result = NativeVoice.peakPcm16(pcm, offset, bytes);
-            if (result < 0) throw new IllegalArgumentException("Invalid PCM16 range");
-            return result;
-        }
-        int peak = 0;
-        for (int i = offset; i < offset + bytes; i += 2)
-            peak = Math.max(peak, Math.abs(pcm[i + 1] * 256 + (pcm[i] & 255)));
-        return peak;
     }
 
     synchronized void acceptPcm16(byte[] pcm) {
-        if (frameSize == 0 || pcm == null) return;
-        int count = frames;
-        int i = 0;
-        while (i < pcm.length && count < amplitude.length) {
-            // A chunk may end halfway through a little-endian sample.
-            if (low >= 0) {
-                peak = Math.max(peak, Math.abs(pcm[i++] * 256 + low));
-                low = -1;
-                samples++;
-            }
-            int n = Math.min(frameSize - samples, (pcm.length - i) / 2);
-            // Above 14,000 the displayed amplitude is already saturated.
-            if (peak < 14000 && n > 0) peak = Math.max(peak, blockPeak(pcm, i, n * 2));
-            samples += n;
-            i += n * 2;
-            if (samples == frameSize) {
-                amplitude[count++] = (short) Math.min(1000, peak / 14);
-                peak = samples = 0;
-            } else if (i < pcm.length) {
-                low = pcm[i++] & 255;
-            }
+        if (state == null || pcm == null || pcm.length == 0 || frames == LIMIT) return;
+        if (pages == null) pages = new int[LIMIT / PAGE][];
+        for (int offset = 0; offset < pcm.length && frames < LIMIT;) {
+            int page = frames / PAGE;
+            int index = frames % PAGE;
+            if (pages[page] == null) pages[page] = new int[PAGE / 3];
+            int bytes = Math.min(pcm.length - offset, (PAGE - index) * state[0] - state[1]);
+            int completed = NativeVoice.envelope(pcm, offset, bytes, state, pages[page], index);
+            if (completed < 0) throw new IllegalArgumentException("Bloco PCM16 inválido");
+            // Publicação após a escrita da página. Os bits já publicados nunca mudam.
+            frames += completed;
+            offset += bytes;
         }
-        frames = count;
+    }
+
+    private int amplitude(int frame) {
+        int word = pages[frame / PAGE][frame % PAGE / 3];
+        return (word >>> (10 * (frame % 3))) & 1023;
     }
 
     int at(int elapsedMs) {
         int frame = elapsedMs / FRAME_MS;
         if (elapsedMs < 0 || frame >= frames) return -1;
-        int current = amplitude[frame];
-        return frame == 0 ? current : (current * 2 + amplitude[frame - 1]) / 3;
+        int current = amplitude(frame);
+        return frame == 0 ? current : (current * 2 + amplitude(frame - 1)) / 3;
     }
 }

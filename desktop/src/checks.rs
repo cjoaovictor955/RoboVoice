@@ -71,6 +71,9 @@ impl Check {
         }
         match self.step {
             0 => {
+                if a.custom.is_some() || a.history.is_some() {
+                    Self::fail("Perfis e histórico foram abertos durante a inicialização.");
+                }
                 if a.voices.is_empty() {
                     Self::fail(&a.notice);
                 }
@@ -109,7 +112,12 @@ impl Check {
                 a.page = 2;
             }
             4 => {
-                a.history.push("Verificação da busca".into());
+                if a.custom.is_none() || a.history.is_some() {
+                    Self::fail("Leitura fora da tela de Perfis.");
+                }
+                a.history
+                    .get_or_insert_with(history::Archive::load)
+                    .remember("Verificação da busca");
                 a.page = 3;
             }
             5 => {
@@ -129,10 +137,13 @@ impl Check {
                 a.tab = self.step - 15;
             }
             22 => {
-                a.page = 8;
+                a.go(8, ctx);
+                if a.notice != "Pronto" {
+                    Self::fail("Aviso privado do operador visível na apresentação.");
+                }
             }
             23 => {
-                a.page = 1;
+                a.go(1, ctx);
                 a.say_reply = false;
                 a.input = "Quem é você?".into();
                 a.ask();

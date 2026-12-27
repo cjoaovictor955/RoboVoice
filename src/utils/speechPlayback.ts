@@ -3,7 +3,7 @@ import type { AIAudioController } from './aiAudioPlayer';
 import { getBrowserAudioCore } from './browserAudioCore';
 import { estimateSpeechDurationMs, segmentSpeechText, type SpeechSegment } from './browserSpeech';
 import { VISEME_TARGETS } from './phonemeEngine';
-import { createSpeechPlan } from './speechPlan';
+import { createSpeechPlan, prepareSpeechPlan } from './speechPlan';
 import { studioWords } from './studioText';
 
 export interface SpeechEvents {
@@ -102,9 +102,9 @@ function conversationMotion(options: BrowserPlayback, plan: ReturnType<typeof cr
   }
   function draw(now: number) {
     frame = requestAnimationFrame(draw);
+    if (now - clock[1] < 33) return;
     clock[0] = now;
     if (!getBrowserAudioCore()?.runKernel('voice', clock)) {
-      if (now - clock[1] < 33) return;
       clock[1] = now;
       clock[0] = clock[4] && now - clock[2] >= 340
         ? clock[5] + Math.min(0.999, Math.max(0, (now - clock[3]) / clock[4])) * clock[6] : -1;
@@ -119,9 +119,12 @@ function conversationMotion(options: BrowserPlayback, plan: ReturnType<typeof cr
     options.onSpeechFrame?.(level, pose, (plan.starts[word] || 0) / options.text.length);
   }
   return {
-    start(chunk: SpeechSegment) {
+    start(chunk: SpeechSegment, index: number) {
       const now = performance.now();
-      clock.set([now, now, estimateSpeechDurationMs(chunk.text, options.rate), chunk.start, chunk.text.length], 2);
+      clock[2] = clock[3] = now;
+      clock[4] = plan.durations?.[index] || estimateSpeechDurationMs(chunk.text, options.rate);
+      clock[5] = chunk.start;
+      clock[6] = chunk.text.length;
       if (frame === undefined) frame = requestAnimationFrame(draw);
       advance(chunk.start, now);
     },
@@ -153,28 +156,41 @@ function studioMotion(options: BrowserPlayback, plan: ReturnType<typeof createSp
     options.onSpeechFrame?.(pose === 'REST' ? 0.1 : 0.4 + Math.random() * 0.5, pose, 0);
     if (clock.next && !options.signal.aborted) timer = setTimeout(advance, clock.next - elapsed);
   }
+  function start() {
+    clearInterval(fallback);
+    fallback = setInterval(() => {
+      if (!synth.speaking) return clearInterval(fallback);
+      if (synth.paused || clock.next || performance.now() < quietUntil) return;
+      const omit = poses.indexOf(pose);
+      const pick = Math.floor(Math.random() * (poses.length - Number(omit >= 0)));
+      pose = poses[omit >= 0 && pick >= omit ? pick + 1 : pick];
+      options.onSpeechFrame?.(0.3 + Math.random() * 0.6, pose, 0);
+    }, 120);
+  }
+  function dispose() {
+    clearTimeout(timer);
+    clearInterval(fallback);
+  }
   return {
-    start() {
-      fallback = setInterval(() => {
-        if (!synth.speaking) return clearInterval(fallback);
-        if (synth.paused || Date.now() < quietUntil) return;
-        const choices = poses.filter(value => value !== pose);
-        pose = choices[Math.floor(Math.random() * choices.length)];
-        options.onSpeechFrame?.(0.3 + Math.random() * 0.6, pose, 0);
-      }, 120);
+    start,
+    resume(pauseMs: number) {
+      startedAt += pauseMs;
+      quietUntil += pauseMs;
+      start();
+      if (clock.next) timer = setTimeout(advance, startedAt + clock.next - performance.now());
     },
     boundary(offset: number) {
       if (!plan.words.length) return;
       word = Math.max(0, plan.indexAt(offset));
       options.onSpeechWord?.(plan.words[word], word);
       clearTimeout(timer);
-      quietUntil = Date.now() + plan.duration(word);
       clock.next = 0;
       startedAt = performance.now();
+      quietUntil = startedAt + plan.duration(word);
       advance();
     },
-    end() { clearTimeout(timer); },
-    dispose() { clearTimeout(timer); clearInterval(fallback); },
+    end: dispose,
+    dispose,
   };
 }
 
@@ -189,11 +205,17 @@ export function playSystemVoice(options: BrowserPlayback): Promise<void> {
     }
     const chunks = studio ? [{ text, start: 0 }] : segmentSpeechText(text, 280);
     if (!chunks.length) return resolve();
-    // O índice inverso se paga nas consultas repetidas de roteiros longos.
-    // Sem separadores, todos os eventos já apontam para a mesma palavra.
-    const clock = text.length >= 512 && /\S\s/u.test(text)
-      ? getBrowserAudioCore()?.speechClock(text, rate) : null;
-    const timeout = clock?.timeout ?? Math.min(120_000, Math.max(12_000, estimateSpeechDurationMs(text, rate) * 2 + 5_000));
+    let prepared: ReturnType<typeof prepareSpeechPlan>;
+    let offsets: Uint16Array | undefined;
+    // No Estúdio, o prazo só começa em onstart. Deixe a voz entrar na fila
+    // antes de preparar o índice e aceite o WASM que terminou de carregar.
+    function playbackTimeout() {
+      const core = text.length >= 512 && /\S\s/u.test(text) ? getBrowserAudioCore() : null;
+      prepared = prepareSpeechPlan(core, text, rate, !studio, chunks);
+      const clock = prepared ?? (text.length > 16_384 ? core?.speechClock(text, rate) : null);
+      offsets = clock?.offsets;
+      return clock?.timeout ?? Math.min(120_000, Math.max(12_000, estimateSpeechDurationMs(text, rate) * 2 + 5_000));
+    }
     let queued: ReturnType<typeof setTimeout> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let started = false;
@@ -201,7 +223,7 @@ export function playSystemVoice(options: BrowserPlayback): Promise<void> {
     let remaining = chunks.length;
     // The studio can still be loading WASM when the user presses Speak.
     let plan: ReturnType<typeof createSpeechPlan> | undefined;
-    const timeline = () => plan ??= createSpeechPlan(text, rate, mode, getBrowserAudioCore(), clock?.offsets);
+    const timeline = () => plan ??= createSpeechPlan(text, rate, mode, getBrowserAudioCore(), offsets, prepared);
     let motion: ReturnType<typeof conversationMotion | typeof studioMotion> | undefined;
     const animation = () => motion ??= (studio ? studioMotion : conversationMotion)(options, timeline());
 
@@ -222,10 +244,13 @@ export function playSystemVoice(options: BrowserPlayback): Promise<void> {
       if (error) reject(started ? new InterruptedVoiceError(error) : error);
       else resolve();
     }
-    function guardEnd() {
+    let pausedAt: number | undefined;
+    let deadlineAt = 0;
+    function guardEnd(remainingMs = playbackTimeout()) {
+      deadlineAt = performance.now() + remainingMs;
       deadline = setTimeout(() => finish(new Error(studio
         ? 'A voz do navegador parou de responder. Escolha outra voz brasileira ou tente novamente.'
-        : 'A voz do navegador parou de responder. Selecione outra voz ou use o Azure Speech.')), timeout);
+        : 'A voz do navegador parou de responder. Selecione outra voz ou use o Azure Speech.')), remainingMs);
     }
     const parts = chunks.map((chunk, index) => {
       const part = new SpeechSynthesisUtterance(chunk.text);
@@ -242,13 +267,27 @@ export function playSystemVoice(options: BrowserPlayback): Promise<void> {
           if (studio) guardEnd();
           options.onSpeechStart?.(text, timeline().words);
         }
-        if (!settled) animation().start(chunk);
+        if (!settled) animation().start(chunk, index);
       };
       part.onboundary = (event) => {
-        if (settled || (event.name !== 'word' && (studio || event.name))) return;
+        if (settled || pausedAt !== undefined || (event.name !== 'word' && (studio || event.name))) return;
         animation().boundary(chunk.start + event.charIndex);
       };
-      if (studio) part.onpause = () => motion?.end();
+      if (studio) {
+        part.onpause = () => {
+          if (!started || settled || pausedAt !== undefined) return;
+          pausedAt = performance.now();
+          clearTimeout(deadline);
+          motion?.end();
+        };
+        part.onresume = () => {
+          if (settled || pausedAt === undefined) return;
+          const pauseMs = performance.now() - pausedAt;
+          guardEnd(Math.max(0, deadlineAt - pausedAt));
+          pausedAt = undefined;
+          if (motion && 'resume' in motion) motion.resume(pauseMs);
+        };
+      }
       part.onend = () => {
         if (settled) return;
         motion?.end();

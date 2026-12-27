@@ -44,6 +44,7 @@ pub(super) fn plan(request: &Value) -> Option<Value> {
             request["seconds"].as_f64(),
             request["random"].as_f64()?,
         ))),
+        "search_error" => Some(search_error(status()?)),
         "error" => speech_error(request["provider"].as_str()?, status()?),
         _ => None,
     }
@@ -181,6 +182,33 @@ fn retry_delay(status: u64, attempt: u64, seconds: Option<f64>, random: f64) -> 
         498 | 500.. => Some((450 << attempt) + (random * 120.0).round() as u64),
         _ => None,
     }
+}
+
+// Não exponha a mensagem HTTP externa, que pode repetir credenciais.
+fn search_error(status: u64) -> Value {
+    let (status, code, message) = match status {
+        401 => (
+            401,
+            "brave_invalid_api_key",
+            "A chave do Brave Search é inválida ou foi revogada.",
+        ),
+        403 => (
+            403,
+            "brave_access_denied",
+            "A conta do Brave Search não tem acesso à pesquisa Web.",
+        ),
+        429 => (
+            429,
+            "brave_rate_limit",
+            "O limite gratuito do Brave Search foi atingido.",
+        ),
+        _ => (
+            if status >= 500 { 502 } else { 400 },
+            "brave_search_error",
+            "O Brave Search não conseguiu concluir a pesquisa.",
+        ),
+    };
+    json!({"status":status,"code":code,"error":message})
 }
 
 fn speech_error(provider: &str, status: u64) -> Option<Value> {

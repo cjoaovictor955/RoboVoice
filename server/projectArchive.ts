@@ -9,7 +9,7 @@ import type { Writable } from 'node:stream';
 const SOURCE_DIRECTORIES = [
   'src', 'server', 'tests', 'assets', 'scripts', 'public', 'audio-core/src',
   'android/src', 'android/res', 'android/native', 'android/test',
-  'desktop/src', 'desktop/panel', 'desktop/native', 'LICENSES',
+  'desktop/src', 'desktop/native', 'LICENSES',
 ] as const;
 const SOURCE_ROOT_FILES = [
   '.env.example',
@@ -28,15 +28,8 @@ const SOURCE_ROOT_FILES = [
   'desktop/build-native.ps1',
   'desktop/verify-native.ps1',
   'desktop/test-native.ps1',
-  'desktop/server.mjs',
-  'desktop/catalog.mjs',
   'desktop/tools.json',
-  'desktop/diagnostics.mjs',
-  'desktop/diagnostics.test.mjs',
-  'desktop/tablet.mjs',
-  'desktop/tablet.test.mjs',
   'desktop/build.mjs',
-  'desktop/test.mjs',
   'desktop/README.md',
   'PORTABILIDADE.md',
   'index.html',

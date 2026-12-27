@@ -4,6 +4,7 @@ mod cloud;
 mod controls;
 mod extras;
 mod face;
+mod history;
 mod lab;
 mod panel;
 mod photo;
@@ -249,11 +250,8 @@ struct App {
     look: Value,
     defaults: Value,
     presets: Option<[Value; PRESETS.len()]>,
-    custom: Vec<Value>,
-    history: Vec<String>,
-    favorites: std::collections::BTreeSet<String>,
-    favorites_only: bool,
-    search: String,
+    custom: Option<Vec<Value>>,
+    history: Option<history::Archive>,
     profile_name: String,
     before: Value,
     past: Vec<Value>,
@@ -316,12 +314,6 @@ impl App {
         let lab = Lab::new();
         let defaults = lab.values.clone();
         let look = profile(read("perfil.json"), &defaults);
-        let custom = read::<Vec<Value>>("perfis.json")
-            .into_iter()
-            .filter(Value::is_object)
-            .take(50)
-            .map(|v| profile(v, &defaults))
-            .collect();
         let qa = checks::Check::start();
         let saved: Vec<String> = read("base.json");
         let mut app = Self {
@@ -360,11 +352,8 @@ impl App {
                 stt_model: "whisper-large-v3-turbo".into(),
                 ..Default::default()
             },
-            custom,
-            history: read("historico.json"),
-            favorites: read("favoritos.json"),
-            favorites_only: false,
-            search: String::new(),
+            custom: None,
+            history: None,
             profile_name: String::new(),
             past: vec![],
             future: vec![],
@@ -432,6 +421,10 @@ impl App {
         }
         self.extra.send_photo = false;
         self.extra.photo_request = false;
+        if page == 8 {
+            // A última ação do operador não pertence à apresentação ao público.
+            self.notice = "Pronto".into();
+        }
         if page == 8 || self.page == 8 {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(page == 8));
         }
@@ -501,21 +494,11 @@ impl App {
             }
             .into();
         }
-        if self.page != 3 && !reply && export.is_empty() && self.history.first() != Some(&text) {
-            self.history.retain(|s| s != &text);
-            self.history.insert(0, text.clone());
-            if self.history.len() > 100
-                && let Some(index) = self
-                    .history
-                    .iter()
-                    .rposition(|s| !self.favorites.contains(s))
-            {
-                self.history.remove(index);
-            }
-            if let Err(e) = save("historico.json", &self.history) {
-                self.notice = e;
-            }
-        }
+        let history_error = if self.page != 3 && !reply && export.is_empty() {
+            self.record(&text).err()
+        } else {
+            None
+        };
         self.run(
             if export.is_empty() {
                 "Falando"
@@ -555,7 +538,10 @@ impl App {
                 }
                 Ok(Outcome::Spoken)
             },
-        )
+        );
+        if let Some(error) = history_error {
+            self.notice = error;
+        }
     }
     fn filters(&self, test: bool) -> [f32; 7] {
         let v = if test { &self.lab.values } else { &self.look };
@@ -961,21 +947,29 @@ impl App {
         let presets = self
             .presets
             .get_or_insert_with(|| std::array::from_fn(|i| preset(&self.defaults, i)));
+        let custom = self.custom.get_or_insert_with(|| {
+            read::<Vec<Value>>("perfis.json")
+                .into_iter()
+                .filter(Value::is_object)
+                .take(50)
+                .map(|v| profile(v, &self.defaults))
+                .collect()
+        });
         let (load, remove) = Self::profile_grid(
             ui,
             presets,
-            &self.custom,
+            custom,
             &self.look,
             self.start.elapsed().as_secs_f32(),
         );
         if let Some(i) = remove {
-            self.custom.remove(i);
-            self.notify(save("perfis.json", &self.custom), "Perfil removido");
+            custom.remove(i);
+            self.notice = save("perfis.json", custom).err().unwrap_or_else(|| "Perfil removido".into());
         }
         if let Some(v) = load {
             self.extra.fx = v["fx"].as_str().unwrap_or("natural").into();
             self.look = v;
-            self.notify(save("perfil.json", &self.look), "Perfil aplicado");
+            self.notice = save("perfil.json", &self.look).err().unwrap_or_else(|| "Perfil aplicado".into());
         }
         ui.horizontal_wrapped(|ui| {
             ui.add(
@@ -985,95 +979,18 @@ impl App {
             );
             if ui
                 .add_enabled(
-                    self.custom.len() < 50 && !self.profile_name.trim().is_empty(),
+                    custom.len() < 50 && !self.profile_name.trim().is_empty(),
                     Button::new("Criar com ajustes atuais"),
                 )
                 .clicked()
             {
                 let mut v = self.look.clone();
                 v["name"] = json!(self.profile_name);
-                self.custom.push(v);
+                custom.push(v);
                 self.profile_name.clear();
-                self.notify(save("perfis.json", &self.custom), "Perfil criado");
+                self.notice = save("perfis.json", custom).err().unwrap_or_else(|| "Perfil criado".into());
             }
         });
-    }
-    fn history(&mut self, ui: &mut Ui, ctx: &Context) {
-        ui.heading("Histórico de falas");
-        ui.checkbox(&mut self.favorites_only, "Só favoritos");
-        ui.add(
-            TextEdit::singleline(&mut self.search)
-                .hint_text("Pesquisar no histórico")
-                .desired_width(380.),
-        );
-        if self.history.is_empty() {
-            small(ui, "Nenhuma fala registrada.");
-        }
-        let mut remove = None;
-        let q = self.search.to_lowercase();
-        for i in 0..self.history.len() {
-            let msg = self.history[i].clone();
-            let favorite = self.favorites.contains(&msg);
-            if (self.favorites_only && !favorite)
-                || (!q.is_empty() && !msg.to_lowercase().contains(&q))
-            {
-                continue;
-            }
-            panel().show(ui, |ui| {
-                ui.label(&msg);
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button(if self.config.tts == 0 {
-                            "Repetir"
-                        } else {
-                            "Sintetizar online novamente"
-                        })
-                        .clicked()
-                    {
-                        self.output(msg.clone(), "", false);
-                        return;
-                    }
-                    if ui
-                        .button(if favorite {
-                            "Desfavoritar"
-                        } else {
-                            "Favoritar"
-                        })
-                        .clicked()
-                    {
-                        if favorite {
-                            self.favorites.remove(&msg);
-                        } else {
-                            self.favorites.insert(msg.clone());
-                        }
-                        self.notify(
-                            save("favoritos.json", &self.favorites),
-                            "Favoritos atualizados",
-                        );
-                    }
-                    if ui.button("Editar").clicked() {
-                        self.speech = msg.clone();
-                        self.go(0, ctx);
-                    }
-                    if ui.button("Copiar").clicked() {
-                        ctx.copy_text(msg.clone());
-                    }
-                    if ui.button("Excluir").clicked() {
-                        remove = Some(i);
-                    }
-                });
-            });
-        }
-        if let Some(i) = remove {
-            let item = self.history.remove(i);
-            if self.favorites.remove(&item)
-                && let Err(e) = save("favoritos.json", &self.favorites)
-            {
-                self.notice = e;
-                return;
-            }
-            self.notify(save("historico.json", &self.history), "Fala removida");
-        }
     }
     fn phonemes(&mut self, ui: &mut Ui) {
         ui.heading("Laboratório de fonemas");
@@ -1109,15 +1026,15 @@ impl App {
                 .add_enabled(!self.past.is_empty(), Button::new("Desfazer"))
                 .clicked()
             {
-                self.future.push(self.look.clone());
-                self.look = self.past.pop().unwrap();
+                self.future
+                    .push(std::mem::replace(&mut self.look, self.past.pop().unwrap()));
             }
             if ui
                 .add_enabled(!self.future.is_empty(), Button::new("Refazer"))
                 .clicked()
             {
-                self.past.push(self.look.clone());
-                self.look = self.future.pop().unwrap();
+                self.past
+                    .push(std::mem::replace(&mut self.look, self.future.pop().unwrap()));
             }
             if action(ui, "Aplicar") {
                 match save("perfil.json", &self.look) {
@@ -1131,8 +1048,10 @@ impl App {
                 }
             }
             if ui.button("Restaurar padrão").clicked() {
-                self.past.push(self.look.clone());
-                self.look = preset(&self.defaults, 0);
+                if self.past.len() >= 100 {
+                    self.past.remove(0);
+                }
+                self.past.push(std::mem::replace(&mut self.look, preset(&self.defaults, 0)));
                 self.future.clear();
             }
             if ui.button("Cancelar").clicked() {
@@ -1163,13 +1082,9 @@ impl App {
                     ui.selectable_value(&mut self.group, 7, "Posição");
                 });
                 ui.separator();
-                let old = self.look.clone();
-                if self.group == 7 {
-                    controls::position(ui, &mut self.look, &mut self.part);
-                } else {
-                    fields(ui, &mut self.look, self.group);
-                }
-                if self.look != old {
+                if let Some(old) = controls::profile_controls(
+                    ui, &mut self.look, self.group, &mut self.part,
+                ) {
                     if self.past.len() >= 100 {
                         self.past.remove(0);
                     }
@@ -1220,7 +1135,7 @@ impl App {
             ui.add_space(12.);
             if self.mode == "Repouso"
                 && self.notice != "Pronto"
-                && !self.notice.contains(std::path::MAIN_SEPARATOR)
+                && !self.notice.contains(['/', '\\'])
             {
                 small(ui, &self.notice);
             }

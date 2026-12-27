@@ -292,3 +292,46 @@ pub unsafe extern "C" fn wav_step(state: *mut u32, bytes: *mut u8, len: usize, o
     };
     result.err().map_or(0, |error| error as u32)
 }
+
+/// Cabeçalho PCM16 da exportação do Estúdio. O mesmo planejador de RIFF
+/// usado para combinar falas valida os comprimentos antes do primeiro bloco.
+///
+/// # Safety
+/// O navegador empresta 44 bytes inicializados, exclusivos e graváveis.
+#[no_mangle]
+pub unsafe extern "C" fn wav_pcm_header(
+    output: *mut u8,
+    frames: u32,
+    channels: u32,
+    rate: u32,
+) -> u32 {
+    if output.is_null() || !(1..=32).contains(&channels) || rate == 0 {
+        return 0;
+    }
+    let align = channels * 2;
+    let (Some(written), Some(bytes_per_second)) =
+        (frames.checked_mul(align), rate.checked_mul(align))
+    else {
+        return 0;
+    };
+    let mut wave = Wave {
+        fmt_len: 16,
+        written,
+        ..Wave::default()
+    };
+    let mut header = [0u8; 28];
+    if wave.header(&mut header).is_err() {
+        return 0;
+    }
+    // SAFETY: os 44 bytes são preenchidos antes de o navegador retomar a arena.
+    let out = unsafe { core::slice::from_raw_parts_mut(output, 44) };
+    out[..20].copy_from_slice(&header[..20]);
+    out[20..22].copy_from_slice(&1u16.to_le_bytes());
+    out[22..24].copy_from_slice(&(channels as u16).to_le_bytes());
+    out[24..28].copy_from_slice(&rate.to_le_bytes());
+    out[28..32].copy_from_slice(&bytes_per_second.to_le_bytes());
+    out[32..34].copy_from_slice(&(align as u16).to_le_bytes());
+    out[34..36].copy_from_slice(&16u16.to_le_bytes());
+    out[36..].copy_from_slice(&header[20..]);
+    1
+}

@@ -56,7 +56,7 @@ fn read_frame(input: &mut impl Read, config: &mut [f32; 7], bytes: &mut Vec<u8>)
 
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "rvtool analyze RATE GAIN GATE HP LP LIMIT REDUCTION MARGIN | serve RATE | bench RATE SECONDS";
+    let usage = "rvtool (analyze|metrics) RATE GAIN GATE HP LP LIMIT REDUCTION MARGIN | serve RATE | bench RATE SECONDS";
     if args.len() < 2 {
         return Err(usage.into());
     }
@@ -80,7 +80,7 @@ fn run() -> Result<()> {
             return Ok(());
         }
         ("serve", 2) => true,
-        ("analyze", 9) => {
+        ("analyze" | "metrics", 9) => {
             for (value, arg) in config.iter_mut().zip(&args[2..]) {
                 *value = arg.parse()?;
             }
@@ -127,6 +127,10 @@ fn run() -> Result<()> {
         })?;
         for value in metrics {
             output.write_all(&value.to_le_bytes())?;
+        }
+        if args[0] == "metrics" {
+            // O laboratório só consome os medidores. Não serialize o PCM de volta.
+            return Ok(output.flush()?);
         }
         for (word, sample) in bytes.chunks_exact_mut(2).zip(&pcm) {
             word.copy_from_slice(&sample.to_le_bytes());

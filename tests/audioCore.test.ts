@@ -16,6 +16,14 @@ assert.ok(encoded, 'O módulo da web deve incorporar o WebAssembly');
 const bytes = decodeAudioCore(encoded[1]);
 const core = new AudioCore(new WebAssembly.Module(bytes));
 
+test('núcleo de áudio cabe em três páginas WASM antes da primeira operação', () => {
+  const raw = new WebAssembly.Instance(core.module).exports;
+  const memory = raw.memory as WebAssembly.Memory;
+  const base = (raw.scratch_base as () => number)();
+  assert.ok(memory.buffer.byteLength <= 3 * 65536, String(memory.buffer.byteLength));
+  assert.ok(base >= 128 * 1024 && base % 16 === 0 && base <= memory.buffer.byteLength);
+});
+
 function audioBuffer(channels: Float32Array[]): AudioBuffer {
   return {
     length: channels[0].length,
@@ -138,4 +146,51 @@ test('o ganho satura, desempata para cima e rejeita parâmetros inválidos antes
   assert.throws(() => core.gainInto(input, bytes, Infinity, 0), RangeError);
   assert.throws(() => core.gainInto(input, bytes, 1, 3), RangeError);
   assert.deepEqual(result, before);
+});
+
+test('analisa a voz e o microfone em uma chamada por bloco e retoma após crescer a memória', () => {
+  const analyser = new AudioCore(new WebAssembly.Module(bytes));
+  const frame = new Float64Array(6);
+  const js = new Float64Array(6);
+  const mic = new MicrophoneActivity();
+  const ref = new MicrophoneActivity();
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+  const block = instance.exports.analyse_block as (base: number, len: number, bins: number, now: number, previous: number) => number;
+  const base = (instance.exports.scratch_base as () => number)();
+  assert.equal(block(0, 256, 128, 100, 0), -1);
+  assert.equal(block(base + 1, 256, 128, 100, 0), -1);
+  assert.equal(block(base, 32769, 128, 100, 0), -1);
+  assert.equal(block(base, 256, 32769, 100, 0), -1);
+  assert.equal(block(base, 256, 128, Number.NaN, 0), -1);
+  for (const n of [0, 1, 3, 4, 7, 15, 31, 63, 128, 256, 512, 32768, 32769, 256]) {
+    const samples = Uint8Array.from({ length: n }, (_, i) => (i * 19 + n) % 256);
+    const bins = Uint8Array.from({ length: Math.max(1, n >>> 1) }, (_, i) => i * 79 & 255);
+    for (const now of [0, 33, 90, 200, 800, 2600]) {
+      assert.deepEqual(analyseVoiceFrame(samples, bins, frame[3], analyser, frame, now),
+        analyseVoiceFrame(samples, bins, js[3], null, js, now));
+      assert.deepEqual(frame, js);
+      assert.equal(mic.sample(samples, now, analyser), ref.sample(samples, now, null));
+      assert.equal(mic.level, ref.level);
+    }
+    if (n === 128) analyser.recording('a'.repeat(131072), 1, 1);
+  }
+});
+
+test('grava WAV em páginas preservando o cabeçalho, os canais e a última amostra', async () => {
+  for (const n of [1, 2, 3, 8]) {
+    const channels = Array.from({ length: n }, (_, c) =>
+      Float32Array.from({ length: 65539 }, (_, i) => [NaN, Infinity, -1, 1, -0.6, 0.3][(i + c) % 6]));
+    const audio = audioBuffer(channels);
+    const native = core.wavBlob(channels, audio.sampleRate);
+    assert.ok(native);
+    const fallback = await audioBufferToWavBlob(audio, null);
+    assert.equal(native.type, 'audio/wav');
+    assert.equal(native.size, 44 + audio.length * n * 2);
+    assert.deepEqual(new Uint8Array(await native.arrayBuffer()), new Uint8Array(await fallback.arrayBuffer()));
+  }
+  const empty = audioBuffer([new Float32Array(0)]);
+  assert.equal((await audioBufferToWavBlob(empty, core)).size, 44);
+  await assert.rejects(() => audioBufferToWavBlob({ ...empty, length: 0x80000000 }, core), RangeError);
+  assert.equal(core.wavBlob([new Float32Array(1)], 0), null);
+  assert.throws(() => core.wavBlob([new Float32Array(5), new Float32Array(4)], 48000), RangeError);
 });

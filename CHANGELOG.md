@@ -1,5 +1,20 @@
 # Histórico do RoboVoice Studio
 
+## [5.1.0-experimental.5](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.5)
+
+- Android, Windows, web, HTML portátil e fontes têm a mesma versão experimental. Confira os arquivos em `SHA256.txt`.
+- No Android, Rust calcula a abertura da boca com blocos PCM16. As páginas de 15 segundos são criadas sob demanda. O APK nativo mantém o pacote experimental e usa o código 514.
+- A memória linear inicial do WebAssembly de áudio caiu de 1.088 para 192 KiB. O teste de digitação aceita `--memoria` para verificar coletas de lixo no pior segundo.
+
+- Removido o painel de navegador anterior do Windows. A prévia web na porta 48763 volta a oferecer o download para PC. O Modo Teste e o MCP continuam disponíveis no aplicativo nativo.
+- O diagnóstico do Windows recebe apenas 48 bytes de métricas por bloco de áudio. Os comandos de processamento que devolvem o áudio continuam compatíveis.
+- O Windows lê os perfis e o histórico sob demanda. O editor só guarda uma cópia para desfazer após uma alteração real. A apresentação oculta avisos anteriores do operador.
+- A busca local abrange todas as páginas. A gravação do histórico volta a ser tentada após falha, inclusive quando se repete a mesma fala.
+- Na exportação do Windows, C++ monta o WAV diretamente no bloco de saída. Rust o grava sem duplicar esse bloco. No navegador, o processo de síntese reaproveita o módulo já compilado.
+- O núcleo de áudio reúne a análise de voz e o planejamento de fonemas e prazos. Pausar e retomar a fala preserva o ponto da animação.
+- A interface do tablet abre o campo de mensagem pelo botão **Conversar**, carrega ferramentas visuais sob demanda e guarda os arquivos essenciais do Estúdio para uso offline após concluir a instalação.
+- No servidor, a validação de chamadas de ferramentas passou para Rust. Os pedidos de voz e conversa da Groq compartilham o tratamento de falhas e limites de espera.
+
 ## [5.1.0-experimental.4](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.4)
 
 **Prévia da web e do HTML portátil.** Os [instaladores do Android e do Windows](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.3) continuam na Experimental 3. A [versão estável](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1) continua sendo a 5.0.1.

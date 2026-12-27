@@ -254,6 +254,13 @@ pub extern "C" fn prepare_provider() -> usize {
     transform(|bytes| providers::plan(&serde_json::from_slice(bytes).ok()?))
 }
 
+// Recebe apenas o corpo da resposta HTTP. Permissões vêm do servidor
+// em argumentos separados e nunca de campos do JSON do provedor.
+#[no_mangle]
+pub extern "C" fn prepare_completion(search: u32, photo: u32) -> usize {
+    transform(|bytes| dialog::completion(bytes, search == 1, photo == 1))
+}
+
 fn transform(run: impl FnOnce(&[u8]) -> Option<Value>) -> usize {
     BUFFER.with_borrow_mut(|bytes| {
         let Some(result) = run(bytes) else { return 0 };

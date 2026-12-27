@@ -43,6 +43,8 @@ test('o envelope e a duração mínima do visema sobrevivem à troca de núcleo'
 
 class Part {
   onstart!: () => void;
+  onpause!: () => void;
+  onresume!: () => void;
   onboundary!: (event: { name: string; charIndex: number }) => void;
   onend!: () => void;
   onerror!: () => void;
@@ -159,4 +161,43 @@ test('no Estúdio, um quadro atrasado salta fonemas vencidos sem acumular tempor
   t.mock.timers.tick(500);
   await done;
   assert.deepEqual(poses, ['AA', 'MBP', 'REST', 'AA', 'OO']);
+});
+
+test('a pausa congela o prazo e retoma o fonema pendente, sem duplicar eventos', async t => {
+  const { options, parts, speechSynthesis, words, onSpeechEnd } = browser(t);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const poses: string[] = [];
+  const done = playSystemVoice({
+    ...options, mode: 'studio', text: 'aob h',
+    onSpeechFrame: (_, pose) => poses.push(pose),
+  });
+  const [part] = parts;
+  speechSynthesis.speaking = true;
+  part.onstart();
+  part.onboundary({ name: 'word', charIndex: 0 });
+  now = 35;
+  t.mock.timers.tick(35);
+  part.onpause();
+  part.onpause();
+  now += 15000;
+  t.mock.timers.tick(15000);
+  part.onboundary({ name: 'word', charIndex: 4 });
+  assert.deepEqual(poses, ['AA']);
+  assert.equal(onSpeechEnd.mock.callCount(), 0);
+  part.onresume();
+  part.onresume();
+  now += 50;
+  t.mock.timers.tick(50);
+  assert.deepEqual(poses, ['AA']);
+  now++;
+  t.mock.timers.tick(1);
+  assert.deepEqual(poses, ['AA', 'OO']);
+  part.onend();
+  part.onresume();
+  t.mock.timers.tick(30000);
+  await done;
+  assert.equal(onSpeechEnd.mock.callCount(), 1);
+  assert.deepEqual(words, [0]);
+  assert.deepEqual(poses, ['AA', 'OO']);
 });

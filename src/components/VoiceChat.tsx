@@ -153,6 +153,7 @@ interface VoiceChatProps extends SpeechEvents {
   volume: number;
   onOpenStudio: (provider?: 'groq' | 'azure' | 'elevenlabs') => void;
   onStageChange?: (stage: ConversationStage) => void;
+  onMessageField: (field: HTMLInputElement | null) => void;
   onToolActivityChange?: (activity: ConversationToolActivity) => void;
   onPhotoCaptured?: (photo: CapturedCameraPhoto) => void;
   onVisualReset?: () => void;
@@ -207,10 +208,15 @@ function loadSavedConversation(autoSave: boolean): GroqChatMessage[] {
   }
 }
 
-function MessageForm({ inputRef, stage, send }: {
+function MessageForm({ inputRef, onMessageField, stage, send }: {
+  onMessageField: VoiceChatProps['onMessageField'];
   inputRef: React.RefObject<HTMLInputElement | null>; stage: ConversationStage; send: (text: string) => boolean;
 }) {
   const [hasText, setHasText] = useState(false);
+  const linkInput = useCallback((input: HTMLInputElement | null) => {
+    inputRef.current = input;
+    onMessageField(input);
+  }, [inputRef, onMessageField]);
   const handleTextSubmit = (event: FormEvent) => {
     event.preventDefault();
     const field = inputRef.current;
@@ -222,7 +228,7 @@ function MessageForm({ inputRef, stage, send }: {
   return (
     <form onSubmit={handleTextSubmit} className="flex gap-2 border-t border-white/10 p-3">
       <input
-        ref={inputRef}
+        ref={linkInput}
         onFocus={() => { void loadBrowserAudioCore(); }}
         onChange={(event) => setHasText(/\S/.test(event.currentTarget.value))}
         maxLength={GROQ_MAX_MESSAGE_CHARS}
@@ -254,6 +260,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   elevenlabsModelId,
   volume,
   onOpenStudio,
+  onMessageField,
   onStageChange,
   onSpeechStart,
   onSpeechWord,
@@ -1270,7 +1277,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
               </div>
             )}
 
-            <MessageForm stage={stage} inputRef={textInputRef} send={sendText}/>
+            <MessageForm stage={stage} inputRef={textInputRef} onMessageField={onMessageField} send={sendText}/>
           </div>
 
           <aside className="rv-chat-controls" aria-label="Controles da conversa por voz">

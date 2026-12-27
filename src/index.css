@@ -170,6 +170,9 @@
   #main-content[data-view=studio] { gap:12px; padding:12px; }
   #main-content[data-view=studio] .rv-robot-launch { order:2; }
   .rv-studio-layout .rv-studio-face { order:1; }
+  /* Reserve o espaço do editor no carregamento para não montar uma prévia
+     que desaparecerá da tela assim que o roteiro chegar. */
+  .rv-studio-layout > p[role=status] { min-height: min(500px, 100dvh); }
   .rv-studio-layout > .rv-panel { gap:10px; padding:12px; }
 }
 @media (min-width: 940px) and (max-width: 1279px) {
@@ -376,7 +379,7 @@ html[data-rv-economy] [inert].min-h-screen * { animation-play-state:paused !impo
   .rv-nav-item { flex-direction: row; gap: 0.4rem; font-size: 0.73rem; }
   .rv-nav-count { position: static; padding-inline: 0.32rem; }
   .rv-tool-label { display: inline; }
-  .rv-tool-button:has(.rv-tool-label) { padding-inline: 0.65rem; }
+  .rv-tool-button:not([aria-pressed]) { padding-inline: 0.65rem; }
 }
 
 @media (min-width: 80rem) {
@@ -406,6 +409,37 @@ html[data-rv-economy] .rv-robot-actions > * { min-height:44px; }
 }
 @media (min-width: 940px) and (max-width: 1279px) {
   html[data-rv-economy] .rv-studio-layout { display:grid; }
+}
+
+/* Mantenha olhos, boca e ações visíveis juntos na tela baixa do tablet. */
+@media (min-width: 680px) and (max-width: 940px) and (min-height: 460px) and (max-height: 600px) {
+  #main-content[data-tablet-grid] {
+    display: grid;
+    grid-template-columns: minmax(268px, 36%) minmax(0, 1fr);
+    align-items: stretch;
+  }
+  #main-content[data-tablet-grid] > .rv-chat-layout {
+    display: contents;
+  }
+  #main-content[data-view=chat] .rv-chat-layout > [data-tablet-preview] {
+    order: 0;
+    grid-column: 2;
+    grid-row: 1;
+    min-height: clamp(310px, 100dvh - 146px, 388px);
+    padding: 52px 12px 4px;
+    border-radius: 20px;
+  }
+  #main-content[data-view=chat] [data-tablet-preview] .rv-face-float { top: 10px; right: 12px; }
+  #main-content[data-view=chat] .rv-chat-layout > .rv-panel { grid-column: 1 / -1; }
+  #main-content[data-tablet-grid] .rv-robot-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  #main-content[data-tablet-grid] .rv-robot-actions > :is(select, .rv-robot-primary, a[download]) {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
 }
 
 /* Scrollbars */

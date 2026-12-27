@@ -1,11 +1,13 @@
-import { AudioCore, decodeAudioCore } from './audioCore';
+import type { AudioCore } from './audioCore';
 
 let activeCore: AudioCore | null = null;
 let loading: Promise<AudioCore | null> | undefined;
 
 export function loadBrowserAudioCore(): Promise<AudioCore | null> {
-  loading ??= import('./audioCoreBinary')
-    .then(async ({ AUDIO_CORE_BASE64 }) => {
+  if (typeof WebAssembly === 'undefined') return Promise.resolve(null);
+  // A primeira tela não precisa analisar o adaptador de memória do WASM.
+  loading ??= Promise.all([import('./audioCore'), import('./audioCoreBinary')])
+    .then(async ([{ AudioCore, decodeAudioCore }, { AUDIO_CORE_BASE64 }]) => {
       activeCore = new AudioCore(await WebAssembly.compile(decodeAudioCore(AUDIO_CORE_BASE64)));
       return activeCore;
     })

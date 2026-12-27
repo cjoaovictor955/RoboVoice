@@ -1,41 +1,16 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AudioWaveform,
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   Camera,
   Check,
   Expand,
-  Eye,
-  EyeOff,
   Minimize2,
-  Minus,
   MousePointer2,
   Palette,
-  Plus,
-  RotateCcw,
   Search,
   ScanFace,
 } from 'lucide-react';
-// The tablet artwork uses CSS. Only the optional articulated faces need Motion.
-const motion = {
-  div: React.lazy(() => import('motion/react').then(m => ({ default: m.motion.div }))),
-  span: React.lazy(() => import('motion/react').then(m => ({ default: m.motion.span }))),
-};
-
-function useReducedMotion() {
-  const [query] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)'));
-  const [reduced, setReduced] = useState(query.matches);
-  useEffect(() => {
-    const update = () => setReduced(query.matches);
-    query.addEventListener?.('change', update);
-    return () => query.removeEventListener?.('change', update);
-  }, [query]);
-  return reduced;
-}
 import type { ConversationStage } from './VoiceChat';
 import type { AvatarProfile, Expression, VisemeMorphTarget } from '../types';
 import type {
@@ -45,25 +20,30 @@ import type {
 import {
   colorWithAlpha,
   facePalette,
-  faceSides,
   partBindings,
   createDefaultConversationAppearance,
   EDITABLE_FACE_PART_IDS,
   isDefaultConversationAppearance,
-  isDefaultFacePart,
   restoreFaceParts,
 } from '../utils/conversationAppearance';
 import type { CapturedCameraPhoto, ConversationToolActivity } from '../utils/cameraCapture';
 import { auraGestureDuration, type AuraGesture } from '../utils/faceBehavior';
-import { getExpressionEyeMod } from '../utils/phonemeEngine';
 import { lockBodyScroll } from '../utils/modalAccessibility';
-import { ArticulatedMouth, useBlink, useFaceFullscreen } from './FaceFeatures';
-import { faceFrame } from '../utils/faceCore';
+import { useFaceFullscreen } from './FaceFeatures';
 import { useFaceStageScale } from '../utils/useFaceStageScale';
 import type { GesturePreviewRequest } from './AuraPrimeFace';
 import { usePresentationScreen } from '../utils/usePresentationScreen';
 import { TabletFace } from './TabletFace';
 
+// O rosto leve não precisa de Motion, das formas articuladas nem das ferramentas de edição.
+const ClassicConversationFace = React.lazy(() => import('./ClassicConversationFace'));
+const FacePartControls = React.lazy(() => import('./FacePartControls'));
+const FaceParticles = React.lazy(() =>
+  import('./ConversationEffects').then(module => ({ default: module.FaceParticles }))
+);
+const FaceScene = React.lazy(() =>
+  import('./ConversationEffects').then(module => ({ default: module.FaceScene }))
+);
 const AuraPrimeFace = React.lazy(() =>
   import('./AuraPrimeFace').then((module) => ({ default: module.AuraPrimeFace }))
 );
@@ -71,6 +51,37 @@ const AuraPrimeFace = React.lazy(() =>
 const ConversationAppearancePanel = React.lazy(() =>
   import('./ConversationAppearancePanel').then((module) => ({ default: module.ConversationAppearancePanel }))
 );
+
+// Uma ferramenta ainda ausente no cache offline não pode desmontar o roteiro.
+class FaceResource extends React.Component<{
+  children: React.ReactNode;
+  pending?: React.ReactNode;
+  unavailable?: () => React.ReactNode;
+}> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error('Falha ao exibir um recurso opcional do rosto.', error);
+  }
+
+  render() {
+    if (this.state.failed) return this.props.unavailable?.() ?? null;
+    return <React.Suspense fallback={this.props.pending ?? null}>{this.props.children}</React.Suspense>;
+  }
+}
+
+function MissingFaceTools({ close }: { close: () => void }) {
+  return (
+    <div className="absolute top-2 z-40 max-w-full rounded-xl bg-slate-950 p-3 text-sm text-white">
+      <p role="alert">Ferramentas indisponíveis. Reabra o Estúdio com conexão.</p>
+      <button type="button" className="rv-face-tools" onClick={close}>Fechar ferramentas</button>
+    </div>
+  );
+}
 
 interface ConversationFaceProps {
   profile: AvatarProfile;
@@ -93,6 +104,7 @@ interface ConversationFaceProps {
   faceOnly: boolean;
   onFaceOnlyChange: (faceOnly: boolean) => void;
   className?: string;
+  deferDrawing?: boolean;
 }
 
 const STAGE_COPY: Record<ConversationStage, { title: string; detail: string; color: string }> = {
@@ -105,38 +117,19 @@ const STAGE_COPY: Record<ConversationStage, { title: string; detail: string; col
   speaking: { title: 'Falando com você', detail: 'Acompanhe a resposta abaixo', color: '#f0abfc' },
 };
 
-const FACE_SHAPES = {
-  'soft-square': { width: 252, ratio: '252 / 270', radius: '66px' },
-  oval: { width: 244, ratio: '244 / 286', radius: '48%' },
-  round: { width: 258, ratio: '1 / 1', radius: '9999px' },
-  wide: { width: 276, ratio: '276 / 254', radius: '58px' },
-  android: { width: 258, ratio: '258 / 278', radius: '42px 42px 86px 86px' },
-  shield: { width: 266, ratio: '266 / 282', radius: '52px 52px 96px 96px' },
-} as const;
-
-const FACE_PART_LABELS: Record<EditableFacePartId, string> = {
-  halo: 'Halo',
-  shoulders: 'Ombros',
-  leftEar: 'Ouvido esquerdo',
-  rightEar: 'Ouvido direito',
-  leftBrow: 'Sobrancelha esquerda',
-  rightBrow: 'Sobrancelha direita',
-  leftEye: 'Olho esquerdo',
-  rightEye: 'Olho direito',
-  nose: 'Nariz',
-  mouth: 'Boca',
-};
+function useReducedMotion() {
+  const [query] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)'));
+  const [reduced, setReduced] = useState(query.matches);
+  useEffect(() => {
+    const update = () => setReduced(query.matches);
+    query.addEventListener?.('change', update);
+    return () => query.removeEventListener?.('change', update);
+  }, [query]);
+  return reduced;
+}
 
 const FACE_ONLY_PART_IDS: EditableFacePartId[] = ['leftEar', 'rightEar', 'leftBrow', 'rightBrow', 'leftEye', 'rightEye', 'nose', 'mouth'];
 const LIGHT_PARTS: EditableFacePartId[] = ['leftBrow', 'rightBrow', 'leftEye', 'rightEye', 'mouth'];
-const EDITOR_TEXT_BUTTON = 'rv-face-tools';
-const EDITOR_ICON_BUTTON = EDITOR_TEXT_BUTTON + ' w-11 shrink-0 px-0';
-const PART_DIRECTIONS = [
-  { label: 'Mover para a esquerda', x: -4, y: 0, Icon: ArrowLeft },
-  { label: 'Mover para cima', x: 0, y: -4, Icon: ArrowUp },
-  { label: 'Mover para baixo', x: 0, y: 4, Icon: ArrowDown },
-  { label: 'Mover para a direita', x: 4, y: 0, Icon: ArrowRight },
-];
 
 function clampOffset(value: number): number {
   return Math.min(160, Math.max(-160, Math.round(value)));
@@ -160,13 +153,13 @@ export const ConversationFace = React.memo(function ConversationFace({
   faceOnly: savedFaceOnly,
   onFaceOnlyChange,
   className = '',
+  deferDrawing = false,
 }: ConversationFaceProps) {
   const reduceMotion = useReducedMotion();
   const containerRef = useRef<HTMLElement>(null);
   const stageAreaRef = useRef<HTMLDivElement>(null);
   const faceViewportRef = useRef<HTMLDivElement>(null);
   const mouthClipId = useId().replace(/:/gu, '');
-  const partSelectId = useId();
   const { isFullscreen, nativeFullscreen, cssFullscreen, setNativeFullscreen, setCssFullscreen, toggle } =
     useFaceFullscreen(containerRef, presenting, onPresentingChange);
   const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
@@ -182,15 +175,22 @@ export const ConversationFace = React.memo(function ConversationFace({
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const faceOnly = presenting || savedFaceOnly;
   const simple = faceOnly && appearance.lightweight;
+  const tabletPreview = simple && !isFullscreen && !isDirectEditing;
+  // O mesmo rosto passa da Conversa para o Estúdio. Marque a grade só
+  // durante a prévia, sem reavaliar os descendentes a cada edição de texto.
+  React.useLayoutEffect(() => {
+    if (!tabletPreview || !onPresentingChange) return;
+    const main = containerRef.current?.closest('#main-content[data-view="chat"]');
+    // O HTML portátil e o aviso de conexão insegura não têm a barra de ações.
+    if (!main?.querySelector(':scope > .rv-robot-launch')) return;
+    main.setAttribute('data-tablet-grid', '');
+    return () => main.removeAttribute('data-tablet-grid');
+  }, [tabletPreview, onPresentingChange]);
   usePresentationScreen(isFullscreen);
   const faceScale = useFaceStageScale(stageAreaRef, faceViewportRef, isFullscreen ? (simple ? 4 : 2) : simple ? 1.38 : 1, isFullscreen);
   const status = STAGE_COPY[stage];
   const visibleExpression = previewExpression ?? expression;
-  const eyeMod = useMemo(() => getExpressionEyeMod(visibleExpression), [visibleExpression]);
   const level = Math.min(1, Math.max(0, audioLevel));
-  const isListening = stage === 'listening';
-  const isThinking = stage === 'transcribing' || stage === 'thinking';
-  const isReactive = isSpeaking || isListening;
   const accent = appearance.useProfileColors ? (profile.eyeColor || '#22d3ee') : appearance.primaryColor;
   const secondaryAccent = appearance.useProfileColors
     ? (profile.accentGlow || profile.mouthColor || '#a78bfa')
@@ -200,10 +200,6 @@ export const ConversationFace = React.memo(function ConversationFace({
   const isEvolved = appearance.faceMode === 'evolved';
   const canEditParts = isEvolved || faceOnly;
   const editableParts = simple ? LIGHT_PARTS : faceOnly ? FACE_ONLY_PART_IDS : EDITABLE_FACE_PART_IDS;
-  const selectedTransform = selectedPart ? appearance.faceParts[selectedPart] : null;
-  const faceShape = FACE_SHAPES[!isEvolved && (appearance.faceShape === 'android' || appearance.faceShape === 'shield')
-    ? 'soft-square'
-    : appearance.faceShape];
   const isSearchingWeb = toolActivity.kind === 'searching';
   const isCapturingPhoto = toolActivity.kind === 'capturing-photo';
   const activityTitle = isSearchingWeb
@@ -439,62 +435,16 @@ export const ConversationFace = React.memo(function ConversationFace({
   }, [presenting]);
 
   const legacy = !simple && (faceOnly || !isEvolved);
-  const isBlinking = useBlink('legacy', legacy ? motionIntensity : 0);
-  const mouth = legacy && (!faceOnly || appearance.faceParts.mouth.visible)
-    ? faceFrame('legacy', visibleExpression, currentMorph, level, appearance.mouthScale, isSpeaking,
-      stage === 'idle', glow, isListening)
-    : null;
-  const renderConversationMouth = (className: string, editablePart?: EditableFacePartId) =>
-    mouth && <ArticulatedMouth frame={mouth} id={mouthClipId} primary={accent} secondary={secondaryAccent}
-      className={className} {...(editablePart ? editableFacePartProps(editablePart) : {})} />;
-
-  const renderEye = (side: 'left' | 'right') => {
-    const isLeft = side === 'left';
-    const scaleY = isBlinking
-      ? 0.06
-      : (isLeft ? eyeMod.leftEyeScaleY : eyeMod.rightEyeScaleY);
-    const rotation = isLeft ? eyeMod.leftEyeRotation * 0.35 : eyeMod.rightEyeRotation * 0.35;
-    const pupilTravel = isLeft ? 1 : -1;
-    const eyeStyle = !isEvolved && (appearance.eyeStyle === 'anime' || appearance.eyeStyle === 'pixel')
-      ? 'orb'
-      : appearance.eyeStyle;
-    return (
-      <div className="flex w-20 shrink-0 items-center justify-center" style={{ transform: `scale(${appearance.eyeScale})` }}>
-        <motion.div
-          aria-hidden="true"
-          className="rv-classic-eye" data-lens={eyeStyle}
-          animate={{ scaleY, rotate: rotation, y: isThinking && isLeft ? -2 * motionIntensity : 0 }}
-          transition={{ duration: isBlinking ? 0.06 : 0.18, ease: 'easeOut' }}
-        >
-          <motion.div
-            className="rv-face-iris"
-            animate={motionIntensity === 0 ? undefined : isThinking
-              ? { x: [0, 5 * pupilTravel * motionIntensity, -3 * pupilTravel * motionIntensity, 0], scale: [1, 0.96, 1] }
-              : isReactive
-                ? { scale: [1, 1.05 + level * 0.06 * motionIntensity, 1] }
-                : { x: [0, 1.5 * pupilTravel * motionIntensity, 0] }}
-            transition={{
-              duration: isThinking ? 2.2 : isReactive ? 0.8 : 4.8,
-              repeat: motionIntensity === 0 ? 0 : Infinity,
-              ease: 'easeInOut',
-            }}
-          >
-            {(eyeStyle === 'orb' || eyeStyle === 'anime') && <span className="absolute left-[32%] top-[22%] h-1.5 w-1.5 rounded-full bg-white/90" />}
-          </motion.div>
-          {eyeStyle !== 'minimal' && <span className="absolute inset-x-5 top-1 h-px rounded-full bg-white/15" />}
-        </motion.div>
-      </div>
-    );
+  const isReactive = isSpeaking || stage === 'listening';
+  const effects = faceOnly ? null : {
+    accent, secondaryAccent, motionIntensity, level,
+    isReactive,
+    isThinking: stage === 'transcribing' || stage === 'thinking',
   };
-
-  const sides = faceSides(accent, secondaryAccent);
-  const browRotation = visibleExpression === 'thinking' ? -8 : visibleExpression === 'surprised' ? -4 : visibleExpression === 'focused' ? 9 : 2;
-
-  const ringScale = 1 + (isReactive ? level * 0.055 * motionIntensity : isThinking ? 0.018 * motionIntensity : 0);
   const visibleWord = activeWord?.replace(/\.{3}$/u, '') || '';
 
   const renderTablet = () => (
-    <TabletFace profile={profile} appearance={appearance} stage={stage} expression={visibleExpression}
+    <TabletFace deferDrawing={deferDrawing && !isFullscreen} profile={profile} appearance={appearance} stage={stage} expression={visibleExpression}
       spokenText={spokenText} speaking={isSpeaking} level={level} morph={currentMorph}
       mouthId={mouthClipId}
       primary={accent} secondary={secondaryAccent} intensity={isAppearanceOpen ? 0 : motionIntensity}
@@ -522,6 +472,7 @@ export const ConversationFace = React.memo(function ConversationFace({
   const faceContent = (
     <section
       ref={containerRef}
+      data-tablet-preview={tabletPreview || undefined}
       data-fullscreen={isFullscreen ? 'true' : 'false'}
       className={`${(cssFullscreen || presenting) ? 'fixed inset-0 z-[2147483647]' : 'relative'} group/face isolate flex min-w-0 max-w-full flex-col overflow-hidden border transition-[border-radius,padding,background-color,box-shadow] duration-300 ${faceOnly ? 'border-transparent bg-black shadow-none' : 'border-white/10 bg-[#0b0d13] shadow-[0_30px_90px_rgba(0,0,0,0.38)]'} ${isFullscreen ? 'm-0 h-[100dvh] min-h-[100dvh] w-[100dvw] max-w-none rounded-none border-0 bg-black p-0' : 'min-h-[360px] rounded-[24px] p-3 sm:min-h-[450px] sm:rounded-[32px] sm:p-6'} ${isFullscreen ? '' : className}`}
       aria-label={`Face da assistente ${profile.name}: ${status.title}`}
@@ -534,25 +485,11 @@ export const ConversationFace = React.memo(function ConversationFace({
       {!faceOnly && appearance.showGrid && (
         <div className={`pointer-events-none absolute inset-0 -z-10 [background-image:linear-gradient(rgba(255,255,255,.7)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.7)_1px,transparent_1px)] [background-size:32px_32px] ${appearance.background === 'matrix' ? 'opacity-[0.065]' : 'opacity-[0.035]'}`} />
       )}
-      {!faceOnly && isEvolved && appearance.showParticles && Array.from({ length: 10 }).map((_, index) => (
-        <motion.span
-          key={`particle-${index}`}
-          aria-hidden="true"
-          className="pointer-events-none absolute -z-[5] h-1 w-1 rounded-full"
-          style={{
-            left: `${8 + ((index * 17) % 84)}%`,
-            top: `${16 + ((index * 23) % 70)}%`,
-            backgroundColor: index % 2 ? secondaryAccent : accent,
-            boxShadow: `0 0 12px ${index % 2 ? secondaryAccent : accent}`,
-          }}
-          animate={motionIntensity === 0 ? undefined : {
-            y: [0, -10 - (index % 4) * 4, 0],
-            opacity: [0.12, isThinking ? 0.85 : 0.42, 0.12],
-            scale: [0.7, isReactive ? 1.5 + level : 1.15, 0.7],
-          }}
-          transition={{ duration: 3.2 + (index % 5) * 0.6, delay: index * 0.15, repeat: Infinity, ease: 'easeInOut' }}
-        />
-      ))}
+      {effects && isEvolved && appearance.showParticles && (
+        <FaceResource>
+          <FaceParticles {...effects} />
+        </FaceResource>
+      )}
 
       {isFullscreen ? (
         <button
@@ -636,7 +573,7 @@ export const ConversationFace = React.memo(function ConversationFace({
               if (event.target === event.currentTarget) setIsAppearanceOpen(false);
             }}
           >
-            <React.Suspense fallback={(
+            <FaceResource unavailable={() => <MissingFaceTools close={() => setIsAppearanceOpen(false)} />} pending={(
               <div role="status" className="flex w-full max-w-xl items-center justify-center rounded-3xl border border-white/10 bg-slate-950 p-6 text-sm text-slate-300">
                 Preparando personalização...
               </div>
@@ -656,69 +593,34 @@ export const ConversationFace = React.memo(function ConversationFace({
                 onPreviewGesture={previewBodyGesture}
                 onPreviewExpression={previewMood}
               />
-            </React.Suspense>
+            </FaceResource>
           </div>
         )}
       </>, document.body)}
 
       <div ref={stageAreaRef} className={`relative flex min-h-0 flex-1 items-center justify-center ${isFullscreen ? 'py-0' : 'py-2 sm:py-6'}`}>
         {isDirectEditing && (
-          <div className={`pointer-events-none absolute inset-x-2 z-40 flex justify-center ${selectedPart === 'mouth' && editorControlsExpanded
-            ? isFullscreen ? 'top-2 sm:top-5' : 'top-14 sm:top-12'
-            : isFullscreen ? 'bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:bottom-5' : 'bottom-2 sm:bottom-4'}`}>
-            {editorControlsExpanded ? (
-              <div className="pointer-events-auto grid max-h-[min(48dvh,20rem)] w-fit max-w-full gap-2 overflow-y-auto rounded-2xl border border-emerald-300/25 bg-[#07110f]/95 p-2.5 shadow-2xl backdrop-blur-xl">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <label htmlFor={partSelectId} className="sr-only">Parte selecionada</label>
-                  <select
-                    id={partSelectId}
-                    value={selectedPart ?? ''}
-                    onChange={(event) => setSelectedPart(editableParts.find((part) => part === event.target.value) ?? null)}
-                    className="min-h-11 min-w-0 flex-1 rounded-xl border border-white/15 bg-black/55 px-2 text-xs text-white focus-visible:outline-2 focus-visible:outline-emerald-300"
-                  >
-                    <option value="">Escolha uma parte</option>
-                    {editableParts.map((part) => <option key={part} value={part}>{FACE_PART_LABELS[part]}{isPartVisible(part) ? '' : ' · oculta'}</option>)}
-                  </select>
-                  {!isFullscreen && <button type="button" onClick={startFullscreenEditing} className={EDITOR_ICON_BUTTON} aria-label="Continuar editando em tela cheia" title="Editar em tela cheia"><Expand className="h-4 w-4" /></button>}
-                  <button type="button" onClick={() => setEditorControlsExpanded(false)} className={EDITOR_ICON_BUTTON} aria-label="Recolher ferramentas para liberar a face" title="Recolher ferramentas"><EyeOff className="h-4 w-4" /></button>
-                  <button type="button" onClick={toggleDirectEditing} className={EDITOR_ICON_BUTTON + ' text-emerald-200'} aria-label="Concluir edição das partes" title="Concluir edição"><Check className="h-4 w-4" /></button>
-                </div>
-                {selectedPart && selectedTransform ? (
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    {isPartVisible(selectedPart) && <>
-                      <button type="button" onClick={() => scalePart(selectedPart, -0.1)} className={EDITOR_ICON_BUTTON} disabled={selectedTransform.scale <= 0.35} aria-label={`Diminuir ${FACE_PART_LABELS[selectedPart]}`}><Minus className="h-4 w-4" /></button>
-                      <output className="min-w-11 text-center font-mono text-xs text-cyan-200" aria-label="Tamanho da parte">{Math.round(selectedTransform.scale * 100)}%</output>
-                      <button type="button" onClick={() => scalePart(selectedPart, 0.1)} className={EDITOR_ICON_BUTTON} disabled={selectedTransform.scale >= 2.5} aria-label={`Aumentar ${FACE_PART_LABELS[selectedPart]}`}><Plus className="h-4 w-4" /></button>
-                    </>}
-                    <button type="button" onClick={() => togglePartVisibility(selectedPart)} className={EDITOR_TEXT_BUTTON}>
-                      {isPartVisible(selectedPart) ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      {isPartVisible(selectedPart) ? 'Ocultar' : 'Mostrar'}
-                    </button>
-                    <button type="button" onClick={() => restore([selectedPart])} disabled={isDefaultFacePart(selectedTransform)} className={EDITOR_TEXT_BUTTON}><RotateCcw className="h-4 w-4" /> Restaurar parte</button>
-                  </div>
-                ) : <p className="px-1 text-xs text-emerald-50/70">Toque e arraste no rosto ou escolha uma parte.</p>}
-                {selectedPart && isPartVisible(selectedPart) && (
-                  <details className="rounded-xl border border-white/10 px-2">
-                    <summary className="cursor-pointer py-2 text-xs text-slate-300">Mover com precisão</summary>
-                    <div className="flex flex-wrap justify-center gap-1.5 pb-2">
-                      {PART_DIRECTIONS.map(({ label, x, y, Icon }) => (
-                        <button key={label} type="button" onClick={() => nudgePart(selectedPart, x, y)} aria-label={label} title={label} className={EDITOR_ICON_BUTTON}><Icon className="h-4 w-4" /></button>
-                      ))}
-                    </div>
-                  </details>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/10 pt-1.5">
-                  <button type="button" onClick={() => restore(editableParts)} disabled={editableParts.every((part) => isDefaultFacePart(appearance.faceParts[part]))} className={EDITOR_TEXT_BUTTON}>
-                    <RotateCcw className="h-4 w-4" /> Restaurar posição e tamanho
-                  </button>
-                  {restoration && <button type="button" onClick={undoRestoration} className={EDITOR_TEXT_BUTTON + ' text-cyan-200'}>Desfazer restauração</button>}
-                </div>
-                {restoration && <p role="status" className="px-1 text-xs text-emerald-200">{restoration.message}</p>}
-              </div>
-            ) : (
-              <button type="button" onClick={() => setEditorControlsExpanded(true)} className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-emerald-300/30 bg-[#07110f]/88 px-4 text-[10px] font-bold uppercase tracking-wider text-emerald-100 shadow-2xl backdrop-blur-xl" aria-label="Mostrar ferramentas de edição da face"><MousePointer2 className="h-4 w-4" /> Ferramentas</button>
-            )}
-          </div>
+          <FaceResource unavailable={() => <MissingFaceTools close={toggleDirectEditing} />}
+            pending={<span role="status" className="absolute top-2">Preparando ferramentas…</span>}>
+            <FacePartControls
+              isFullscreen={isFullscreen}
+              editorControlsExpanded={editorControlsExpanded}
+              setEditorControlsExpanded={setEditorControlsExpanded}
+              faceParts={appearance.faceParts}
+              editableParts={editableParts}
+              selectedPart={selectedPart}
+              setSelectedPart={setSelectedPart}
+              isPartVisible={isPartVisible}
+              togglePartVisibility={togglePartVisibility}
+              startFullscreenEditing={startFullscreenEditing}
+              toggleDirectEditing={toggleDirectEditing}
+              scalePart={scalePart}
+              nudgePart={nudgePart}
+              restore={restore}
+              undoRestoration={undoRestoration}
+              restoration={restoration}
+            />
+          </FaceResource>
         )}
         {isFullscreen && !faceOnly && (
           <div
@@ -729,157 +631,60 @@ export const ConversationFace = React.memo(function ConversationFace({
             }}
           />
         )}
-        <React.Suspense fallback={null}>
-          {!faceOnly && !isFullscreen && (isSearchingWeb || isCapturingPhoto) && (
-            <motion.div
-              key={toolActivity.kind}
-              role="status"
-              className={`absolute left-2 top-3 z-20 max-w-[min(72%,320px)] overflow-hidden rounded-2xl border px-3 py-2.5 backdrop-blur-xl sm:left-5 sm:top-5 ${isSearchingWeb ? 'border-sky-300/25 bg-sky-950/65' : 'border-fuchsia-300/25 bg-fuchsia-950/60'}`}
-              initial={{ opacity: 0, x: -18, scale: 0.96 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: -12, scale: 0.96 }}
-            >
-              <div className="flex items-center gap-3">
-                <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-current/20">
-                  <motion.span className="absolute inset-0 rounded-full border border-current/35" animate={{ scale: [0.7, 1.45], opacity: [0.8, 0] }} transition={{ duration: 1.4, repeat: Infinity }} />
-                  {isSearchingWeb ? <Search className="h-4 w-4 text-sky-200" /> : <Camera className="h-4 w-4 text-fuchsia-200" />}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white">{activityTitle}</p>
-                  <p className="mt-0.5 truncate text-[9px] text-slate-400">{isSearchingWeb ? toolActivity.query : 'A câmera será fechada assim que a imagem estiver pronta.'}</p>
-                </div>
-              </div>
-              <motion.div className={`absolute inset-x-0 bottom-0 h-px ${isSearchingWeb ? 'bg-sky-300' : 'bg-fuchsia-300'}`} animate={{ x: ['-100%', '100%'] }} transition={{ duration: 1.1, repeat: Infinity, ease: 'linear' }} />
-            </motion.div>
-          )}
-
-        {!faceOnly && appearance.showRings && [1, 0.84, 0.68].map((ring, index) => (
-          <motion.div
-            key={ring}
-            aria-hidden="true"
-            className={`absolute aspect-square rounded-full border ${isFullscreen ? 'w-[min(88vh,88vw)] max-w-[760px]' : 'w-[92%] max-w-[390px]'}`}
-            style={{
-              borderColor: colorWithAlpha(index === 1 ? secondaryAccent : accent, (0.11 - index * 0.02) * Math.max(0.2, glow)),
-              scale: ring,
-            }}
-            animate={{
-              scale: ring * (ringScale + index * (isReactive ? level * 0.009 * motionIntensity : 0)),
-              opacity: isReactive ? 0.5 + level * 0.35 : 0.3 - index * 0.05,
-            }}
-            transition={{ duration: motionIntensity === 0 ? 0 : 0.18, ease: 'easeOut' }}
-          />
-        ))}
+        {effects && (appearance.showRings || (!isFullscreen && (isSearchingWeb || isCapturingPhoto))) && (
+          <FaceResource>
+            <FaceScene {...effects} isFullscreen={isFullscreen} glow={glow} showRings={appearance.showRings}
+              toolActivity={toolActivity} activityTitle={activityTitle} />
+          </FaceResource>
+        )}
 
         <div ref={faceViewportRef} data-face-artwork className="relative z-10 flex shrink-0 origin-center items-center justify-center" style={legacy
           ? { ...facePalette(accent, secondaryAccent), scale: faceScale, '--rv-light': glow, '--rv-halo': (12 + level * 12) * glow + 'px' } as React.CSSProperties
           : { scale: faceScale }}>
-          {simple ? (
-            renderTablet()
-          ) : faceOnly ? (
-            <motion.div
-              data-face-outline="features"
-              className="relative h-[292px] w-[390px]"
-              animate={motionIntensity === 0 ? undefined : { y: isSpeaking ? [0, -1.5, 0] : [0, -2.5, 0] }}
-              transition={{ duration: isSpeaking ? 0.9 : 4.5, repeat: motionIntensity === 0 ? 0 : Infinity, ease: 'easeInOut' }}
-              aria-label="Somente os elementos faciais do robô"
-            >
-              {sides.map(({ ear, color, left }) => {
-                if (!appearance.faceParts[ear].visible) return null;
-                const pulse = left ? { scaleY: [.88, 1.08, .88], opacity: [.65, 1, .65] }
-                  : { scaleY: [1.08, .88, 1.08], opacity: [1, .65, 1] };
-                return <motion.div key={ear} aria-hidden="true"
-                  className={`rv-ear top-[34%] ${left ? 'left-0 rounded-[55%_22%_22%_55%]' : 'right-0 rounded-[22%_55%_55%_22%]'}`}
-                  {...editableFacePartProps(ear, {
-                    borderColor: colorWithAlpha(color, .58),
-                    background: colorWithAlpha(color, .08),
-                    boxShadow: `0 0 20px ${colorWithAlpha(color, .28 * glow)}`,
-                  })}
-                  animate={isListening && motionIntensity > 0 ? pulse : { opacity: .82 }}
-                  transition={{ duration: .9, repeat: Infinity, ease: 'easeInOut' }}>
-                  <span className="rv-ear-light h-10" style={{ backgroundColor: color, boxShadow: `0 0 10px ${color}` }} />
-                </motion.div>;
-              })}
-              {sides.map(({ brow, color, left }) => appearance.faceParts[brow].visible && (
-                <motion.span key={brow} aria-hidden="true"
-                  className={`rv-brow-arc top-[20%] w-16 border-t-[4px] ${left ? 'left-[32%]' : 'left-[68%]'}`}
-                  {...editableFacePartProps(brow, { borderColor: color, filter: `drop-shadow(0 0 6px ${colorWithAlpha(color, .74)})` })}
-                  animate={{ rotate: left ? browRotation : -browRotation, y: visibleExpression === 'surprised' ? -5 : 0 }} />
-              ))}
-
-              <div className="absolute inset-x-[14%] top-[27%] grid grid-cols-2 items-center justify-items-center">
-                {appearance.faceParts.leftEye.visible && <div data-face-part="leftEye" className="col-start-1 row-start-1" {...editableFacePartProps('leftEye')}>{renderEye('left')}</div>}
-                {appearance.faceParts.rightEye.visible && <div data-face-part="rightEye" className="col-start-2 row-start-1" {...editableFacePartProps('rightEye')}>{renderEye('right')}</div>}
-              </div>
-
-              {appearance.faceParts.nose.visible && <div aria-hidden="true" data-face-part="nose" className="absolute left-1/2 top-[48%] h-12 w-9" {...editableFacePartProps('nose')}>
-                <span className="absolute left-1/2 top-0 h-8 w-px -translate-x-1/2 bg-gradient-to-b from-transparent via-cyan-100/45 to-cyan-100/75" />
-                <span className="absolute bottom-0 left-1/2 h-3 w-7 -translate-x-1/2 rounded-b-full border-b-2 border-l border-r" style={{ borderColor: colorWithAlpha(accent, 0.58), filter: `drop-shadow(0 0 5px ${colorWithAlpha(accent, 0.5)})` }} />
-              </div>}
-
-              {appearance.faceParts.mouth.visible && renderConversationMouth('absolute left-1/2 top-[61%] h-[100px] w-[62%] overflow-visible', 'mouth')}
-            </motion.div>
-          ) : isEvolved ? (
-            <React.Suspense fallback={<span role="status">Preparando rosto…</span>}>
-            <AuraPrimeFace
-              profile={profile}
-              currentMorph={currentMorph}
-              expression={visibleExpression}
-              isSpeaking={isSpeaking}
-              audioLevel={audioLevel}
-              stage={stage}
-              appearance={appearance}
-              accent={accent}
-              secondaryAccent={secondaryAccent}
-              glow={glow}
-              motionIntensity={motionIntensity}
-              spokenText={spokenText}
-              fullscreen={isFullscreen}
-              previewGesture={previewGesture}
-              faceEditor={faceEditor}
-            />
-            </React.Suspense>
-          ) : (
-            <motion.div
-              data-face-outline="legacy"
-              className="relative shrink-0 overflow-hidden border border-white/10"
-              style={{
-                width: faceShape.width,
-                aspectRatio: faceShape.ratio,
-                borderRadius: faceShape.radius,
-                background: [
-                  'radial-gradient(circle at 50% 20%, rgba(255,255,255,0.13), transparent 35%)',
-                  `radial-gradient(circle at 50% 68%, ${colorWithAlpha(accent, 0.13 * glow)}, transparent 55%)`,
-                  'linear-gradient(155deg, rgba(29,39,55,0.99), rgba(7,11,19,0.99) 74%)',
-                ].join(', '),
-                boxShadow: `inset 0 1px 0 rgba(255,255,255,0.08), inset 0 -24px 60px rgba(0,0,0,0.42), 0 24px 70px rgba(0,0,0,0.42), 0 0 ${45 * glow}px ${colorWithAlpha(accent, 0.08 * glow)}`,
-              }}
-              animate={motionIntensity === 0 ? { y: 0 } : { y: isSpeaking ? [0, -1.5 * motionIntensity, 0] : [0, -2.5 * motionIntensity, 0] }}
-              transition={{ duration: isSpeaking ? 0.9 : 4.5, repeat: motionIntensity === 0 ? 0 : Infinity, ease: 'easeInOut' }}
-            >
-              <div className="absolute left-1/2 top-4 h-1 w-16 -translate-x-1/2 rounded-full bg-white/5" />
-              <div className="absolute inset-x-[10%] top-[24%] grid grid-cols-2 justify-items-center">
-                {renderEye('left')}
-                {renderEye('right')}
-              </div>
-              <div
-                aria-hidden="true"
-                className="absolute left-1/2 top-[50%] h-[12%] w-px -translate-x-1/2 rounded-full"
-                style={{ background: `linear-gradient(to bottom, ${colorWithAlpha(accent, 0.28)}, transparent)` }}
-              />
-              <span aria-hidden="true" className="absolute left-[12%] top-[57%] h-4 w-11 rounded-full blur-md" style={{ backgroundColor: colorWithAlpha(secondaryAccent, (isSpeaking ? 0.22 : 0.13) * glow) }} />
-              <span aria-hidden="true" className="absolute right-[12%] top-[57%] h-4 w-11 rounded-full blur-md" style={{ backgroundColor: colorWithAlpha(accent, (isSpeaking ? 0.22 : 0.13) * glow) }} />
-              {renderConversationMouth('absolute left-1/2 top-[69%] h-[34%] w-[77%] -translate-x-1/2 -translate-y-1/2 overflow-visible')}
-
-              <div className="absolute bottom-[9%] left-1/2 flex -translate-x-1/2 items-end gap-1" aria-hidden="true">
-                {mouth && Array.from(mouth.bars, (height, index) => (
-                  <span key={index} className="w-1 rounded-full transition-[height,opacity] duration-100"
-                    style={{ height, opacity: mouth.opacity, backgroundColor: accent }} />
-                ))}
-              </div>
-            </motion.div>
+          {simple ? renderTablet() : (
+            <FaceResource key={legacy ? 'classic' : 'aura'} pending={<span role="status">Preparando rosto…</span>}
+              unavailable={() => <>
+                {renderTablet()}
+                <span role="status" className="absolute bottom-0 text-xs text-white">Rosto leve temporário</span>
+              </>}>
+              {legacy ? (
+                <ClassicConversationFace
+                  appearance={appearance}
+                  faceOnly={faceOnly}
+                  currentMorph={currentMorph}
+                  visibleExpression={visibleExpression}
+                  stage={stage}
+                  isSpeaking={isSpeaking}
+                  level={level}
+                  glow={glow}
+                  motionIntensity={motionIntensity}
+                  accent={accent}
+                  secondaryAccent={secondaryAccent}
+                  mouthClipId={mouthClipId}
+                  editableFacePartProps={editableFacePartProps}
+                />
+              ) : (
+                <AuraPrimeFace
+                  profile={profile}
+                  currentMorph={currentMorph}
+                  expression={visibleExpression}
+                  isSpeaking={isSpeaking}
+                  audioLevel={audioLevel}
+                  stage={stage}
+                  appearance={appearance}
+                  accent={accent}
+                  secondaryAccent={secondaryAccent}
+                  glow={glow}
+                  motionIntensity={motionIntensity}
+                  spokenText={spokenText}
+                  fullscreen={isFullscreen}
+                  previewGesture={previewGesture}
+                  faceEditor={faceEditor}
+                />
+              )}
+            </FaceResource>
           )}
         </div>
-        </React.Suspense>
       </div>
 
       {!isFullscreen && !faceOnly && <footer className="relative z-20 rounded-2xl border border-white/[0.08] bg-black/25 px-4 py-3 backdrop-blur-sm">

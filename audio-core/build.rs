@@ -5,6 +5,10 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32") {
         return;
     }
+    // O adaptador usa a arena após __heap_base para PCM, texto e movimento.
+    // O núcleo é iterativo. Não reserve a pilha padrão de 1 MiB em cada
+    // instância (página e worker de síntese).
+    println!("cargo:rustc-link-arg=-zstack-size=131072");
     println!("cargo:rerun-if-env-changed=ROBOVOICE_ZIG");
     for name in ["studio", "pcm"] {
         compile(name);

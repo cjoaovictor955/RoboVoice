@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "path";
 import dotenv from "dotenv";
 import { getNodeAudioCore } from "./server/nodeAudioCore";
-import { installDesktop, reportDesktopStart } from "./desktop/server.mjs";
 import { planProvider, planSpeech, providerText } from "./server/speechRequest";
 import {
   GroqUpstreamError,
@@ -38,11 +37,12 @@ import {
   isAIProviderId,
 } from "./src/utils/aiProviders";
 
-const desktop = process.env.ROBOVOICE_PC === "1";
-if (!desktop) {
-  dotenv.config({ path: path.resolve(process.cwd(), ".env.local"), quiet: true });
-  dotenv.config({ path: path.resolve(process.cwd(), ".env"), quiet: true });
+// Um iniciador antigo esperava apenas loopback, sem ler as chaves do servidor.
+if (process.env.ROBOVOICE_PC === "1") {
+  throw new Error("O painel web foi descontinuado. Abra RoboVoice.exe para usar o Modo Teste.");
 }
+dotenv.config({ path: path.resolve(process.cwd(), ".env.local"), quiet: true });
+dotenv.config({ path: path.resolve(process.cwd(), ".env"), quiet: true });
 
 function resolveApiKey(providedKey: unknown, environmentKey: string | undefined): string {
   if (typeof providedKey === "string" && providedKey.trim()) return providedKey.trim();
@@ -201,8 +201,8 @@ function createRequestAbortScope(
 
 async function startServer() {
   const app = express();
-  const PORT = desktop ? 48763 : Number(process.env.PORT) || 3000;
-  const HOST = desktop ? "127.0.0.1" : resolveServerHost(process.env.HOST);
+  const PORT = Number(process.env.PORT) || 3000;
+  const HOST = resolveServerHost(process.env.HOST);
   const isProduction = process.env.NODE_ENV === "production"
     || process.env.npm_lifecycle_event === "start";
 
@@ -217,7 +217,6 @@ async function startServer() {
     });
     next();
   });
-  if (desktop) installDesktop(app);
   app.use("/api", (_req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
@@ -432,7 +431,7 @@ async function startServer() {
       enableCamera: tools.camera === true,
       toolHistory: req.body?.toolHistory,
       signal,
-    }, fields => planProvider("dialog", fields));
+    }, { planProvider });
     return res.json(result);
   }));
 
@@ -720,7 +719,6 @@ async function startServer() {
     });
   }
 
-  if (desktop) return reportDesktopStart(app.listen(PORT, HOST));
   app.listen(PORT, HOST, () => {
     console.log(`Server running on ${formatServerAddress(HOST, PORT)}`);
   });

@@ -72,3 +72,18 @@ test('classifica chave inválida do Brave para permitir failover seguro', async 
     globalThis.fetch = originalFetch;
   }
 });
+
+test('erros de busca preservam códigos e prazo sem expor o corpo do provedor', async (t) => {
+  let http = 0;
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ message: 'credencial privada' }, { status: http, headers: { 'retry-after': '7' } }));
+  for (const [upstream, status, code] of [
+    [403, 403, 'brave_access_denied'], [429, 429, 'brave_rate_limit'],
+    [422, 400, 'brave_search_error'], [503, 502, 'brave_search_error'],
+  ] as const) {
+    http = upstream;
+    await assert.rejects(searchBraveWeb({ apiKey: 'teste', query: 'teste' }), (e: unknown) =>
+      e instanceof WebSearchUpstreamError && e.status === status && e.code === code
+      && e.retryAfter === (status === 429 ? '7' : undefined) && !e.message.includes('privada'));
+  }
+});

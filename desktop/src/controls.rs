@@ -123,20 +123,68 @@ pub fn restore_stage(clean: &mut Value, saved: &Value) {
     }
 }
 
-fn stage_options(ui: &mut Ui, v: &mut Value) -> bool {
-    if v["presentation"] != "complete" {
-        ui.small("Escolha Completo para ver os formatos do rosto.");
-        return false;
+// Os controles consultam o perfil em todo quadro. Só precisamos copiar o
+// estado anterior no primeiro ajuste efetivo de um quadro do editor.
+struct Edit<'a> {
+    value: &'a mut Value,
+    keep_undo: bool,
+    original: Option<Value>,
+    changed: bool,
+}
+
+impl<'a> Edit<'a> {
+    fn new(value: &'a mut Value, keep_undo: bool) -> Self {
+        Self {
+            value,
+            keep_undo,
+            original: None,
+            changed: false,
+        }
     }
-    let mut changed = false;
+
+    fn write(&mut self) -> &mut Value {
+        if self.keep_undo && !self.changed {
+            self.original = Some(self.value.clone());
+        }
+        self.changed = true;
+        self.value
+    }
+
+    fn set(&mut self, key: &str, next: Value) {
+        if self.value[key] != next {
+            self.write()[key] = next;
+        }
+    }
+}
+
+pub fn profile_controls(
+    ui: &mut Ui,
+    value: &mut Value,
+    group: usize,
+    part: &mut usize,
+) -> Option<Value> {
+    let mut edit = Edit::new(value, true);
+    if group == 7 {
+        position(ui, &mut edit, part);
+    } else {
+        show_fields(ui, &mut edit, group);
+    }
+    edit.original
+}
+
+fn stage_options(ui: &mut Ui, edit: &mut Edit<'_>) {
+    if edit.value["presentation"] != "complete" {
+        ui.small("Escolha Completo para ver os formatos do rosto.");
+        return;
+    }
     for (key, title, options) in [
         ("faceMode", "Versão", MODES.as_slice()),
         ("faceShape", "Formato", SHAPES.as_slice()),
     ] {
-        let legacy = key == "faceShape" && v["faceMode"] == "legacy";
+        let legacy = key == "faceShape" && edit.value["faceMode"] == "legacy";
         let selected = options
             .iter()
-            .find(|(id, _)| v[key] == *id)
+            .find(|(id, _)| edit.value[key] == *id)
             .filter(|(id, _)| !legacy || !matches!(*id, "android" | "shield"))
             .unwrap_or(&options[0]);
         ui.horizontal_wrapped(|ui| {
@@ -149,80 +197,85 @@ fn stage_options(ui: &mut Ui, v: &mut Value) -> bool {
                         let enabled = !legacy || !matches!(id, "android" | "shield");
                         ui.add_enabled_ui(enabled, |ui| {
                             if ui.selectable_label(id == selected.0, label).clicked() {
-                                v[key] = json!(id);
-                                changed = true;
+                                edit.set(key, json!(id));
                             }
                         });
                     }
                 });
         });
     }
-    changed
 }
 pub fn fields(ui: &mut Ui, v: &mut Value, i: usize) -> bool {
-    let mut changed = false;
+    let mut edit = Edit::new(v, false);
+    show_fields(ui, &mut edit, i);
+    edit.changed
+}
+
+fn show_fields(ui: &mut Ui, edit: &mut Edit<'_>, i: usize) {
     let defs = schema(i == 11);
     ui.spacing_mut().slider_width = (ui.available_width() - 224.).clamp(68., 225.);
     for (k, title) in GROUPS[i].1.split_whitespace().zip(LABELS[i].split('|')) {
         let s = &defs[k];
         ui.push_id(k, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add_sized([124., 26.], Label::new(title).wrap());
-                let x = &mut v[k];
+                // add_sized justifica até as letras de palavras longas em telas estreitas.
+                ui.allocate_ui_with_layout(vec2(124., 26.), Layout::top_down(Align::Min), |ui| {
+                    ui.set_min_width(124.);
+                    ui.add(Label::new(title).wrap());
+                });
+                let x = &edit.value[k];
                 if let Some(options) = s["enum"].as_array() {
-                    let disp = |x: &Value| {
-                        label(
-                            &x.as_str()
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| x.to_string()),
-                        )
-                        .to_owned()
+                    let disp = |x: &Value| match x.as_str() {
+                        Some(text) => label(text).to_owned(),
+                        None => x.to_string(),
                     };
                     ComboBox::from_id_salt(k)
                         .width(132.)
                         .selected_text(disp(x))
                         .show_ui(ui, |ui| {
                             for o in options {
-                                changed |= ui.selectable_value(x, o.clone(), disp(o)).changed();
+                                if ui.selectable_label(edit.value[k] == *o, disp(o)).clicked() {
+                                    edit.set(k, o.clone());
+                                }
                             }
                         });
                 } else if s["type"] == "boolean" {
                     let mut b = x.as_bool().unwrap_or(false);
                     if ui.checkbox(&mut b, "").changed() {
-                        *x = json!(b);
-                        changed = true;
+                        edit.set(k, json!(b));
                     }
                 } else if s["pattern"].is_string() {
                     let mut c = crate::face::color(x.as_str().unwrap_or(""));
                     if ui.color_edit_button_srgba(&mut c).changed() {
-                        *x = json!(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()));
-                        changed = true;
+                        edit.set(
+                            k,
+                            json!(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())),
+                        );
                     }
-                    ui.monospace(x.as_str().unwrap_or(""));
+                    ui.monospace(edit.value[k].as_str().unwrap_or(""));
                 } else {
                     let mut f = x.as_f64().unwrap_or_default();
                     let lo = s["minimum"].as_f64().unwrap_or_default();
                     let hi = s["maximum"].as_f64().unwrap_or_default();
                     let step = s["multipleOf"].as_f64().unwrap_or(1.);
                     if ui.add(Slider::new(&mut f, lo..=hi).step_by(step)).changed() {
-                        *x = if step >= 1. {
+                        let next = if step >= 1. {
                             json!(f.round() as i64)
                         } else {
                             json!((f * 100.).round() / 100.)
                         };
-                        changed = true;
+                        edit.set(k, next);
                     }
                 }
             });
         });
         // The profile editor owns the shell. Keep the MCP settings schema independent.
-        if k == "presentation" && v.get("faceMode").is_some() {
-            changed |= stage_options(ui, v);
+        if k == "presentation" && edit.value.get("faceMode").is_some() {
+            stage_options(ui, edit);
         }
     }
-    changed
 }
-pub fn position(ui: &mut Ui, v: &mut Value, selected: &mut usize) {
+fn position(ui: &mut Ui, edit: &mut Edit<'_>, selected: &mut usize) {
     let names = [
         "LeftEye",
         "RightEye",
@@ -246,29 +299,59 @@ pub fn position(ui: &mut Ui, v: &mut Value, selected: &mut usize) {
             ui.selectable_value(selected, i, *n);
         }
     });
-    let part = &mut v["parts"][names[*selected]];
+    let name = names[*selected];
     for (name, k, lo, hi, base) in [
         ("Horizontal", "x", -150., 150., 0.),
         ("Vertical", "y", -120., 120., 0.),
         ("Escala", "size", 0.25, 1.75, 1.),
         ("Giro", "angle", -45., 45., 0.),
     ] {
-        let mut f = part[k].as_f64().unwrap_or(base);
+        let mut f = edit.value["parts"][name][k].as_f64().unwrap_or(base);
         if ui.add(Slider::new(&mut f, lo..=hi).text(name)).changed() {
-            part[k] = json!(f);
+            edit.write()["parts"][name][k] = json!(f);
         }
     }
-    let mut b = part["hidden"] == true;
+    let mut b = edit.value["parts"][name]["hidden"] == true;
     if ui.checkbox(&mut b, "Ocultar").changed() {
-        part["hidden"] = json!(b);
+        edit.write()["parts"][name]["hidden"] = json!(b);
     }
-    if ui.button("Restaurar posição").clicked() {
-        *part = Value::Null;
+    if ui.button("Restaurar posição").clicked() && !edit.value["parts"][name].is_null() {
+        edit.write()["parts"][name] = Value::Null;
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editor_only_takes_one_snapshot_at_the_first_change() {
+        let mut value = json!({"iris": 45, "presentation": "complete"});
+        let original = value.clone();
+        let mut edit = Edit::new(&mut value, true);
+        edit.set("iris", json!(45));
+        assert!(!edit.changed && edit.original.is_none());
+        edit.set("iris", json!(46));
+        edit.set("iris", json!(47));
+        edit.set("presentation", json!("face-only"));
+        assert_eq!(edit.original, Some(original));
+        assert_eq!(edit.value["iris"], 47);
+        let mut lab = Edit::new(&mut value, false);
+        lab.set("iris", json!(48));
+        assert!(lab.changed && lab.original.is_none());
+    }
+
+    #[test]
+    fn idle_position_does_not_create_an_empty_part_or_undo_step() {
+        let ctx = Context::default();
+        let mut value = json!({});
+        let mut part = 0;
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                assert!(profile_controls(ui, &mut value, 7, &mut part).is_none());
+            });
+        });
+        assert_eq!(value, json!({}));
+    }
+
     #[test]
     fn stage_accepts_only_web_modes_and_shapes() {
         let mut profile = json!({"faceMode":"evolved","faceShape":"soft-square"});

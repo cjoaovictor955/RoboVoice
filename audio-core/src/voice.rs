@@ -68,3 +68,50 @@ pub unsafe extern "C" fn voice(data: *mut f64, len: usize) -> u32 {
     }
     1
 }
+
+/// Reúne energia, espectro e atualização temporal em uma chamada do navegador.
+/// O resultado é 0, 1 ou 2 no microfone e 1 na reprodução. Um erro devolve -1
+/// sem alterar o estado, para que a alternativa local possa usar o mesmo bloco.
+///
+/// # Safety
+/// O navegador empresta exclusivamente 6 f64 alinhados (4 usados no microfone)
+/// seguidos de len bytes de amostras e bins bytes de espectro, sem sobreposição.
+/// A entrada não pode ser alterada nem a memória crescer durante a chamada.
+#[no_mangle]
+pub unsafe extern "C" fn analyse_block(
+    state: *mut f64,
+    len: usize,
+    bins: usize,
+    now: f64,
+    previous: f64,
+) -> i32 {
+    if state.is_null()
+        || !state.is_aligned()
+        || len > 32768
+        || bins > 32768
+        || !now.is_finite()
+        || !previous.is_finite()
+    {
+        return -1;
+    }
+    // SAFETY: o cabeçalho e os dois vetores contíguos pertencem ao mesmo bloco.
+    let samples = unsafe { state.add(6).cast::<u8>() };
+    let packed = unsafe { crate::voice_frame(samples, len, bins) };
+    let rms = if len == 0 {
+        0.0
+    } else {
+        libm::sqrt(f64::from(packed >> 2) / len as f64) / 128.0
+    };
+    if bins == 0 {
+        // SAFETY: o microfone usa apenas os quatro primeiros campos do estado.
+        return unsafe { crate::microphone_activity(rms, state, now) as i32 };
+    }
+    // SAFETY: as leituras de amostras terminaram e a região exclusiva tem 6 f64.
+    let frame = unsafe { core::slice::from_raw_parts_mut(state, 6) };
+    frame[0] = rms;
+    frame[1] = f64::from(packed & 3);
+    frame[2] = now;
+    frame[3] = previous;
+    update_pose(frame);
+    1
+}

@@ -1,4 +1,4 @@
-import { GroqUpstreamError } from './groqRequests';
+import { GROQ_API_BASE_URL, GroqUpstreamError, requestWithTimeout } from './groqRequests';
 import {
   BRAZILIAN_VOICE_SYSTEM_PROMPT,
   GROQ_DEFAULT_CHAT_MODEL,
@@ -9,29 +9,14 @@ import {
   isGroqTranscriptionModelSupported,
 } from '../src/utils/groqChatConfig';
 
-const GROQ_API_BASE_URL = 'https://api.groq.com/openai/v1';
-const GROQ_VOICE_CHAT_TIMEOUT_MS = 60_000;
-
-async function readGroqError(response: Response): Promise<string> {
-  const raw = await response.text();
-  if (!raw) return '';
-  try {
-    const payload = JSON.parse(raw) as { error?: { message?: string } | string; message?: string };
-    if (typeof payload.error === 'string') return payload.error;
-    return payload.error?.message || payload.message || '';
-  } catch {
-    return raw.slice(0, 400);
-  }
-}
-
-function voiceChatErrorMessage(status: number, detail: string, operation: 'transcrição' | 'resposta'): string {
-  if (status === 400 || status === 422) return detail || `O Groq recusou os dados enviados para ${operation}.`;
+function voiceChatErrorMessage(status: number, operation: 'transcrição' | 'resposta'): string {
+  if (status === 400 || status === 422) return `O Groq recusou os dados enviados para ${operation}.`;
   if (status === 401) return 'A chave da API do Groq é inválida ou foi revogada.';
   if (status === 403) return `Esta conta não tem acesso ao modelo usado para ${operation}.`;
   if (status === 413) return 'A gravação ultrapassou o tamanho aceito pelo Groq.';
   if (status === 429) return 'O limite gratuito do Groq foi atingido. Aguarde um pouco e tente novamente.';
   if (status >= 500) return `O serviço de ${operation} do Groq está temporariamente indisponível.`;
-  return detail || `O Groq não conseguiu concluir a ${operation}.`;
+  return `O Groq não conseguiu concluir a ${operation}.`;
 }
 
 async function groqRequest<T>(
@@ -42,47 +27,20 @@ async function groqRequest<T>(
   consume: (response: Response) => Promise<T>,
   callerSignal?: AbortSignal,
 ): Promise<T> {
-  const controller = new AbortController();
-  const abortFromCaller = () => controller.abort(callerSignal?.reason);
-  if (callerSignal?.aborted) abortFromCaller();
-  else callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  const timeout = setTimeout(() => controller.abort(), GROQ_VOICE_CHAT_TIMEOUT_MS);
-  try {
-    const response = await fetch(`${GROQ_API_BASE_URL}${path}`, {
-      ...init,
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        ...init.headers,
-      },
-    });
-    if (response.ok) return await consume(response);
-
-    const detail = await readGroqError(response);
+  return requestWithTimeout(`${GROQ_API_BASE_URL}${path}`, {
+    ...init,
+    signal: callerSignal,
+    headers: { Authorization: `Bearer ${apiKey}`, ...init.headers },
+  }, async (response) => {
+    if (response.ok) return consume(response);
+    await response.body?.cancel();
     throw new GroqUpstreamError(
-      voiceChatErrorMessage(response.status, detail, operation),
+      voiceChatErrorMessage(response.status, operation),
       response.status,
       operation === 'transcrição' ? 'groq_transcription_error' : 'groq_chat_error',
       response.headers.get('retry-after') || undefined,
     );
-  } catch (error) {
-    if (error instanceof GroqUpstreamError) throw error;
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new GroqUpstreamError(
-        `O Groq demorou demais para concluir a ${operation}.`,
-        504,
-        'groq_voice_chat_timeout',
-      );
-    }
-    throw new GroqUpstreamError(
-      `Não foi possível conectar ao serviço de ${operation} do Groq.`,
-      502,
-      'groq_voice_chat_unreachable',
-    );
-  } finally {
-    clearTimeout(timeout);
-    callerSignal?.removeEventListener('abort', abortFromCaller);
-  }
+  }, operation);
 }
 
 function extensionForMimeType(mimeType: string): string {

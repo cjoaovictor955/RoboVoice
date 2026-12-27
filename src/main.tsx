@@ -1,16 +1,6 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import { AppErrorBoundary } from './components/AppErrorBoundary';
-import './index.css';
 import { hasScriptDraft, registerRobovoicePwa } from './utils/pwa';
-import { isDesktopApp } from './utils/runtimeMode';
-import App from './App';
 
-const diagnostic = isDesktopApp() && new URLSearchParams(location.search).get('diagnostico') === '1';
-if (isDesktopApp() && !diagnostic) {
-  void import('./utils/desktopMetrics').then(({observeDesktopStudio}) => observeDesktopStudio());
-  window.setInterval(() => void fetch('/pc-ping').catch(() => undefined), 30000);
-} else if (!isDesktopApp()) registerRobovoicePwa();
+registerRobovoicePwa();
 
 const CHUNK_RECOVERY_KEY = 'robovoice_chunk_recovery';
 const currentRevision = `${__ROBOVOICE_VERSION__}-${__ROBOVOICE_BUILD_TIME__}`;
@@ -31,16 +21,25 @@ window.addEventListener('vite:preloadError', (event) => {
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('O contêiner principal do RoboVoice não foi encontrado.');
 
-const root = createRoot(rootElement);
-if (diagnostic) {
-  document.getElementById('rv-start')?.dispatchEvent(new Event('rv:ready'));
-  void import('./utils/editorBenchmark').then(({EditorBenchmark}) => root.render(
-    <AppErrorBoundary><EditorBenchmark /></AppErrorBoundary>
-  ));
-} else root.render(
-  <StrictMode>
-    <AppErrorBoundary>
-      <App />
-    </AppErrorBoundary>
-  </StrictMode>,
-);
+// O roteiro inicial independe do React. Mantenha a entrada leve e o
+// registro da PWA síncrono. Só a interface completa precisa do pacote CSS.
+async function start(element: HTMLElement) {
+  try {
+    const { mountRoboVoice } = await import('./App');
+    mountRoboVoice(element);
+  } catch (error) {
+    window.dispatchEvent(new ErrorEvent('error', { error }));
+    console.error('Não foi possível inicializar a interface.', error);
+  }
+}
+
+if (document.hidden || new URLSearchParams(location.search).get('robo') === '1') {
+  void start(rootElement);
+} else {
+  // Não concorra com a pintura inicial do campo ou com eventos do teclado
+  // que já estejam na fila. O prazo limita a espera em páginas ocupadas.
+  requestAnimationFrame(() => {
+    if ('requestIdleCallback' in window) window.requestIdleCallback(() => void start(rootElement), { timeout: 250 });
+    else setTimeout(start, 0, rootElement);
+  });
+}

@@ -21,6 +21,7 @@ Use streams binários redirecionados. Todos os números são little-endian. Não
 | Comando | Entrada em stdin | Saída em stdout |
 | --- | --- | --- |
 | `rvtool.exe analyze RATE GAIN GATE HP LP LIMIT REDUCTION MARGIN` | Um bloco PCM até EOF | 12 float32 e o PCM processado |
+| `rvtool.exe metrics RATE GAIN GATE HP LP LIMIT REDUCTION MARGIN` | Mesmo bloco e configuração de `analyze` | Somente os 12 float32 (48 bytes), sem devolver PCM |
 | `rvtool.exe serve RATE` | Vários quadros. Cada um contém um uint32 com N, 7 float32 de configuração e N int16 | Para cada quadro, 12 float32 e N int16. Total de 48 + 2N bytes |
 | `rvtool.exe bench RATE SECONDS` | Nenhuma | 4 float32 |
 

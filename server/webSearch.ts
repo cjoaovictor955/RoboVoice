@@ -32,16 +32,6 @@ function safeHttpUrl(value: unknown): string {
   }
 }
 
-async function readErrorDetail(response: Response): Promise<string> {
-  try {
-    const payload = await response.json() as { message?: string; error?: { message?: string } | string };
-    if (typeof payload.error === 'string') return payload.error;
-    return payload.error?.message || payload.message || '';
-  } catch {
-    return '';
-  }
-}
-
 export async function searchBraveWeb(params: {
   apiKey: string;
   query: string;
@@ -68,22 +58,10 @@ export async function searchBraveWeb(params: {
       },
     });
     if (!response.ok) {
-      const detail = await readErrorDetail(response);
-      const retryAfter = response.headers.get('retry-after') || undefined;
-      if (response.status === 401) {
-        throw new WebSearchUpstreamError('A chave do Brave Search é inválida ou foi revogada.', 401, 'brave_invalid_api_key');
-      }
-      if (response.status === 429) {
-        throw new WebSearchUpstreamError('O limite gratuito do Brave Search foi atingido.', 429, 'brave_rate_limit', retryAfter);
-      }
-      if (response.status === 403) {
-        throw new WebSearchUpstreamError('A conta do Brave Search não tem acesso à pesquisa Web.', 403, 'brave_access_denied');
-      }
-      throw new WebSearchUpstreamError(
-        detail || 'O Brave Search não conseguiu concluir a pesquisa.',
-        response.status >= 500 ? 502 : 400,
-        'brave_search_error',
-      );
+      const { status, code, error } = planProvider('search_error', { status: response.status });
+      const retry = status === 429 ? response.headers.get('retry-after') || undefined : undefined;
+      await response.body?.cancel();
+      throw new WebSearchUpstreamError(error, status, code, retry);
     }
     const payload = await response.json() as {
       web?: { results?: Array<{ title?: unknown; url?: unknown; description?: unknown; age?: unknown }> };

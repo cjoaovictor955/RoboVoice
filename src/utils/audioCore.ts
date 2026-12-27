@@ -10,6 +10,7 @@ interface AudioCoreExports extends WebAssembly.Exports {
   synth_pulse(params: number, output: number, length: number): void;
   speech_context(input: number, length: number): number;
   speech_segments(input: number, length: number, limit: number, output: number, capacity: number): number;
+  wav_pcm_header(output: number, frames: number, channels: number, rate: number): number;
   wav_step(state: number, bytes: number, len: number, op: number): number;
   encode_pcm16(input: number, output: number, frames: number, channels: number, clip: number): void;
   pcm_silence_edge(input: number, frames: number, channels: number, fromEnd: number): number;
@@ -17,11 +18,11 @@ interface AudioCoreExports extends WebAssembly.Exports {
   pcm_gain_tail_squared_sum(input: number, samples: number, gain: number, tailSamples: number): number;
   wav_join(input: number, overlap: number, head: number, channels: number, previous: number): number;
   speech_clock(input: number, length: number, rate: number, partial: number): number;
+  speech_schedule(input: number, length: number, rate: number, chunks: number, count: number): number;
   speech_plan(input: number, spans: number, motion: number, length: number, rate: number, conversation: number): number;
   mic_energy(samples: number, length: number): number;
-  voice_frame(samples: number, length: number, bins: number): number;
+  analyse_block(state: number, length: number, bins: number, now: number, previous: number): number;
   phoneme_timing(input: number, codes: number, durations: number, length: number, totalMs: number): number;
-  microphone_activity(rms: number, state: number, elapsed: number): number;
 }
 
 const BLOCK_BYTES = 128 * 1024;
@@ -42,8 +43,10 @@ export class AudioCore {
   private readonly engine: AudioCoreExports;
   private readonly base: number;
   private textDecoder?: TextDecoder;
+  private readonly kernelViews: Float64Array[] = [];
+  private meter?: { input: Uint8Array; mic: Float64Array; frame: Float64Array };
 
-  constructor(module: WebAssembly.Module) {
+  constructor(readonly module: WebAssembly.Module) {
     this.engine = new WebAssembly.Instance(module).exports as AudioCoreExports;
     this.base = this.engine.scratch_base();
   }
@@ -62,7 +65,11 @@ export class AudioCore {
     if (typeof kernel !== 'function' || !data.length || data.length > 4096) return false;
     const memory = this.optionalMemory(data.byteLength);
     if (!memory) return false;
-    const view = new Float64Array(memory, this.base, data.length);
+    // Os tamanhos são fixos por operação. Recrie a vista após memory.grow.
+    let view = this.kernelViews[data.length];
+    if (view?.buffer !== memory) {
+      view = this.kernelViews[data.length] = new Float64Array(memory, this.base, data.length);
+    }
     view.set(data);
     if (kernel(this.base, data.length) !== 1) return false;
     data.set(view);
@@ -222,11 +229,31 @@ export class AudioCore {
     return this.engine.mic_energy(this.base, samples.length) >>> 0;
   }
 
-  voiceFrame(samples: Uint8Array, bins: Uint8Array): number {
-    const input = new Uint8Array(this.scratch(samples.length + bins.length), this.base, samples.length + bins.length);
-    input.set(samples);
-    input.set(bins, samples.length);
-    return this.engine.voice_frame(this.base, samples.length, bins.length) >>> 0;
+  // O cabeçalho ocupa 48 bytes. As visões só descrevem o layout da arena.
+  // O estado pertence ao chamador e é copiado de volta antes do próximo uso.
+  analyseBlock(samples: Uint8Array, bins: Uint8Array | null, state: Float64Array, now: number, previous = 0) {
+    const width = bins?.length ?? 0;
+    if (samples.length > 32768 || width > 32768 || (bins && !width) ||
+        state.length !== (bins ? 6 : 4) || !this.engine.analyse_block) return -1;
+    const size = samples.length + width;
+    let meter = this.meter;
+    // memory.grow desanexa as visões antigas, inclusive em uma chamada de texto.
+    if (!meter || !meter.frame.length || meter.input.length < size) {
+      const memory = this.optionalMemory(48 + size);
+      if (!memory) return -1;
+      meter = this.meter = {
+        input: new Uint8Array(memory, this.base + 48),
+        mic: new Float64Array(memory, this.base, 4),
+        frame: new Float64Array(memory, this.base, 6),
+      };
+    }
+    const header = bins ? meter.frame : meter.mic;
+    header.set(state);
+    meter.input.set(samples);
+    if (bins) meter.input.set(bins, samples.length);
+    const result = this.engine.analyse_block(this.base, samples.length, width, now, previous);
+    if (result >= 0) state.set(header);
+    return result;
   }
 
   speechClock(text: string, rate: number) {
@@ -243,22 +270,49 @@ export class AudioCore {
     return { timeout: timeout || null, offsets: partial ? undefined : input.slice() };
   }
 
-  speechPlan(text: string, rate: number, conversation: boolean) {
+  speechPlan(text: string, rate: number, conversation: boolean,
+    chunks?: readonly { start: number; text: string }[]) {
     const length = text.length;
     if (!length || length > 16_384 || !Number.isFinite(rate) || rate <= 0) return null;
-    const spanBytes = Math.ceil(length / 2) * 4;
     if (typeof this.engine.speech_plan !== 'function') return null;
-    const motion = this.base + spanBytes;
+    // O navegador pode remover URLs ou emojis antes de dividir os trechos.
+    // Só associe tempos nativos quando os intervalos ainda coincidem.
+    const timed = chunks && typeof this.engine.speech_clock === 'function';
+    const parts = timed && conversation && typeof this.engine.speech_schedule === 'function'
+      && chunks.length <= length && chunks.every(c => text.startsWith(c.text, c.start)) ? chunks : [];
+    const spanBytes = Math.ceil(length / 2) * 4;
+    const inputAt = this.base + parts.length * 8;
+    const motion = inputAt + spanBytes;
     const spans = motion + length * 4;
-    const memory = this.scratch(spanBytes * 2 + length * 4);
-    const input = new Uint16Array(memory, this.base, length);
+    const memory = this.optionalMemory(spans + spanBytes - this.base);
+    if (!memory) return null;
+    const input = new Uint16Array(memory, inputAt, length);
     for (let i = 0; i < length; i++) input[i] = text.charCodeAt(i);
-    const count = this.engine.speech_plan(this.base, spans, motion, length, rate, Number(conversation));
+    const count = this.engine.speech_plan(inputAt, spans, motion, length, rate, Number(conversation));
     if (count < 0 || count > spanBytes / 4) return null;
-    // Uma cópia preserva o plano quando o microfone reutiliza a memória.
-    // A tabela variável vem por último, sem espaço reservado para palavras extras.
-    const plan = new Uint32Array(memory, motion, length + count).slice();
-    return { motion: plan.subarray(0, length), spans: plan.subarray(length) };
+    let timeout = 0;
+    if (parts.length) {
+      const durations = new Float64Array(memory, this.base, parts.length);
+      for (let i = 0; i < parts.length; i++) {
+        const { start, text } = parts[i];
+        durations[i] = start | ((start + text.length) << 16);
+      }
+      timeout = this.engine.speech_schedule(inputAt, length, rate, this.base, parts.length);
+      if (timeout < 0) return null;
+    } else if (timed) {
+      timeout = this.engine.speech_clock(inputAt, length, rate, 0);
+    }
+    // O plano e o índice inverso compartilham uma única cópia. O microfone e
+    // o medidor podem reutilizar ou crescer a arena entre eventos de fala.
+    const first = timed ? this.base : motion;
+    const data = memory.slice(first, spans + count * 4);
+    return {
+      motion: new Uint32Array(data, motion - first, length),
+      spans: new Uint32Array(data, spans - first, count),
+      offsets: timed ? new Uint16Array(data, inputAt - first, length) : undefined,
+      durations: parts.length ? new Float64Array(data, 0, parts.length) : undefined,
+      timeout: timeout || null,
+    };
   }
 
   phonemeTiming(word: string, totalMs: number): { codes: Uint8Array; durations: Uint32Array } {
@@ -275,34 +329,37 @@ export class AudioCore {
     };
   }
 
-  microphoneActivity(samples: Uint8Array, state: Float64Array, elapsed: number): number {
-    const stateOffset = this.base + Math.ceil(samples.length / 8) * 8;
-    const memory = this.scratch(stateOffset - this.base + state.byteLength);
-    new Uint8Array(memory, this.base, samples.length).set(samples);
-    const rms = samples.length === 0 ? 0 : Math.sqrt(this.engine.mic_energy(this.base, samples.length) / samples.length) / 128;
-    const sharedState = new Float64Array(memory, stateOffset, state.length);
-    sharedState.set(state);
-    const activity = this.engine.microphone_activity(rms, stateOffset, elapsed);
-    state.set(sharedState);
-    return activity;
+  wavBlob(channels: readonly Float32Array[], rate: number): Blob | null {
+    if (!this.engine.wav_pcm_header || !channels.length || rate !== (rate >>> 0)) return null;
+    const frames = channels[0].length;
+    const memory = this.optionalMemory(Math.max(44, Math.min(frames * channels.length, BLOCK_BYTES / 4) * 6));
+    if (!memory || frames > 0xffffffff ||
+        !this.engine.wav_pcm_header(this.base, frames, channels.length, rate)) return null;
+    const parts = [new Blob([new Uint8Array(memory, this.base, 44)])];
+    this.encodePcm16(channels, parts, true);
+    return new Blob(parts, { type: 'audio/wav' });
   }
 
-  encodePcm16(channels: readonly Float32Array[], output: Uint8Array, clip: boolean): void {
+  encodePcm16(channels: readonly Float32Array[], output: Uint8Array | Blob[], clip: boolean): void {
     const frames = channels[0]?.length;
     const framesPerBlock = Math.floor(BLOCK_BYTES / (channels.length * 4));
     if (!channels.length || !framesPerBlock || channels.some(data => data.length !== frames)
-      || output.length < frames * channels.length * 2) throw new RangeError('Bloco PCM16 inválido.');
+      || (!Array.isArray(output) && output.length < frames * channels.length * 2)) throw new RangeError('Bloco PCM16 inválido.');
+    const capacity = Math.min(frames, framesPerBlock) * channels.length;
+    const memory = this.scratch(capacity * 6);
+    const input = new Float32Array(memory, this.base, capacity);
+    const pcm = this.base + capacity * 4;
+    const bytes = new Uint8Array(memory, pcm, capacity * 2);
     for (let start = 0; start < frames; start += framesPerBlock) {
       const count = Math.min(framesPerBlock, frames - start);
-      const samples = count * channels.length;
-      const pcm = this.base + samples * 4;
-      const memory = this.scratch(samples * 6);
-      const input = new Float32Array(memory, this.base, samples);
-      for (const [channel, data] of channels.entries()) {
-        input.set(data.subarray(start, start + count), channel * count);
+      for (let channel = 0; channel < channels.length; channel++) {
+        input.set(channels[channel].subarray(start, start + count), channel * count);
       }
       this.engine.encode_pcm16(this.base, pcm, count, channels.length, Number(clip));
-      output.set(new Uint8Array(memory, pcm, samples * 2), start * channels.length * 2);
+      // Blob captura só o bloco concluído antes da reutilização da memória.
+      const part = count === framesPerBlock ? bytes : bytes.subarray(0, count * channels.length * 2);
+      if (Array.isArray(output)) output.push(new Blob([part]));
+      else output.set(part, start * channels.length * 2);
     }
   }
 

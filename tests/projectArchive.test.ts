@@ -28,6 +28,12 @@ test('o ZIP inclui os códigos necessários e exclui segredos e dependências', 
     'audio-core/src/segments.rs', 'audio-core/src/wav.rs', 'audio-core/src/synth.rs']) {
     assert.ok(paths.includes(required), required);
   }
+  for (const file of ['tools.json', 'native/rvdsp.h', 'src/lab.rs', 'src/mcp.rs',
+    'src/sim.rs', 'test-native.ps1', 'verify-native.ps1']) {
+    assert.ok(paths.includes('desktop/' + file), file);
+  }
+  assert.deepEqual(paths.filter(name =>
+    /^desktop\/(panel\/|(?:server|catalog|diagnostics|tablet)\.mjs$)/.test(name)), []);
   assert.ok(paths.includes('scripts/buildPortable.mjs'));
   assert.ok(paths.includes('scripts/share.mjs'));
   assert.ok(paths.includes('public/manifest.webmanifest'));

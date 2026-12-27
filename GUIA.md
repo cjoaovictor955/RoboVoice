@@ -8,7 +8,7 @@ Aplicação local para síntese e conversa por voz, com foco em português brasi
 
 ## Robô do CEP Bairro da Juventude
 
-Para escrever uma fala, [abra o Estúdio diretamente](https://cjoaovictor955.github.io/RoboVoice/?estudio=1). O site e o HTML portátil estão na **Experimental 4**. Os aplicativos nativos para [Windows e Android](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.3) continuam na **Experimental 3**.
+Para escrever uma fala, [abra o Estúdio diretamente](https://cjoaovictor955.github.io/RoboVoice/?estudio=1). O site, o HTML portátil e os aplicativos nativos para Windows e Android estão na [Experimental 5](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.5).
 
 Para um tablet antigo, experimente primeiro **Econômico**. Com o histórico cheio, o site exibe oito falas por vez nesse modo. A pesquisa e os favoritos incluem também os itens que ainda não apareceram na tela. Use **Mostrar mais** para expandir a lista.
 
@@ -22,7 +22,7 @@ O ensaio adicional `node scripts/stressTablet.cjs` usa a mesma prévia e executa
 
 **Medição da versão web** — após `npm.cmd run build`, inicie a prévia com `npm.cmd run preview -- --host 127.0.0.1 --port 48763 --strictPort`. Em outro terminal, com Chrome instalado e `playwright-core` disponível (ou `PLAYWRIGHT_CORE` apontando para sua pasta), execute `node scripts/measureStudio.cjs 12`, `node scripts/measureFace.cjs 6` e `node scripts/measureFace.cjs 6 --advanced`. Os scripts medem tempos de tela, trabalho da thread principal, DOM e memória JavaScript. O limite de heap não reproduz a RAM total, o microfone ou a GPU do Android. Para medir o aplicativo Windows, use **Modo teste → Simular tablet → Medir editor**.
 
-No tablet Android 6 ou superior, use [Baixar APK Android experimental](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk?v=5.1.0-experimental.3). Se o aparelho pertence à instituição, siga as regras dela para instalar aplicativos. O mesmo APK assinado está em `public/robovoice-android.apk`. A interface abre diretamente no rosto e funciona sem o navegador. A compilação, os testes e a chave para futuras atualizações estão descritos em [android/BUILD.md](android/BUILD.md).
+No tablet Android 6 ou superior, use [Baixar APK Android experimental](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk?v=5.1.0-experimental.5). Se o aparelho pertence à instituição, siga as regras dela para instalar aplicativos. O mesmo APK assinado está em `public/robovoice-android.apk`. A interface abre diretamente no rosto e funciona sem o navegador. A compilação, os testes e a chave para futuras atualizações estão descritos em [android/BUILD.md](android/BUILD.md).
 
 O rosto leve usa íris com anéis segmentados, sobrancelhas discretas e um sorriso curto. Durante a escuta, as íris pulsam. Na fala, a abertura da boca acompanha a voz. Com a Aura em repouso, toque no rosto para ela olhar na direção do toque e piscar. O gesto usa só a posição do dedo. Segure para ouvir a última resposta desta sessão pela voz do aparelho. Antes da primeira pergunta, a Aura se apresenta para testar o som. A repetição não faz nova consulta ao modelo nem abre o microfone. Para repetir em modo contínuo, encerre a escuta primeiro. O recurso está no aplicativo e na apresentação web com o rosto leve.
 
@@ -312,14 +312,14 @@ Os testes locais do Android rodaram na JVM do Windows. Em 9.680 perguntas, as re
 
 No Windows, a mediana de CPU para rolar seis perfis padrão e 50 personalizados passou de 1,19 para 0,43 ms por quadro em 800 × 480. O teste compara a preparação da grade e a conversão das formas em triângulos. A etapa de exibição na GPU fica fora da medição.
 
-A comparação do README usa os tamanhos dos objetos Git nas cinco versões da tabela. O gráfico do GitHub pode levar algum tempo para atualizar.
+A comparação do README usa os tamanhos dos objetos Git nas seis versões da tabela. O gráfico do GitHub pode levar algum tempo para atualizar.
 
-| Código | 5.0.1 | Experimental 1 | Experimental 2 | Experimental 3 | Experimental 4 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Rust, C e C++ | 378.230 bytes | 423.034 bytes | 450.467 bytes | 497.169 bytes | 515.607 bytes |
-| TypeScript classificado | 1.006.295 bytes | 1.019.568 bytes | 962.476 bytes | 927.742 bytes | 954.416 bytes |
-| TypeScript em `src/`, `server/` e `server.ts`, incluindo declarações | 904.777 bytes | 901.242 bytes | 830.502 bytes | 782.739 bytes | 802.669 bytes |
-| Todas as linguagens classificadas | 1.730.019 bytes | 1.802.089 bytes | 1.797.159 bytes | 1.842.586 bytes | 1.916.788 bytes |
+| Código | 5.0.1 | Experimental 1 | Experimental 2 | Experimental 3 | Experimental 4 | Experimental 5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust, C e C++ | 378.230 bytes | 423.034 bytes | 450.467 bytes | 497.169 bytes | 515.607 bytes | 553.555 bytes |
+| TypeScript classificado | 1.006.295 bytes | 1.019.568 bytes | 962.476 bytes | 927.742 bytes | 954.416 bytes | 972.109 bytes |
+| TypeScript em `src/`, `server/` e `server.ts`, incluindo declarações | 904.777 bytes | 901.242 bytes | 830.502 bytes | 782.739 bytes | 802.669 bytes | 806.368 bytes |
+| Todas as linguagens classificadas | 1.730.019 bytes | 1.802.089 bytes | 1.797.159 bytes | 1.842.586 bytes | 1.916.788 bytes | 1.829.988 bytes |
 
 Na quarta prévia, o núcleo Rust aumentou 18.438 bytes e o WebAssembly passou de 55.687 para 62.409 bytes. O TypeScript classificado aumentou 26.674 bytes, dos quais 19.930 na aplicação. Os percentuais usam o tamanho dos arquivos do Git, incluindo testes e scripts, sem os artefatos do Pages em `docs/`. A integração com o navegador e as alternativas para funcionar sem WebAssembly permanecem em TypeScript.
 
@@ -327,7 +327,7 @@ Entre a primeira e a segunda prévias, o código nativo aumentou 27.433 bytes. A
 
 Da segunda para a terceira prévia, o código em Rust, C e C++ cresceu 46.702 bytes. A aplicação perdeu 47.763 bytes de TypeScript. A redução líquida no repositório, contando os testes, foi de 34.734 bytes (−3,61%). O CSS cresceu 33.459 bytes. Parte dos dados de modelos e ferramentas passou para JSON. Os percentuais descrevem a composição dos fontes. O tempo de execução é medido à parte.
 
-Para reproduzir, use `git ls-tree -rl` com `1c350fe`, `v5.1.0-experimental.1`, `v5.1.0-experimental.2` e `v5.1.0-experimental.3`. Exclua a saída publicada em `docs/`. Some os arquivos `.ts` e `.tsx`, exceto `.d.ts`, para o TypeScript classificado. Some `.rs` para Rust, `.cpp` e os cabeçalhos `voice_fx.h` e `voice_media.h` para C++ e `rvdsp.h` para C. O denominador inclui ainda `.js`, `.mjs`, `.cjs`, `.java`, `.ps1`, `.css`, `.html`, `.cmd` e `.sh`. Divida os bytes de cada grupo pelo total da coluna e multiplique por 100 antes de arredondar.
+Para reproduzir, use `git ls-tree -rl` com `1c350fe`, `v5.1.0-experimental.1`, `v5.1.0-experimental.2`, `v5.1.0-experimental.3`, `v5.1.0-experimental.4` e `v5.1.0-experimental.5`. Exclua a saída publicada em `docs/`. Some os arquivos `.ts` e `.tsx`, exceto `.d.ts`, para o TypeScript classificado. Some `.rs` para Rust, `.cpp` e os cabeçalhos `voice_fx.h` e `voice_media.h` para C++ e `rvdsp.h` para C. O denominador inclui ainda `.js`, `.mjs`, `.cjs`, `.java`, `.ps1`, `.css`, `.html`, `.cmd` e `.sh`. Divida os bytes de cada grupo pelo total da coluna e multiplique por 100 antes de arredondar.
 
 As interfaces continuam no React para a web, no egui para o Windows e nas APIs de visualização do Android. O projeto troca os cálculos por trás das telas em etapas (Strangler Fig). O objetivo é reduzir trabalho e uso de memória no aparelho. A porcentagem de cada linguagem no repositório não mede esses custos.
 
@@ -376,6 +376,25 @@ O ensaio de abertura alterna quatro execuções por versão em 800 × 480, sem c
 
 O segundo ensaio compara dez pares após dois aquecimentos. Ele mede o processamento de 160 eventos e suas microtarefas, sem desaceleração, pintura ou teclado físico. Nenhum dos dois ensaios mede a latência de um provedor de voz.
 
+### Memória e digitação na Experimental 5
+
+O APK usa Canvas nativo. Uma WebView antiga não participa do desenho do rosto. No Android, a síntese entrega áudio PCM16 ao aplicativo. O Rust calcula os picos em janelas de 50 ms e o Java guarda três níveis de abertura por palavra, em páginas de 15 segundos. O áudio bruto não fica guardado nesse cálculo.
+
+| Duração do áudio | Alocação Java anterior | Experimental 5 |
+| --- | ---: | ---: |
+| Sem áudio | 6.056 bytes | 24 bytes |
+| 5 s | 6.056 bytes | 536 bytes |
+| 30 s | 6.056 bytes | 952 bytes |
+| 150 s | 6.056 bytes | 4.280 bytes |
+
+Ensaio no Windows com JDK 17 e heap de 32 MiB, usando blocos mono de 100 ms a 16 kHz. O cálculo de uma fala de 5 segundos passou de cerca de 7 para 17 microssegundos na mediana de três repetições. O custo extra inclui o processamento via JNI. O ensaio mede a rotina da animação, sem o restante do processo e sem o motor de voz do tablet. [Como reproduzir](android/BUILD.md#testes-locais-e-apk).
+
+Na web, a memória linear inicial do núcleo WebAssembly passou de 1.088 para 192 KiB por instância. O tamanho pode crescer durante o uso. Esse valor não indica a RAM física ocupada pelo navegador.
+
+Para investigar quedas, execute `node scripts/measureInput.cjs <pasta-anterior> dist/client 32 3 --memoria`. O teste compara 55 teclas no Chrome com tela de 800 × 480 e limite de heap de 46 MiB. O rastreamento acrescenta trabalho. Em três pares da Experimental 5 antes e depois do ajuste de memória, não houve coleta de lixo registrada na thread principal durante a digitação. Após o ajuste, as médias foram 50,7, 9,2 e 11,1 FPS. Os piores segundos tiveram 14, 5 e 8 quadros. O teste não garantiu 30 FPS. Essas medições não identificam a causa dos 19 FPS da rodada histórica nem medem a temperatura do tablet.
+
+**Comparação com a versão 3.4.5.** Em um par adicional no Chrome 159 a 32×, sem rastreamento de memória, o primeiro campo apareceu em 10,47 s na 3.4.5 e em 1,36 s na Experimental 5. O Estúdio completo levou 10,47 s e 8,18 s. Ao digitar 55 caracteres, as médias foram 3,7 e 28 FPS, com 2 e 13 quadros no pior segundo. O percentil 95 entre entrada e próximo quadro passou de 221 para 21 ms. É uma amostra isolada. O ensaio completo com `--estudio` excedeu 90 segundos ao abrir a Conversa na 3.4.5. A repetição mediu apenas a abertura e a digitação, sem comparar a troca de tela.
+
 ### Resultados da Experimental 4 a 32×
 
 O `measureInput.cjs` usa o Chrome 159, janela de 800 × 480 com toque, serviço local, cache desativado e 46 MiB de limite do heap JavaScript. A CPU foi desacelerada 32 vezes. Cada medição reúne três pares em ordem alternada, com 55 teclas programadas a dez por segundo após 390 caracteres. O script verifica o texto final. Os quadros são oportunidades de desenho do navegador medidas com `requestAnimationFrame`. O limite de heap não simula toda a RAM nem a GPU de um tablet.
@@ -410,6 +429,6 @@ Neste segundo comparativo, a digitação chegou a 50, 37 e 48,2 FPS médios na E
 
 O projeto usa a licença [MIT](LICENSE). A atribuição anterior de src/App.tsx foi preservada em [Apache 2.0](LICENSES/Apache-2.0.txt). As dependências conservam suas licenças.
 
-Para validar o pacote nativo do Windows, siga a seção [Verificação do pacote](desktop/README.md#verificação-do-pacote). O script `desktop/verify-native.ps1` abre a janela em um perfil de teste isolado e executa `desktop/test-native.ps1` para conferir as 31 ferramentas MCP. Os scripts antigos de navegador em `desktop/` pertencem à versão web anterior.
+Para validar o pacote nativo do Windows, siga a seção [Verificação do pacote](desktop/README.md#verificação-do-pacote). O script `desktop/verify-native.ps1` abre a janela em um perfil de teste isolado e executa `desktop/test-native.ps1` para conferir as 31 ferramentas MCP. O painel web antigo foi aposentado. A porta 48763 serve apenas para testar o site quando você inicia a prévia. Use o laboratório no aplicativo Windows para acessar o MCP.
 
 O GitHub Pages publica a pasta docs da branch main. Gere os arquivos com `npm run build`, atualize docs com o conteúdo de dist/client e preserve o arquivo .nojekyll. Os pacotes do Windows e de fontes são distribuídos pelo GitHub Releases.

@@ -1,6 +1,6 @@
 # Build do RoboVoice para Android
 
-A prévia **5.1.0-experimental.3** instala o pacote separado `br.org.cep.robovoice.experimental`. O ícone aparece como **RoboVoice Experimental**. A versão estável `br.org.cep.robovoice` continua instalada e mantém seus dados. A prévia tem suas próprias configurações e permissões.
+A prévia **5.1.0-experimental.5** instala o pacote separado `br.org.cep.robovoice.experimental`. O ícone aparece como **RoboVoice Experimental**. A versão estável `br.org.cep.robovoice` continua instalada e mantém seus dados. A prévia tem suas próprias configurações e permissões.
 
 O aplicativo funciona no Android 6 ou superior (API 23). O mesmo arquivo inclui ARM de 32 bits, ARM de 64 bits e x86 de 64 bits. A compilação é independente do Vite. Execute os comandos na raiz do repositório.
 
@@ -32,6 +32,10 @@ rustup target add --toolchain 1.100.1-x86_64-pc-windows-msvc armv7-linux-android
 ```
 
 ## Testes locais e APK
+
+O APK usa Canvas e a síntese do Android, sem WebView. O Rust lê PCM16 em blocos de até 2.048 bytes e calcula uma abertura de boca a cada 50 ms. O Java reserva uma página para cada 15 segundos de fala recebida, até 150 segundos. Três amplitudes ocupam uma palavra de 32 bits. A interface só lê quadros completos.
+
+Para medir o custo do cálculo, use `pwsh -File android/build.ps1 -TestNative -MeasureMemory`. O teste usa um bloco de 100 ms a 16 kHz, três repetições após aquecimento e uma JVM de 32 MiB no computador. Os números cobrem alocações Java da animação e tempo por fala. A RAM total do processo, o motor de voz do aparelho e a temperatura ficam fora da medição.
 
 O teste de movimento compara um ciclo de 16 segundos com e sem economia de energia. Ele verifica os instantes de piscar, a retomada pelo toque e os limites das opções de personalização. O resultado mede agendamentos em tempo simulado. Para avaliar autonomia e temperatura, use um tablet físico.
 

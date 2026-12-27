@@ -21,15 +21,19 @@ const SPECTRUM_EE: u32 = 1;
 const SPECTRUM_OO: u32 = 2;
 const SPECTRUM_AA: u32 = 3;
 
+extern "C" {
+    fn rv_energy(input: *const u8, count: usize) -> u32;
+}
+
+/// # Safety
+/// O chamador empresta len bytes de amostras durante a chamada.
 #[no_mangle]
 pub unsafe extern "C" fn mic_energy(samples: *const u8, len: usize) -> u32 {
-    slice::from_raw_parts(samples, len)
-        .iter()
-        .map(|&sample| {
-            let value = i32::from(sample) - 128;
-            (value * value) as u32
-        })
-        .sum()
+    if len == 0 || samples.is_null() {
+        return 0;
+    }
+    // SAFETY: C++ apenas lê os bytes fornecidos e não guarda o ponteiro.
+    unsafe { rv_energy(samples, len) }
 }
 
 fn mean_band(frequency: &[u8], start_percent: usize, end_percent: usize) -> f64 {
@@ -41,6 +45,9 @@ fn mean_band(frequency: &[u8], start_percent: usize, end_percent: usize) -> f64 
 
 #[no_mangle]
 pub unsafe extern "C" fn voice_frame(samples: *const u8, len: usize, bins: usize) -> u32 {
+    if bins == 0 {
+        return mic_energy(samples, len) * 4;
+    }
     let frequency = slice::from_raw_parts(samples.add(len), bins);
     let low = mean_band(frequency, 2, 18);
     let mid = mean_band(frequency, 18, 42);

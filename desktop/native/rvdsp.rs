@@ -11,7 +11,9 @@ const BAD_BUFFER: i32 = -3;
 const BAD_CONFIG: i32 = -4;
 const CAPACITY: i32 = -5;
 const BUSY: i32 = -6;
-const DEFAULT: [f32; 7] = [0.0, -50.0, 80.0, 0.0, -1.0, 18.0, 8.0];
+type Settings = [f32; 7];
+type Readings = [f32; 12];
+const DEFAULT: Settings = [0.0, -50.0, 80.0, 0.0, -1.0, 18.0, 8.0];
 const STREAMS: usize = 32;
 
 #[repr(C)]
@@ -70,7 +72,7 @@ fn biquad(hz: f64, rate: f64, high: bool) -> [f64; 5] {
 }
 
 impl Parameters {
-    fn new(config: [f32; 7], rate: usize) -> Option<Self> {
+    fn new(config: Settings, rate: usize) -> Option<Self> {
         let [gain, threshold, hp, lp, ceiling, reduction, margin] = config.map(f64::from);
         let fs = rate as f64;
         if !(-24.0..=24.0).contains(&gain)
@@ -103,7 +105,7 @@ impl Parameters {
 
 struct Stream {
     rate: usize,
-    config: [f32; 7],
+    config: Settings,
     meter: Meter,
     state: State,
 }
@@ -131,8 +133,8 @@ impl Stream {
         input: *const i16,
         output: *mut i16,
         count: usize,
-        config: [f32; 7],
-    ) -> Option<[f32; 12]> {
+        config: Settings,
+    ) -> Option<Readings> {
         let params = Parameters::new(config, self.rate)?;
         if config[2] != self.config[2] {
             self.state.hp = Delay::default();
@@ -249,7 +251,9 @@ pub unsafe extern "C" fn rv_process(
     if !(1..=96000).contains(&count) {
         return BAD_FORMAT;
     }
-    let bytes = count as usize * 2;
+    let bytes = count as usize * size_of::<i16>();
+    let config_bytes = size_of::<Settings>();
+    let metrics_bytes = size_of::<Readings>();
     let (i, o, m, c) = (
         input as usize,
         output as usize,
@@ -264,12 +268,12 @@ pub unsafe extern "C" fn rv_process(
         || !metrics.is_aligned()
         || !config.is_aligned()
         || (i != o && collision(i, bytes, o, bytes))
-        || collision(i, bytes, m, 48)
-        || collision(o, bytes, m, 48)
+        || collision(i, bytes, m, metrics_bytes)
+        || collision(o, bytes, m, metrics_bytes)
         || (c != 0
-            && (collision(c, 28, m, 48)
-                || collision(c, 28, o, bytes)
-                || collision(c, 28, i, bytes)))
+            && (collision(c, config_bytes, m, metrics_bytes)
+                || collision(c, config_bytes, o, bytes)
+                || collision(c, config_bytes, i, bytes)))
     {
         return BAD_BUFFER;
     }
@@ -277,7 +281,7 @@ pub unsafe extern "C" fn rv_process(
     let settings = if config.is_null() {
         DEFAULT
     } else {
-        unsafe { config.cast::<[f32; 7]>().read() }
+        unsafe { config.cast::<Settings>().read() }
     };
     with_slot(handle, |slot| {
         let Some(stream) = &mut slot.stream else {
@@ -289,7 +293,7 @@ pub unsafe extern "C" fn rv_process(
             return BAD_CONFIG;
         };
         // SAFETY: caller provides 12 writable floats, distinct from PCM and config.
-        unsafe { metrics.cast::<[f32; 12]>().write(result) };
+        unsafe { metrics.cast::<Readings>().write(result) };
         0
     })
 }

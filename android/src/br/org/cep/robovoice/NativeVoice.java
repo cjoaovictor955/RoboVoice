@@ -15,6 +15,7 @@ final class NativeVoice {
     static native int localIntent(byte[] text);
     static native int mouth(int elapsedMs, int ratePercent);
     static native int peakPcm16(byte[] pcm, int offset, int bytes);
+    static native int envelope(byte[] pcm, int offset, int bytes, int[] state, int[] page, int index);
     static native int blink(int elapsedMs);
     static native int pose(int phase, float sinceEntry, float sinceChange, float sinceTouch,
             int state, boolean economical, boolean animated, boolean talking,

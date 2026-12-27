@@ -120,6 +120,15 @@ fn signal(rate: u32, peak_db: f64, hz: f64, kind: &str, duration: f64) -> Vec<u8
     pcm
 }
 
+#[test]
+fn diagnostic_pcm_is_deterministic_and_bounded() {
+    let noise = signal(96000, -12., 0., "noise", 1.);
+    assert_eq!(noise.len(), 192000);
+    assert!(noise.iter().any(|&v| v != 0));
+    assert_eq!(noise, signal(96000, -12., 0., "noise", 2.));
+    assert_eq!(signal(16000, -12., 0., "silence", 0.5), vec![0; 16000]);
+}
+
 impl Work {
     fn check(&self) -> Measured<()> {
         if self.cancel.load(Ordering::Acquire) || Instant::now() >= self.deadline {
@@ -154,10 +163,10 @@ impl Work {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| DSP_ERROR)?;
-        let size = keys.len() * 4 + input.len();
+        let size = keys.len() * size_of::<f32>();
         let sender = child.stdin.take();
         let receiver = child.stdout.take();
-        // rvtool reads a whole bounded PCM block until EOF, then writes floats and PCM.
+        // Tanto metrics como bench devolvem apenas os indicadores em float32.
         // The worker supervises the deadline even when either pipe is blocked.
         let pipe = thread::Builder::new().name("rv-dsp-io".into()).spawn(
             move || -> io::Result<Vec<u8>> {
@@ -243,7 +252,7 @@ impl Work {
         duration: f64,
     ) -> Measured<Value> {
         self.check()?;
-        let mut args = vec!["analyze".into(), rate.to_string()];
+        let mut args = vec!["metrics".into(), rate.to_string()];
         for (key, fallback) in PARAMS {
             args.push(settings[key].as_f64().unwrap_or(fallback).to_string());
         }

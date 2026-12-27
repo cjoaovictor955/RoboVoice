@@ -54,6 +54,38 @@ public final class VoiceComponentsTest {
         }
     }
 
+    private static void variableChunks() {
+        // Includes byte splits, page boundaries, partial frames and the 150 s cap.
+        java.util.Random random = new java.util.Random(47);
+        for (int rate : new int[]{4000, 11025, 44100, 192000}) {
+            int channels = rate == 192000 ? 8 : 1;
+            int frames = rate == 4000 ? 3001 : 57;
+            int samples = rate * channels / 20;
+            SpeechEnvelope env = new SpeechEnvelope();
+            env.configure(rate, channels);
+            byte[] pcm = new byte[frames * samples * 2];
+            int[] expected = new int[frames];
+            for (int f = 0; f < frames; f++) {
+                int value = f % 29 == 0 ? -32768 : random.nextInt(28001) - 14000;
+                int at = (f * samples + random.nextInt(samples)) * 2;
+                pcm[at] = (byte) value;
+                pcm[at + 1] = (byte) (value >> 8);
+                expected[f] = Math.min(1000, Math.abs(value) / 14);
+            }
+            for (int start = 0; start < pcm.length;) {
+                int end = Math.min(pcm.length, start + 1 + random.nextInt(650003));
+                env.acceptPcm16(java.util.Arrays.copyOfRange(pcm, start, end));
+                expect(env.at(end / (2 * samples) * 50) == -1, "Incomplete frame visible");
+                start = end;
+            }
+            for (int f = 0; f < Math.min(frames, 3000); f++) {
+                int wanted = f == 0 ? expected[0] : (expected[f] * 2 + expected[f - 1]) / 3;
+                expect(env.at(f * 50) == wanted, "Wrong amplitude at " + f);
+            }
+            expect(env.at(150000) == -1, "150 second cap");
+        }
+    }
+
     private static void localAnswers() {
         expect(NativeVoice.localIntent(null) == -1, "Null intent input");
         expect(NativeVoice.localIntent(new byte[]{-1}) == -1, "Reject non-ASCII input");
@@ -74,6 +106,24 @@ public final class VoiceComponentsTest {
     public static void main(String[] args) {
         amplitude();
         fragmentedAudio();
+        int[] state = {400, 0, 0, 0, 0};
+        int[] page = new int[100];
+        byte[] block = new byte[401];
+        expect(NativeVoice.envelope(block, 0, 401, state, page, 299) == -1, "Page overflow");
+        expect(NativeVoice.envelope(block, 2, 400, state, page, 0) == -1, "Input overflow");
+        expect(NativeVoice.envelope(block, 0, 400, state, new int[99], 0) == -1, "Short page");
+        expect(NativeVoice.envelope(block, 0, 400, new int[4], page, 0) == -1, "Short state");
+        expect(NativeVoice.envelope(block, 0, 400, state, page, -1) == -1, "Negative index");
+        expect(state[1] == 0 && page[99] == 0, "Invalid input changed state");
+        SpeechEnvelope changed = new SpeechEnvelope();
+        changed.configure(4000, 1);
+        block[1] = -128;
+        block[400] = -1;
+        changed.acceptPcm16(block);
+        changed.configure(8000, 1);
+        changed.acceptPcm16(new byte[800]);
+        expect(changed.at(0) == 1000 && changed.at(50) == 333, "Format change corrupted packed word");
+        variableChunks();
         localAnswers();
         System.out.println("Voice components OK: PCM16, stereo, silence, boundaries, local replies");
     }

@@ -57,12 +57,16 @@ impl App {
             self.notice = "Aguarde antes de tentar novamente.".into();
             return;
         }
-        let access =
-            robovoice_pc::Access::current().filter(|record| record.accepts(&self.password));
+        let Some(record) = robovoice_pc::Access::current() else {
+            self.password.clear();
+            self.notice = "Configuração indisponível. Abra RoboVoice-Admin.exe como administrador para definir a senha.".into();
+            return;
+        };
+        let access = Some(record).filter(|record| record.accepts(&self.password));
         self.password.clear();
         if access.is_none() {
             self.failures += 1;
-            self.notice = "Senha incorreta ou ainda não configurada.".into();
+            self.notice = "Senha incorreta.".into();
             self.next_try =
                 Instant::now() + Duration::from_millis(500 * (self.failures as u64).min(20));
             return;
@@ -151,7 +155,7 @@ impl App {
                     ui.colored_label(GREEN, "ROBOVOICE    /    WINDOWS");
                     ui.heading("Modo teste");
                     small(ui, "Bloqueio após 15 min sem interação no painel.");
-                    small(ui, "Para definir ou trocar a senha, execute RoboVoice-Admin.exe como administrador.");
+                    small(ui, "Defina ou troque a senha de 12 a 128 caracteres no RoboVoice-Admin.exe como administrador.");
                     small(ui, "Senha do laboratório");
                     let r = ui.add(
                         TextEdit::singleline(&mut self.password)

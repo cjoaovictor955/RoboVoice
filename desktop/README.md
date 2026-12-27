@@ -1,4 +1,4 @@
-# RoboVoice Studio 5.1.0-experimental.3 para Windows x64
+# RoboVoice Studio 5.1.0-experimental.5 para Windows x64
 
 Projeto do CEP Bairro da Juventude de Criciúma.
 
@@ -9,6 +9,8 @@ Extraia **todo** o ZIP `RoboVoice-Windows-x64.zip`. Mantenha a pasta `runtime` a
 1. Abra **Conversa** e digite “Quem é você?” para experimentar a demonstração local. A escuta e a leitura das respostas usam o Windows nessa modalidade. As vozes e o ditado dependem dos pacotes instalados. Sem ditado livre, o reconhecimento local pode ficar restrito a frases do CEP.
 2. Em ambiente barulhento, deixe **Parar no silêncio** e **Retomar escuta após resposta** desmarcados. Use **Ouvir** e depois **Parar e enviar**. Para descartar o áudio, escolha **Cancelar** antes do envio.
 3. Para conversas com IA, configure o provedor em **Conexões** e desative **Conversa em demonstração local sem IA**. A transcrição por Groq Whisper é opcional. Ela usa o idioma selecionado e mostra a transcrição final. O reconhecimento local usa português do Brasil.
+
+Em **Histórico**, **Anterior** e **Próxima** percorrem oito falas por página. A pesquisa vale para todas as páginas e pode ser combinada com **Só favoritos**. Use **Editar** para levar o texto ao Estúdio.
 
 ## Privacidade
 
@@ -72,7 +74,7 @@ pwsh -NoProfile -File ./desktop/build-native.ps1
 
 O ícone da janela usa `public/robovoice-icon-192.png`. O compilador de recursos do Windows SDK incorpora `desktop/native/robovoice.ico` aos três executáveis, com dez tamanhos de 16 a 256 pixels derivados de `public/robovoice-icon-512.png`.
 
-O script compila os binários, executa os testes do processador de áudio e produz `desktop/out/RoboVoice-Windows-x64.zip`. Os scripts JavaScript do painel web anterior não são necessários.
+O script compila os binários, executa os testes do processador de áudio e produz `desktop/out/RoboVoice-Windows-x64.zip`. O laboratório e o simulador estão no próprio executável. O servidor do site não abre um painel em localhost. Mantenha o executável e os arquivos de `runtime` da mesma versão.
 
 ## Medição do desenho em CPU
 

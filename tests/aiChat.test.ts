@@ -238,3 +238,50 @@ test('rejeita a entrada inválida no servidor antes de chamar o provedor', async
   }), { status: 400, code: 'ai_chat_message_missing' });
   assert.equal(fetchMock.mock.callCount(), 0);
 });
+
+test('processa texto e ferramentas no WASM em paridade com o Pages, mesmo sem histórico', async (t) => {
+  const query = '📷'.repeat(301);
+  const message = {
+    content: [{ text: ' Olá ' }, { type: 'image', content: 'imagem' }, { type: 'text', content: 'CEP! ' }],
+    tool_calls: [
+      { id: 'fora', function: { name: 'inexistente' } },
+      { id: 'id inválido', function: { name: 'web_search', arguments: JSON.stringify({ query, private: 'extra' }) } },
+      { id: 'foto', function: { name: 'take_photo', arguments: { facing_mode: 'environment', extra: 'privado' } } },
+      { id: 'quarta', function: { name: 'web_search' } },
+    ],
+  };
+  let body = JSON.stringify({ choices: [{ message }], search: true, photo: true });
+  t.mock.method(globalThis, 'fetch', async () => new Response(body));
+  const params = {
+    provider: 'groq' as const, model: 'qwen/qwen3.8-27b', apiKey: 'teste',
+    messages: [{ role: 'user', content: 'Olá' }], enableWebSearch: true, enableCamera: true,
+  };
+  const server = await generateAIChatReply(params, { planProvider });
+  assert.deepEqual(server, await generateAIChatReply(params));
+  assert.equal(server.reply, 'Olá CEP!');
+  assert.deepEqual(server.toolCalls, [
+    { id: 'tool-call-2', name: 'web_search', arguments: { query: '📷'.repeat(300) } },
+    { id: 'foto', name: 'take_photo', arguments: { facing_mode: 'environment' } },
+  ]);
+  const disabled = { ...params, enableCamera: false, enableWebSearch: false };
+  assert.deepEqual((await generateAIChatReply(disabled, { planProvider })).toolCalls, []);
+  for (const invalid of ['{', ' '.repeat(2 * 1024 * 1024 + 1025) + body]) {
+    body = invalid;
+    await assert.rejects(generateAIChatReply(params, { planProvider }), { status: 502, code: 'groq_invalid_response' });
+  }
+  body = '{}';
+  await assert.rejects(generateAIChatReply(params, { planProvider }), { status: 502, code: 'groq_empty_reply' });
+});
+
+test('classifica erros de chave sem revelar as mensagens do provedor', async (t) => {
+  const params = {
+    provider: 'groq' as const, model: 'qwen/qwen3.8-27b', apiKey: 'teste',
+    messages: [{ role: 'user', content: 'Olá' }], enableWebSearch: false, enableCamera: false,
+  };
+  let detail = 'Invalid API key: privada';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: detail }, { status: 400 }));
+  await assert.rejects(generateAIChatReply(params, { planProvider }), { status: 401, code: 'groq_invalid_api_key' });
+  detail = 'outra mensagem privada';
+  await assert.rejects(generateAIChatReply(params, { planProvider }), (e: unknown) =>
+    e instanceof Error && !e.message.includes('privada') && 'code' in e && e.code === 'groq_invalid_request');
+});

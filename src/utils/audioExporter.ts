@@ -31,26 +31,16 @@ export function timedTranscript<T extends { text: string; profile: { rate: numbe
   return new Blob([...parts, chunk, ']}'], { type: 'application/json' });
 }
 
-async function encodePcm16(channels: readonly Float32Array[], output: Uint8Array, clip: boolean) {
-  const core = await loadBrowserAudioCore();
-  if (core) {
-    try {
-      core.encodePcm16(channels, output, clip);
-      return;
-    } catch {
-      // Retenta com o codificador compatível se o navegador limitar a memória.
-    }
-  }
-  encodePcm16Js(channels, output, clip);
-}
-
-/**
- * Creates a valid RIFF WAV Blob from an AudioBuffer or Float32Array samples
- */
-export async function audioBufferToWavBlob(buffer: AudioBuffer): Promise<Blob> {
+export async function audioBufferToWavBlob(buffer: AudioBuffer, core?: AudioCore | null): Promise<Blob> {
   const { numberOfChannels: count, sampleRate, length } = buffer;
   const size = length * count * 2;
-  const bytes = new Uint8Array(44 + size);
+  if (size > 0xffffffff - 44) throw new RangeError('A gravação excede o limite de tamanho do WAV.');
+  const channels = Array.from({ length: count }, (_, i) => buffer.getChannelData(i));
+  const engine = core === undefined ? await loadBrowserAudioCore() : core;
+  const native = engine?.wavBlob(channels, sampleRate);
+  if (native) return native;
+
+  const bytes = new Uint8Array(44);
   const header = new DataView(bytes.buffer);
   bytes.set([82, 73, 70, 70]); // RIFF
   header.setUint32(4, 36 + size, true);
@@ -64,9 +54,17 @@ export async function audioBufferToWavBlob(buffer: AudioBuffer): Promise<Blob> {
   header.setUint16(34, 16, true);
   bytes.set([100, 97, 116, 97], 36); // data
   header.setUint32(40, size, true);
-  const channels = Array.from({ length: count }, (_, i) => buffer.getChannelData(i));
-  await encodePcm16(channels, bytes.subarray(44), true);
-  return new Blob([bytes], { type: 'audio/wav' });
+  // A alternativa sem WebAssembly também limita a cópia temporária a 64 KiB.
+  const parts: BlobPart[] = [bytes];
+  const block = Math.max(1, Math.floor(32768 / count));
+  const scratch = new Uint8Array(Math.min(block, length) * count * 2);
+  for (let start = 0; start < length; start += block) {
+    const end = Math.min(length, start + block);
+    const output = scratch.subarray(0, (end - start) * count * 2);
+    encodePcm16Js(channels.map(channel => channel.subarray(start, end)), output, true);
+    parts.push(new Blob([output]));
+  }
+  return new Blob(parts, { type: 'audio/wav' });
 }
 
 /** O LAME em C/WASM só é carregado no pedido de MP3. */
@@ -188,10 +186,11 @@ export async function applyAudioFilter(sourceBuffer: AudioBuffer, filterType: Au
 }
 
 async function synthesizeInWorker(settings: SynthSettings): Promise<AudioBuffer> {
-  const [{ default: SynthWorker }, { AUDIO_CORE_BASE64 }] = await Promise.all([
+  const [{ default: SynthWorker }, core] = await Promise.all([
     import('./synthWorker?worker&inline'),
-    import('./audioCoreBinary'),
+    loadBrowserAudioCore(),
   ]);
+  if (!core) throw new Error('O núcleo de síntese não está disponível.');
   const worker = new SynthWorker();
   try {
     return await new Promise<AudioBuffer>((resolve, reject) => {
@@ -219,7 +218,8 @@ async function synthesizeInWorker(settings: SynthSettings): Promise<AudioBuffer>
           reject(error);
         }
       };
-      worker.postMessage({ settings, binary: AUDIO_CORE_BASE64 });
+      // Compartilhe o código compilado. Cada instância mantém a própria memória.
+      worker.postMessage({ settings, module: core.module });
       watch();
     });
   } finally {

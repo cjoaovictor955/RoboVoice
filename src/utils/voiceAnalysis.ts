@@ -38,7 +38,8 @@ export class MicrophoneActivity {
   private readonly state = new Float64Array([0.006, -1, 0, 0]);
 
   sample(samples: Uint8Array, elapsed: number, core: AudioCore | null): number {
-    if (core && samples.length <= 32_768) return core.microphoneActivity(samples, this.state, elapsed);
+    const activity = core?.analyseBlock(samples, null, this.state, elapsed) ?? -1;
+    if (activity >= 0) return activity;
     const rms = microphoneRms(samples, null);
     const state = this.state;
     state[3] = Math.min(1, rms * 5);
@@ -69,15 +70,11 @@ export function analyseVoiceFrame(
   frame = new Float64Array(6),
   now = 90,
 ): { level: number; candidate: VisemeType } {
-  const packed = core && samples.length <= 32_768 && bins.length > 0
-    ? core.voiceFrame(samples, bins)
-    : centeredEnergy(samples) * 4 + spectrumCode(bins);
-  const rms = samples.length > 0 ? Math.sqrt(Math.floor(packed / 4) / samples.length) / 128 : 0;
-  frame[0] = rms;
-  frame[1] = packed % 4;
-  frame[2] = now;
-  frame[3] = previousLevel;
-  if (!core?.runKernel('voice', frame)) {
+  if (core?.analyseBlock(samples, bins, frame, now, previousLevel) !== 1) {
+    const rms = microphoneRms(samples, null);
+    frame[0] = rms;
+    frame[1] = spectrumCode(bins);
+    frame[2] = now;
     const target = Math.min(1, rms * 3.4);
     const level = previousLevel + (target - previousLevel) * (target > previousLevel ? 0.52 : 0.2);
     frame[3] = level;

@@ -39,8 +39,17 @@ const assert = require('node:assert/strict');
       window.speechSynthesis.cancel = () => {};
     });
     const tap = async (name) => p.getByRole('button', { name, exact: true }).first().click();
+    // A porta da prévia web também era usada pelo antigo painel do Windows.
+    const retired = [];
+    p.on('request', req => {
+      const path = new URL(req.url()).pathname;
+      if (/^\/(?:pc-ping|pc-metrics|tester)(?:\/|$)/.test(path)) retired.push(path);
+    });
     await p.goto('http://127.0.0.1:48763/');
     await p.locator('.rv-tablet').waitFor();
+    assert.equal(await p.locator('a[href="/tester/"]').count(), 0);
+    assert.equal(await p.getByRole('link', { name: 'Baixar para PC' }).count(), 1);
+
     assert.ok(
       await p.evaluate(
         () =>
@@ -119,6 +128,7 @@ const assert = require('node:assert/strict');
       await dev.send('HeapProfiler.collectGarbage');
       console.log('post GC MiB', ((await metrics()).JSHeapUsedSize / 1048576).toFixed(1));
     }
+    assert.deepEqual(retired, []);
     assert.deepEqual(errors, []);
     console.log('OK');
   } finally {

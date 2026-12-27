@@ -53,6 +53,25 @@ unsafe extern "C" {
     fn rv_voice_interim(output: *mut u16, capacity: usize) -> usize;
 }
 
+impl Reply {
+    fn valid_size(size: usize) -> bool {
+        size <= 128 * 1024 * 1024
+    }
+
+    fn as_bytes(&self) -> Result<&[u8], String> {
+        if self.size == 0 {
+            return Ok(&[]);
+        }
+        if !Self::valid_size(self.size) || self.bytes.is_null() {
+            return Err("Resposta de voz inválida.".into());
+        }
+        // SAFETY: rv_voice_job returned success. This private Reply owns one
+        // initialized CoTaskMem allocation, aligned for u8. On x64 its checked
+        // size fits isize. C++ retains no alias. The borrow ends before Drop.
+        Ok(unsafe { std::slice::from_raw_parts(self.bytes, self.size) })
+    }
+}
+
 impl Drop for Reply {
     fn drop(&mut self) {
         // SAFETY: owned CoTaskMem buffer (or null), released by its allocating module.
@@ -88,7 +107,8 @@ fn process(
     fx: &str,
     options: i32,
 ) -> Result<Vec<u8>, String> {
-    process_volume(job, speech, audio, filters, fx, options, 100)
+    let reply = process_volume(job, speech, audio, filters, fx, options, 100)?;
+    Ok(reply.as_bytes()?.to_vec())
 }
 
 fn process_volume(
@@ -99,7 +119,7 @@ fn process_volume(
     fx: &str,
     options: i32,
     media_volume: u16,
-) -> Result<Vec<u8>, String> {
+) -> Result<Reply, String> {
     let effect = match fx {
         "natural" => 0,
         "cyber_robot" => 1,
@@ -151,14 +171,7 @@ fn process_volume(
             .unwrap_or(reply.message.len());
         return Err(String::from_utf16_lossy(&reply.message[..end]));
     }
-    if reply.size == 0 {
-        return Ok(Vec::new());
-    }
-    if reply.bytes.is_null() || reply.size > 128 * 1024 * 1024 {
-        return Err("Resposta de voz inválida.".into());
-    }
-    // SAFETY: reply owns the native allocation until after the copy.
-    Ok(unsafe { std::slice::from_raw_parts(reply.bytes, reply.size) }.to_vec())
+    Ok(reply)
 }
 
 fn decode_text(bytes: &[u8]) -> Result<String, String> {
@@ -254,14 +267,15 @@ fn save(
     } else {
         return Err("Use a extensão .wav ou .mp3.".into());
     };
-    let bytes = process_volume(kind, speech, audio, None, fx, 0, volume)?;
+    let reply = process_volume(kind, speech, audio, None, fx, 0, volume)?;
+    let bytes = reply.as_bytes()?;
     if bytes.is_empty() {
         return Err("O sintetizador não gerou áudio.".into());
     }
     // Avoid overwriting another file or leaving an incomplete recording.
     let mut out = std::fs::File::create_new(path)
         .map_err(|error| format!("Não foi possível criar o arquivo. {error}"))?;
-    if let Err(error) = out.write_all(&bytes).and_then(|()| out.sync_all()) {
+    if let Err(error) = out.write_all(bytes).and_then(|()| out.sync_all()) {
         drop(out);
         let _ = std::fs::remove_file(path);
         return Err(format!("Falha ao salvar o áudio. {error}"));
@@ -355,6 +369,22 @@ mod tests {
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn empty_and_invalid_native_responses_are_never_dereferenced() {
+        let mut response = Reply {
+            bytes: std::ptr::null_mut(),
+            size: 0,
+            message: [0; 256],
+        };
+        assert_eq!(response.as_bytes().unwrap(), &[] as &[u8]);
+        response.size = 2;
+        assert!(response.as_bytes().is_err());
+        assert!(Reply::valid_size(128 * 1024 * 1024));
+        assert!(!Reply::valid_size(128 * 1024 * 1024 + 1));
+        response.size = 128 * 1024 * 1024 + 1;
+        assert!(response.as_bytes().is_err());
+    }
+
+    #[test]
     fn rejects_invalid_input_without_playback() {
         assert!(wide("a\0b", 8).is_err());
         assert!(wide("oi", 1).is_err());
@@ -444,7 +474,14 @@ mod tests {
             std::fs::remove_file(&dst).unwrap();
             if ext == "wav" {
                 assert_eq!(&bytes[..4], b"RIFF");
+                assert_eq!(
+                    u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize,
+                    bytes.len() - 8
+                );
                 assert_eq!(&bytes[8..16], b"WAVEfmt ");
+                assert_eq!(&bytes[20..24], &[1, 0, 1, 0]); // PCM mono
+                assert_eq!(&bytes[32..36], &[2, 0, 16, 0]);
+                assert_eq!(u32::from_le_bytes(bytes[28..32].try_into().unwrap()), 96000);
                 assert_eq!(&bytes[36..40], b"data");
                 assert_eq!(
                     u32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize,

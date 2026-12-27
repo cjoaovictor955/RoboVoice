@@ -22,6 +22,7 @@ interface Props {
   editing: boolean;
   gesture?: AuraGesture;
   canRepeat: boolean;
+  deferDrawing?: boolean;
   partProps: (id: EditableFacePartId) => React.HTMLAttributes<HTMLElement | SVGSVGElement>;
 }
 
@@ -88,6 +89,10 @@ export function TabletFace(props: Props) {
   const { appearance, profile, primary, secondary, stage, speaking, expression, spokenText, partProps, editing, canRepeat } = props;
   const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
   const [touch, setTouch] = useState<Touch | null>(null);
+  // Mantenha a caixa com as dimensões reais para o observador e o editor.
+  // Na abertura direta do Estúdio, os SVGs podem ficar fora da tela por toda a sessão.
+  const [drawn, setDrawn] = useState(() => !props.deferDrawing ||
+    typeof IntersectionObserver === 'undefined' || !window.matchMedia('(max-width: 939px)').matches);
   const artwork = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const idle = stage === 'idle' && !speaking && !editing && !hidden;
@@ -99,13 +104,16 @@ export function TabletFace(props: Props) {
     : tabletPose(speaking ? 'speaking' : stage, expression, mood);
   const gaze = idle && strength > 0 ? touch : null;
 
-  // Em telas estreitas o rosto fica abaixo do roteiro. Cancele só as
-  // animações ociosas fora da tela, sem medir o layout a cada tecla.
+  // A moldura é compartilhada pelas abas. Ao sair da Conversa o rosto
+  // já foi desenhado. O Estúdio econômico pode liberar seus SVGs e
+  // recriá-los ao rolar, sem medir o layout a cada tecla.
   useEffect(() => {
     const face = artwork.current;
     if (!face || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(entries => {
-      face.toggleAttribute('data-outside', !entries[entries.length - 1].isIntersecting);
+      const visible = entries[entries.length - 1].isIntersecting;
+      face.toggleAttribute('data-outside', !visible);
+      setDrawn(visible);
     });
     observer.observe(face);
     return () => observer.disconnect();
@@ -193,7 +201,7 @@ export function TabletFace(props: Props) {
     onPointerDown={begin} onPointerUp={finish} onPointerMove={moved}
     onLostPointerCapture={cancelPress} onPointerCancel={cancelPress}
     onContextMenu={(event) => { if (canRepeat) event.preventDefault(); }}>
-    <div className="rv-breathe">
+    {(drawn || !props.deferDrawing || editing) && <div className="rv-breathe">
       {(['left', 'right'] as const).map((side) => {
         const eye = side === 'left' ? 'leftEye' : 'rightEye';
         const brow = side === 'left' ? 'leftBrow' : 'rightBrow';
@@ -220,7 +228,7 @@ export function TabletFace(props: Props) {
         </React.Fragment>;
       })}
       {appearance.faceParts.mouth.visible && <Smile {...props} />}
-    </div>
+    </div>}
     {canRepeat && idle && <button type="button" className="sr-only focus:not-sr-only focus:absolute focus:inset-x-0 focus:top-0 focus:z-20 focus:bg-black focus:text-white"
       onPointerDown={(event) => event.stopPropagation()}
       onClick={() => window.dispatchEvent(new Event('robovoice:repeat-answer'))}>Repetir a resposta ou testar a voz</button>}

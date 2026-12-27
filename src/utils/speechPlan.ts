@@ -2,21 +2,30 @@ import type { AudioCore } from './audioCore';
 import { getBrowserAudioCore } from './browserAudioCore';
 import { PHONEMES, wordToVisemes, type TimedViseme } from './phonemeEngine';
 
+export function prepareSpeechPlan(
+  core: AudioCore | null, text: string, rate: number, conversation: boolean,
+  chunks?: readonly { text: string; start: number }[],
+) {
+  try {
+    return core?.speechPlan(text, rate, conversation, chunks);
+  } catch (error) {
+    // A cópia do plano também pode exceder a memória disponível.
+    if (!(error instanceof RangeError)) throw error;
+    return null;
+  }
+}
+
 export function createSpeechPlan(
   text: string,
   rate: number,
   source: 'studio' | 'conversation',
   core: AudioCore | null = getBrowserAudioCore(),
   offsets?: Uint16Array,
+  prepared?: ReturnType<AudioCore['speechPlan']>,
 ) {
   const conversation = source === 'conversation';
-  let batch;
-  try {
-    batch = core?.speechPlan(text, rate, conversation);
-  } catch (error) {
-    // Sem memória linear suficiente, o índice TypeScript ainda acompanha a voz.
-    if (!(error instanceof RangeError)) throw error;
-  }
+  const batch = prepared === undefined ? prepareSpeechPlan(core, text, rate, conversation) : prepared;
+  offsets ??= batch?.offsets;
   const words: string[] = [];
   const starts: number[] = [];
   if (batch) {
@@ -114,5 +123,5 @@ export function createSpeechPlan(
     return PHONEMES[motion[lo] & 255].viseme;
   }
 
-  return { words, starts, indexAt, duration, visemes, visemeAt, native: Boolean(batch) };
+  return { words, starts, durations: batch?.durations, indexAt, duration, visemes, visemeAt, native: Boolean(batch) };
 }

@@ -7,9 +7,12 @@ namespace {
 Sample quantize(float sample) noexcept {
     // DataView.setInt16 converte NaN em zero. A multiplicação precisa de f64
     // para não arredondar valores logo abaixo de um inteiro antes do corte.
-    if (sample != sample) return 0;
-    const double value = sample < -1 ? -1 : sample > 1 ? 1 : sample;
-    return static_cast<Sample>(value * (value < 0 ? 32768 : 32767));
+    // Na faixa habitual, um único teste de magnitude exclui a saturação
+    // e os valores não finitos antes de converter para inteiro.
+    if (__builtin_fabsf(sample) < 1.0f) {
+        return static_cast<Sample>(double(sample) * (sample < 0 ? 32768.0 : 32767.0));
+    }
+    return sample >= 1 ? 32767 : sample <= -1 ? -32768 : 0;
 }
 
 Sample amplify(double value) noexcept {
@@ -56,4 +59,25 @@ extern "C" double rv_gain(Sample* input, U32 count, double gain, U32 tail) noexc
         squared += sample * sample;
     }
     return static_cast<double>(squared);
+}
+
+// AnalyserNode fornece 8 bits sem sinal com centro em 128. Os quatro
+// acumuladores independentes evitam encadear cada soma à amostra anterior.
+// O adaptador limita o bloco a 32768 amostras, no máximo 2^29 de energia.
+extern "C" U32 rv_energy(const unsigned char* input, U32 count) noexcept {
+    const auto squared = [](unsigned char x) -> U32 {
+        const int centered = int(x) - 128;
+        return static_cast<U32>(centered * centered);
+    };
+    U32 a = 0, b = 0, c = 0, d = 0;
+    while (count >= 4) {
+        a += squared(input[0]);
+        b += squared(input[1]);
+        c += squared(input[2]);
+        d += squared(input[3]);
+        input += 4;
+        count -= 4;
+    }
+    for (U32 i = 0; i < count; ++i) a += squared(input[i]);
+    return (a + b) + (c + d);
 }

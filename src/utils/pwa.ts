@@ -1,4 +1,3 @@
-const ROBOVOICE_CACHE_PREFIX = 'robovoice-';
 const DEVELOPMENT_RESET_KEY = 'robovoice_dev_runtime_reset';
 
 // O rascunho é da aba, inclusive quando o Estúdio está desmontado.
@@ -13,12 +12,16 @@ export async function clearRobovoiceRuntime(options: {
   unregisterServiceWorker?: boolean;
 } = {}): Promise<void> {
   if (typeof window === 'undefined') return;
+  const scope = new URL('./', window.location.href).href;
 
   if ('caches' in window) {
     const cacheNames = await caches.keys().catch(() => []);
-    await Promise.all(cacheNames
-      .filter((cacheName) => cacheName.startsWith(ROBOVOICE_CACHE_PREFIX))
-      .map((cacheName) => caches.delete(cacheName).catch(() => false)));
+    await Promise.all(cacheNames.map(async cacheName => {
+      const local = cacheName.startsWith(`robovoice-runtime:${scope}:`);
+      if (!local && !(cacheName.startsWith('robovoice-runtime-')
+        && await caches.match(scope, { cacheName }).catch(() => undefined))) return;
+      await caches.delete(cacheName).catch(() => false);
+    }));
   }
 
   if (options.unregisterServiceWorker && 'serviceWorker' in navigator) {
@@ -29,7 +32,7 @@ export async function clearRobovoiceRuntime(options: {
           || registration.waiting?.scriptURL
           || registration.installing?.scriptURL
           || '';
-        return scriptUrl.includes('/sw.js');
+        return registration.scope === scope && scriptUrl.split('?')[0] === new URL('sw.js', scope).href;
       })
       .map((registration) => registration.unregister().catch(() => false)));
   }
@@ -38,7 +41,7 @@ export async function clearRobovoiceRuntime(options: {
 async function disableDevelopmentPwa(): Promise<void> {
   const hadController = Boolean(navigator.serviceWorker?.controller);
   await clearRobovoiceRuntime({ unregisterServiceWorker: true });
-  if (!hadController) return;
+  if (!hadController || hasScriptDraft()) return;
 
   try {
     const revision = `${__ROBOVOICE_VERSION__}-${__ROBOVOICE_BUILD_TIME__}`;
@@ -74,8 +77,10 @@ export function registerRobovoicePwa(): void {
     const revision = encodeURIComponent(`${__ROBOVOICE_VERSION__}-${__ROBOVOICE_BUILD_TIME__}`);
     void navigator.serviceWorker.register(`./sw.js?revision=${revision}`, { scope: './' })
       .then((registration) => {
-        void registration.update();
-        window.addEventListener('online', () => void registration.update());
+        const update = () => void registration.update()
+          .catch(error => console.warn('Atualização offline adiada.', error));
+        // register() já verifica a revisão. Uma segunda busca imediata só repete o trabalho.
+        window.addEventListener('online', update);
       })
       .catch((error) => console.warn('Não foi possível ativar o modo instalável.', error));
   }, { once: true });

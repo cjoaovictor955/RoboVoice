@@ -4,7 +4,10 @@
  * Modified for RoboVoice Studio 4.0.0.
  */
 
-import { type ComponentType, lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import './index.css';
+import { createRoot } from 'react-dom/client';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
+import { StrictMode, type ComponentType, lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import {
   AvatarProfile,
   AudioFilterType,
@@ -16,10 +19,10 @@ import {
   AppTab,
 } from './types';
 import { AUDIO_FILTER_OPTIONS, EYE_STYLE_OPTIONS, MOUTH_STYLE_OPTIONS, PRESET_AVATARS, SAMPLE_TEXTS } from './utils/presets';
-import { VISEME_TARGETS, advanceVisemes } from './utils/phonemeEngine';
+import { VISEME_TARGETS, createVisemeAnimator } from './utils/phonemeEngine';
 import { InterruptedVoiceError, playSpeechAudio, playSystemVoice } from './utils/speechPlayback';
 import { markScriptEdited } from './utils/pwa';
-import { prepareAudioCore } from './utils/browserAudioCore';
+import { loadBrowserAudioCore, prepareAudioCore } from './utils/browserAudioCore';
 import { playRobotBeep } from './utils/robotBeep';
 import { getGroqVoicesForModel } from './utils/groqConfig';
 import { AZURE_DEFAULT_REGION, AZURE_DEFAULT_VOICE } from './utils/azureSpeech';
@@ -67,7 +70,7 @@ import { ConversationFace } from './components/ConversationFace';
 import { Economy, POWER_KEY, economyEnabled, loadPower, type PowerChoice } from './utils/economy';
 import { DeviceModeBanner } from './components/DeviceModeBanner';
 import { Navbar } from './components/Navbar';
-import { isDesktopApp, isGitHubPages, isPortableFileRuntime } from './utils/runtimeMode';
+import { isGitHubPages, isPortableFileRuntime } from './utils/runtimeMode';
 import type { ConversationStage } from './components/VoiceChat';
 
 const AudioExportModal = lazy(() =>
@@ -317,7 +320,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const activeProfile = profiles.find(profile => profile.id === activeProfileId) || profiles[0] || PRESET_AVATARS[0];
 
   // Tab navigation: studio | chat | profiles | history | lab
-  useEffect(prepareAudioCore, []);
   const [presentRobot, setPresentRobot] = useState(presentation);
   const [activeTab, setActiveTab] = useState<AppTab>(() => presentRobot || (tabletChat && !earlyWriting()) ? 'chat' : 'studio');
   useEffect(() => {
@@ -333,6 +335,16 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const [power, setPower] = useState(loadPower);
   const [autoEconomy] = useState(() => typeof window !== 'undefined' && economyEnabled('auto', navigator, window.innerWidth));
   const economy = power === 'auto' ? autoEconomy : power === 'on';
+  useEffect(() => {
+    if (!economy || activeTab !== 'studio') return prepareAudioCore();
+    // O editor simples funciona sem carregar o WASM. Aguarde uma pausa
+    // antes de preparar a voz, sem interceptar a digitação nem o teclado IME.
+    let cancel: ReturnType<typeof prepareAudioCore>;
+    const timer = window.setTimeout(() => {
+      if (document.activeElement?.id !== 'speech-input' && !earlyWriting()) cancel = prepareAudioCore();
+    }, 1800);
+    return () => { window.clearTimeout(timer); cancel?.(); };
+  }, [economy, activeTab]);
   // Apply the low-cost styles before the first layout on a tablet.
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -473,8 +485,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   // Real-Time Lip-Sync & Viseme State
   const [activeViseme, setActiveViseme] = useState<VisemeType>('REST');
   const [currentMorph, setCurrentMorph] = useState<VisemeMorphTarget>(VISEME_TARGETS.REST);
-  const currentMorphRef = useRef<VisemeMorphTarget>(VISEME_TARGETS.REST);
-  const targetMorphRef = useRef<VisemeMorphTarget>(VISEME_TARGETS.REST);
+  const animatorRef = useRef<ReturnType<typeof createVisemeAnimator> | null>(null);
   const lastVisualFrameAtRef = useRef(0);
   const lastVisualVisemeRef = useRef<VisemeType>('REST');
 
@@ -741,41 +752,18 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     };
   }, []);
 
-  // Smooth Viseme Interpolation Loop (Spring/Damped LERP on requestAnimationFrame)
   useEffect(() => {
-    let animFrameId: number;
-    let lastFrameAt = 0;
-    let lastCommittedAt = 0;
-    targetMorphRef.current = VISEME_TARGETS[activeViseme] || VISEME_TARGETS.REST;
-
-    if (currentMorphRef.current === targetMorphRef.current) return;
-    const animateMorph = (frameAt: number) => {
-      const from = currentMorphRef.current;
-      const to = targetMorphRef.current;
-
-      const baseLerpSpeed = isSpeaking ? 0.28 : 0.18;
-      const deltaMs = lastFrameAt === 0 ? 16.67 : Math.min(50, frameAt - lastFrameAt);
-      const lerpSpeed = 1 - Math.pow(1 - baseLerpSpeed, deltaMs / 16.67);
-      const { morph: nextMorph, remainingDifference } = advanceVisemes(from, to, lerpSpeed);
-
-      lastFrameAt = frameAt;
-      if (remainingDifference < 0.002) {
-        currentMorphRef.current = to;
-        setCurrentMorph(to);
-        return;
-      }
-
-      currentMorphRef.current = nextMorph;
-      if (frameAt - lastCommittedAt >= (economy ? 50 : 32)) {
-        lastCommittedAt = frameAt;
-        setCurrentMorph(nextMorph);
-      }
-
-      animFrameId = requestAnimationFrame(animateMorph);
-    };
-
-    animFrameId = requestAnimationFrame(animateMorph);
-    return () => cancelAnimationFrame(animFrameId);
+    const animator = animatorRef.current ??= createVisemeAnimator();
+    const target = VISEME_TARGETS[activeViseme] || VISEME_TARGETS.REST;
+    if (!animator.aim(target, isSpeaking, economy)) return;
+    let frame: number;
+    function animate(now: number) {
+      const pose = animator.frame(now);
+      if (pose) setCurrentMorph(pose);
+      if (pose !== target) frame = requestAnimationFrame(animate);
+    }
+    frame = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(frame);
   }, [activeViseme, isSpeaking, economy]);
 
   const studioFrame = useCallback((level: number, pose: VisemeType) => {
@@ -818,6 +806,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     if (!text) return;
     // O desbloqueio deve começar no mesmo gesto, antes de qualquer await.
     void audioPlayer.unlock();
+    void loadBrowserAudioCore();
     try {
       window.speechSynthesis?.resume();
     } catch {
@@ -995,7 +984,17 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     input.focus({ preventScroll: true });
     input.scrollIntoView({ behavior: 'instant', block: 'center' });
   }, []);
+  const pendingMessage = useRef(false);
+  const messageField = useRef<HTMLInputElement | null>(null);
+  const attachMessage = useCallback((input: HTMLInputElement | null) => {
+    messageField.current = input;
+    if (!input || !pendingMessage.current) return;
+    pendingMessage.current = false;
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ behavior: 'instant', block: 'center' });
+  }, []);
   const handleTabChange = useCallback((nextTab: AppTab) => {
+    pendingMessage.current = false;
     if (nextTab !== 'studio') pendingKeyField.current = null;
     if (nextTab !== activeTab) {
       handleStop();
@@ -1009,7 +1008,12 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     setActiveTab(nextTab);
   }, [activeTab, handleStop, resetConversationVisuals]);
 
-  const openConversation = useCallback(() => handleTabChange('chat'), [handleTabChange]);
+  const openConversation = useCallback(() => {
+    handleTabChange('chat');
+    // Ao mudar de aba, o campo só chega após o módulo de conversa.
+    pendingMessage.current = true;
+    attachMessage(messageField.current);
+  }, [handleTabChange, attachMessage]);
   const startPresentation = useCallback(() => {
     handleTabChange('chat');
     setPresentRobot(true);
@@ -1025,7 +1029,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   }, [resetConversationVisuals]);
 
   const portableFile = isPortableFileRuntime();
-  const publishedZipHref = portableFile || isGitHubPages() || isDesktopApp()
+  const publishedZipHref = portableFile || isGitHubPages()
     ? RELEASE_FILES + 'RoboVoice-fontes.zip'
     : hosted ? PROJECT_DOWNLOAD_PATH : null;
   const saveZipLocally = !publishedZipHref && canSaveProjectToLocalDownloads(window.location);
@@ -1279,6 +1283,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
           <div className={inStudio ? 'rv-studio-layout' : 'rv-chat-layout'}>
             <ConversationFace
               {...conversationFace}
+              deferDrawing={inStudio && economy}
               spokenText={inStudio ? (isSpeaking ? studioUtterance : '') : conversationUtterance}
               stage={inStudio ? studioStage : conversationStage}
               presenting={presentRobot}
@@ -1344,6 +1349,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             ) : (
               <Suspense key="chat" fallback={<div role="status" className="py-16 text-center text-sm text-slate-400">Carregando conversa por voz…</div>}>
                 <VoiceChat
+                  onMessageField={attachMessage}
                   presenting={presentRobot}
                   availableVoices={availableVoices}
                   fullscreenVoiceTarget={fullscreenVoiceTarget}
@@ -1490,5 +1496,13 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       )}
     </div>
     </Economy.Provider>
+  );
+}
+
+export function mountRoboVoice(element: HTMLElement) {
+  createRoot(element).render(
+    <StrictMode>
+      <AppErrorBoundary><App /></AppErrorBoundary>
+    </StrictMode>,
   );
 }

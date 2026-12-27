@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { AudioCore } from '../src/utils/audioCore';
 import { avatarFrame } from '../src/utils/avatarCore';
-import { advanceVisemes, VISEME_TARGETS } from '../src/utils/phonemeEngine';
+import { advanceVisemes, createVisemeAnimator, VISEME_TARGETS } from '../src/utils/phonemeEngine';
 import { PRESET_AVATARS } from '../src/utils/presets';
 import type { VisemeType } from '../src/types';
 
@@ -56,5 +56,43 @@ test('rejeita quadros truncados, estilos inválidos e números não finitos', ()
   for (const style of [-1, 1.5, 5, NaN, Infinity]) {
     frame[11] = style;
     assert.equal(engine.runKernel('avatar', frame), false);
+  }
+});
+
+test('a prévia reutiliza a pose entre quadros, sem modificar a última imagem publicada', () => {
+  for (const engine of [core, null]) {
+    const animator = createVisemeAnimator();
+    let from = VISEME_TARGETS.REST;
+    assert.equal(animator.aim(from, false, true), false);
+    for (const [to, speaking, economy] of [
+      [VISEME_TARGETS.AA, true, false], [VISEME_TARGETS.MBP, false, true], [VISEME_TARGETS.REST, false, false],
+    ] as const) {
+      assert.equal(animator.aim(to, speaking, economy), true);
+      let last = 0;
+      let committed = 0;
+      const timestamps = to === VISEME_TARGETS.AA ? [2, 9, 20, 40, 56] : Array.from({ length: 90 }, (_, i) => 120 + i * 14);
+      const saved = [];
+      for (const now of timestamps) {
+        const delta = last ? Math.min(50, now - last) : 16.67;
+        const result = advanceVisemes(from, to, 1 - Math.pow(1 - (speaking ? 0.28 : 0.18), delta / 16.67), null);
+        const actual = animator.frame(now, engine);
+        last = now;
+        if (result.remainingDifference < 0.002) {
+          assert.equal(actual, to);
+          from = to;
+          break;
+        }
+        from = result.morph;
+        const draw = now - committed >= (economy ? 50 : 32);
+        assert.deepEqual(actual, draw ? from : null);
+        if (actual) {
+          saved.push({ actual, expected: { ...actual } });
+          committed = now;
+          core.rms(new Uint8Array(700_000));
+        }
+      }
+      for (const { actual, expected } of saved) assert.deepEqual(actual, expected);
+    }
+    assert.equal(animator.aim(VISEME_TARGETS.REST, false, true), false);
   }
 });

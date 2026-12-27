@@ -189,3 +189,16 @@ test('recua para GPT-OSS 20B quando um modelo alternativo deixa de estar dispon�
     globalThis.fetch = originalFetch;
   }
 });
+
+test('mantém os erros de voz no transporte comum, sem devolver dados do provedor', async (t) => {
+  const params = { apiKey: 'teste', messages: [{ role: 'user' as const, content: 'Olá' }] };
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: 'segredo' }, { status: 422 }));
+  await assert.rejects(generateGroqVoiceReply(params), {
+    status: 422, code: 'groq_chat_error', message: 'O Groq recusou os dados enviados para resposta.',
+  });
+  request.mock.mockImplementation(async () => { throw new DOMException('timeout', 'AbortError'); });
+  await assert.rejects(generateGroqVoiceReply(params), { status: 504, code: 'groq_voice_chat_timeout' });
+  request.mock.mockImplementation(async () => { throw new TypeError('offline'); });
+  await assert.rejects(generateGroqVoiceReply(params), { status: 502, code: 'groq_voice_chat_unreachable' });
+});

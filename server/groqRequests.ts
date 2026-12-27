@@ -2,6 +2,7 @@ import { getGroqModelTermsUrl } from '../src/utils/groqConfig';
 
 export const GROQ_API_BASE_URL = 'https://api.groq.com/openai/v1';
 const GROQ_REQUEST_TIMEOUT_MS = 45_000;
+const GROQ_VOICE_CHAT_TIMEOUT_MS = 60_000;
 
 export class GroqUpstreamError extends Error {
   constructor(
@@ -20,21 +21,24 @@ export async function requestWithTimeout<T>(
   url: string,
   init: RequestInit,
   consume: (response: Response) => Promise<T>,
+  voice?: 'transcrição' | 'resposta',
 ): Promise<T> {
   const controller = new AbortController();
   const callerSignal = init.signal;
   const abortFromCaller = () => controller.abort(callerSignal?.reason);
   if (callerSignal?.aborted) abortFromCaller();
   else callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  const timeout = setTimeout(() => controller.abort(), GROQ_REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), voice ? GROQ_VOICE_CHAT_TIMEOUT_MS : GROQ_REQUEST_TIMEOUT_MS);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     return await consume(response);
   } catch (error) {
     if (error instanceof GroqUpstreamError) throw error;
     if (error instanceof Error && error.name === 'AbortError') {
+      if (voice) throw new GroqUpstreamError(`O Groq demorou demais para concluir a ${voice}.`, 504, 'groq_voice_chat_timeout');
       throw new GroqUpstreamError('O Groq demorou demais para responder. Tente novamente.', 504, 'groq_timeout');
     }
+    if (voice) throw new GroqUpstreamError(`Não foi possível conectar ao serviço de ${voice} do Groq.`, 502, 'groq_voice_chat_unreachable');
     throw new GroqUpstreamError('Não foi possível conectar ao Groq. Verifique sua conexão e tente novamente.', 502, 'groq_unreachable');
   } finally {
     clearTimeout(timeout);

@@ -556,21 +556,6 @@ Bytes capture(int options, const float* filters) {
     if (maxAmplitude < 8) throw Failure{L"Recebi silêncio. Confira o microfone e os filtros."};
     return pcm;
 }
-Bytes wave(std::span<const uint8_t> pcm, DWORD rate) {
-    Bytes file(44 + pcm.size());
-    auto dword = [&](size_t i, DWORD n) { memcpy(file.data() + i, &n, sizeof(n)); };
-    static_assert(sizeof(WAVEFORMATEX) >= 16);
-    memcpy(file.data(), "RIFF", 4);
-    dword(4, static_cast<DWORD>(file.size() - 8));
-    memcpy(file.data() + 8, "WAVEfmt ", 8);
-    dword(16, 16);
-    const auto type = format(rate);
-    memcpy(file.data() + 20, &type, 16);
-    memcpy(file.data() + 36, "data", 4);
-    dword(40, static_cast<DWORD>(pcm.size()));
-    memcpy(file.data() + 44, pcm.data(), pcm.size());
-    return file;
-}
 void play(std::span<const uint8_t> pcm) {
     auto data = memory(pcm);
     auto stream = speechStream(data.Get(), 48000);
@@ -584,12 +569,35 @@ struct Reply {
     void* bytes;
     size_t size;
     wchar_t message[256];
-    int copy(const void* src, size_t n) {
-        if (!n) return 0;
+    // The ABI returns a single CoTaskMem allocation, released by Rust's Reply.
+    uint8_t* allocate(size_t n) {
+        if (n > maxBytes) throw Failure{L"Resposta de voz acima de 128 MiB."};
         bytes = CoTaskMemAlloc(n);
         if (!bytes) throw Failure{L"Memória insuficiente para o áudio."};
-        memcpy(bytes, src, n);
         size = n;
+        return static_cast<uint8_t*>(bytes);
+    }
+    int copy(const void* src, size_t n) {
+        if (n) memcpy(allocate(n), src, n);
+        return 0;
+    }
+    int wave(std::span<const uint8_t> pcm, DWORD rate) {
+        constexpr size_t header = 44;
+        if (pcm.empty() || pcm.size() % 2 || pcm.size() > maxBytes - header)
+            throw Failure{L"Comprimento de áudio inválido."};
+        // Write the PCM directly after the header, without a temporary WAV vector.
+        const auto type = format(rate);
+        static_assert(sizeof(WAVEFORMATEX) >= 16);
+        auto* file = allocate(header + pcm.size());
+        auto dword = [&](size_t pos, DWORD n) { memcpy(file + pos, &n, sizeof(n)); };
+        memcpy(file, "RIFF", 4);
+        dword(4, static_cast<DWORD>(size - 8));
+        memcpy(file + 8, "WAVEfmt ", 8);
+        dword(16, 16);
+        memcpy(file + 20, &type, 16);
+        memcpy(file + 36, "data", 4);
+        dword(40, static_cast<DWORD>(pcm.size()));
+        memcpy(file + header, pcm.data(), pcm.size());
         return 0;
     }
     int send(const Bytes& bytesIn) { return copy(bytesIn.data(), bytesIn.size()); }
@@ -640,14 +648,14 @@ extern "C" int rv_voice_job(int job, const wchar_t* text, const wchar_t* voice, 
                 if (direct) return 0;
                 applyEffect(pcm, effect);
                 if (job == 1) { play(pcm); return 0; }
-                if (job == 2) return result->send(wave(pcm, 48000));
+                if (job == 2) return result->wave(pcm, 48000);
                 return result->send(Media{}.encode(pcm));
             }
             case 4: case 5: {
                 Recognition engine{};
                 if (job == 4) engine = recognizer();
                 auto pcm = capture(options, filters);
-                if (job == 5) return result->send(wave(pcm, micRate));
+                if (job == 5) return result->wave(pcm, micRate);
                 ensureActive(true);
                 pcm.resize(pcm.size() + micRate * 2, 0); // finish the last phrase after a manual stop
                 return result->send(transcribe(engine, pcm));
@@ -675,7 +683,7 @@ extern "C" int rv_voice_job(int job, const wchar_t* text, const wchar_t* voice, 
                     }
                 }
                 if (job == 7) return result->send(pcm);
-                if (job == 11) return result->send(wave(pcm, 48000));
+                if (job == 11) return result->wave(pcm, 48000);
                 if (job == 12) return result->send(Media{}.encode(pcm));
                 play(pcm);
                 return 0;

@@ -93,6 +93,26 @@ fn malformed_frame_fails_without_binary_output() {
 }
 
 #[test]
+fn metrics_matches_analyze_without_returning_audio() {
+    let mut args = ANALYZE;
+    args[0] = "metrics";
+    let pcm: Vec<_> = (0..96000_i32)
+        .flat_map(|n| (n as i16).to_le_bytes())
+        .collect();
+    for sample in [&pcm[..2], &pcm[..640], &pcm[..]] {
+        let full = request(&ANALYZE, sample);
+        let readings = request(&args, sample);
+        assert!(full.status.success() && readings.status.success());
+        assert_eq!(full.stdout.len(), 48 + sample.len());
+        assert_eq!(readings.stdout, &full.stdout[..48]);
+    }
+    for invalid in [&[][..], &pcm[..3]] {
+        let err = request(&args, invalid);
+        assert!(!err.status.success() && err.stdout.is_empty());
+    }
+}
+
+#[test]
 fn benchmark_response_has_four_little_endian_floats() {
     let out = request(&["bench", "48000", "3"], &[]);
     assert!(out.status.success());

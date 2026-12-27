@@ -39,6 +39,39 @@ RV_JNI(localIntent)(JNIEnv* env, jclass, jbyteArray text) {
     return result;
 }
 
+extern "C" jint rv_envelope(jint*, const unsigned char*, jint, jint, jint*) noexcept;
+
+RV_JNI(envelope)(JNIEnv* env, jclass, jbyteArray pcm, jint offset, jint bytes,
+                 jintArray state, jintArray page, jint index) {
+    if (!pcm || !state || !page || offset < 0 || bytes <= 0 || index < 0 || index >= 300
+        || offset > env->GetArrayLength(pcm) - bytes || env->GetArrayLength(state) != 5
+        || env->GetArrayLength(page) != 100) return -1;
+    jint s[5];
+    env->GetIntArrayRegion(state, 0, 5, s);
+    if (env->ExceptionCheck() || s[0] < 400 || s[0] > 153600 || s[1] < 0 || s[1] >= s[0]
+        || bytes > (300 - index) * s[0] - s[1]) return -1;
+    constexpr jint block = 2048;
+    jbyte buffer[block];
+    jint slot = index;
+    while (bytes > 0) {
+        const jint n = bytes < block ? bytes : block;
+        env->GetByteArrayRegion(pcm, offset, n, buffer);
+        if (env->ExceptionCheck()) return -1;
+        jint packed[3] = {};
+        const jint done = rv_envelope(s, reinterpret_cast<const unsigned char*>(buffer), n, slot, packed);
+        if (done < 0 || done > 6 || slot + done > 300) return -1;
+        if (done) {
+            env->SetIntArrayRegion(page, slot / 3, (slot % 3 + done + 2) / 3, packed);
+            if (env->ExceptionCheck()) return -1;
+            slot += done;
+        }
+        bytes -= n;
+        offset += n;
+    }
+    env->SetIntArrayRegion(state, 0, 5, s);
+    return env->ExceptionCheck() ? -1 : slot - index;
+}
+
 // Per-mille envelope. Used only when the speech engine provides no PCM.
 // Bounded integer math keeps this independent of libm on old ARM tablets.
 static constexpr jint pulse(jint phase, jint half) noexcept {

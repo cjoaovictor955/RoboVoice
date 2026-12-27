@@ -2,6 +2,7 @@
 
 #[path = "../../audio-core/src/intent.rs"]
 mod intent;
+mod envelope;
 
 /// Android uses the first byte of the shared classifier's result.
 ///
