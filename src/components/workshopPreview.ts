@@ -101,7 +101,7 @@ function surface(parent: HTMLElement, width: number, height: number, className: 
 export function dialPreview(
   box: HTMLElement,
   slider: HTMLInputElement,
-  number: HTMLInputElement,
+  number: HTMLElement,
   min: number,
   max: number,
 ) {
@@ -110,7 +110,7 @@ export function dialPreview(
   const cx = number.offsetLeft + number.offsetWidth / 2;
   const cy = number.offsetTop + number.offsetHeight / 2;
   const y = slider.offsetTop + slider.offsetHeight / 2;
-  const params = { w, h, cx, cy, y, min, max };
+  const params = { w, h, cx, cy, y, min, max, percentage: number.tagName === 'SPAN' };
   const remote = offload(box, w, h, 'rv-live-dial', params, () => {
     delete box.dataset.live;
   });

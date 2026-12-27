@@ -1,0 +1,318 @@
+{
+  "azure": [
+    {
+      "id": "pt-BR-FranciscaNeural",
+      "name": "Francisca",
+      "gender": "female",
+      "description": "Voz neural brasileira; estilo calmo disponível"
+    },
+    {
+      "id": "pt-BR-BrendaNeural",
+      "name": "Brenda",
+      "gender": "female",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-ElzaNeural",
+      "name": "Elza",
+      "gender": "female",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-GiovannaNeural",
+      "name": "Giovanna",
+      "gender": "female",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-LeilaNeural",
+      "name": "Leila",
+      "gender": "female",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-LeticiaNeural",
+      "name": "Leticia",
+      "gender": "female",
+      "description": "Voz infantil brasileira"
+    },
+    {
+      "id": "pt-BR-ManuelaNeural",
+      "name": "Manuela",
+      "gender": "female",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-ThalitaNeural",
+      "name": "Thalita",
+      "gender": "female",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-YaraNeural",
+      "name": "Yara",
+      "gender": "female",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-AntonioNeural",
+      "name": "Antonio",
+      "gender": "male",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-DonatoNeural",
+      "name": "Donato",
+      "gender": "male",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-FabioNeural",
+      "name": "Fabio",
+      "gender": "male",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-HumbertoNeural",
+      "name": "Humberto",
+      "gender": "male",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-JulioNeural",
+      "name": "Julio",
+      "gender": "male",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-NicolauNeural",
+      "name": "Nicolau",
+      "gender": "male",
+      "description": "Voz neural brasileira"
+    },
+    {
+      "id": "pt-BR-ValerioNeural",
+      "name": "Valerio",
+      "gender": "male",
+      "description": "Voz neural brasileira"
+    }
+  ],
+  "openai": [
+    {
+      "id": "alloy",
+      "name": "Alloy",
+      "gender": "female",
+      "desc": "Voz neutra, equilibrada e natural em PT-BR"
+    },
+    {
+      "id": "nova",
+      "name": "Nova",
+      "gender": "female",
+      "desc": "Feminina calorosa, expressiva e vibrante em PT-BR"
+    },
+    {
+      "id": "shimmer",
+      "name": "Shimmer",
+      "gender": "female",
+      "desc": "Feminina suave, límpida e calma"
+    },
+    {
+      "id": "echo",
+      "name": "Echo",
+      "gender": "male",
+      "desc": "Masculino suave, acolhedor e claro em PT-BR"
+    },
+    {
+      "id": "onyx",
+      "name": "Onyx",
+      "gender": "male",
+      "desc": "Masculino profundo, autoritário e grave"
+    },
+    {
+      "id": "fable",
+      "name": "Fable",
+      "gender": "male",
+      "desc": "Masculino expressivo, ótimo para histórias e robôs"
+    }
+  ],
+  "elevenlabs": [
+    {
+      "id": "21m00Tcm4TlvDq8ikWAM",
+      "name": "Rachel",
+      "gender": "female",
+      "desc": "Calma e natural em PT-BR"
+    },
+    {
+      "id": "pNInz6obpgDQGcFmaJgB",
+      "name": "Adam",
+      "gender": "male",
+      "desc": "Grave, narração ultra realista em PT-BR"
+    },
+    {
+      "id": "ErXwobaYiN019PkySvjV",
+      "name": "Antoni",
+      "gender": "male",
+      "desc": "Jovem, versátil e conversacional"
+    },
+    {
+      "id": "TxGEqnHWrfWFTfGW9XjX",
+      "name": "Josh",
+      "gender": "male",
+      "desc": "Profundo e enérgico"
+    },
+    {
+      "id": "EXAVITQu4vr4xnSDxMaL",
+      "name": "Bella",
+      "gender": "female",
+      "desc": "Expressiva e calorosa em PT-BR"
+    }
+  ],
+  "elevenModels": [
+    {
+      "id": "eleven_flash_v2_5",
+      "name": "Flash v2.5",
+      "description": "Baixa latência e suporte multilíngue",
+      "recommendedFor": "Conversa em tempo real"
+    },
+    {
+      "id": "eleven_multilingual_v2",
+      "name": "Multilingual v2",
+      "description": "Maior estabilidade e expressão em textos longos",
+      "recommendedFor": "Narração em português"
+    },
+    {
+      "id": "eleven_v3",
+      "name": "Eleven v3",
+      "description": "Modelo mais expressivo, com interpretação emocional",
+      "recommendedFor": "Personagens e conteúdo criativo"
+    }
+  ],
+  "groq": {
+    "canopylabs/orpheus-v1-english": [
+      {
+        "id": "autumn",
+        "name": "Autumn",
+        "gender": "female",
+        "desc": "Expressiva, clara e dinâmica",
+        "lang": "Inglês",
+        "recommendedFor": "Narração e diálogos vívidos"
+      },
+      {
+        "id": "diana",
+        "name": "Diana",
+        "gender": "female",
+        "desc": "Profissional, nítida e articulada",
+        "lang": "Inglês",
+        "recommendedFor": "Avisos e tutoriais"
+      },
+      {
+        "id": "hannah",
+        "name": "Hannah",
+        "gender": "female",
+        "desc": "Calorosa, suave e amigável",
+        "lang": "Inglês",
+        "recommendedFor": "Assistente pessoal"
+      },
+      {
+        "id": "austin",
+        "name": "Austin",
+        "gender": "male",
+        "desc": "Enérgico, confiante e jovem",
+        "lang": "Inglês",
+        "recommendedFor": "Apresentações e personagens ativos"
+      },
+      {
+        "id": "daniel",
+        "name": "Daniel",
+        "gender": "male",
+        "desc": "Equilibrado, firme e confiável",
+        "lang": "Inglês",
+        "recommendedFor": "Leitura técnica"
+      },
+      {
+        "id": "troy",
+        "name": "Troy",
+        "gender": "male",
+        "desc": "Grave, robusto e cinematográfico",
+        "lang": "Inglês",
+        "recommendedFor": "Narração profunda"
+      }
+    ],
+    "canopylabs/orpheus-arabic-saudi": [
+      {
+        "id": "abdullah",
+        "name": "Abdullah",
+        "gender": "male",
+        "desc": "Natural e articulada no dialeto saudita",
+        "lang": "Árabe saudita"
+      },
+      {
+        "id": "fahad",
+        "name": "Fahad",
+        "gender": "male",
+        "desc": "Firme e clara no dialeto saudita",
+        "lang": "Árabe saudita"
+      },
+      {
+        "id": "sultan",
+        "name": "Sultan",
+        "gender": "male",
+        "desc": "Marcante e expressiva no dialeto saudita",
+        "lang": "Árabe saudita"
+      },
+      {
+        "id": "lulwa",
+        "name": "Lulwa",
+        "gender": "female",
+        "desc": "Suave e natural no dialeto saudita",
+        "lang": "Árabe saudita"
+      },
+      {
+        "id": "noura",
+        "name": "Noura",
+        "gender": "female",
+        "desc": "Clara e acolhedora no dialeto saudita",
+        "lang": "Árabe saudita"
+      },
+      {
+        "id": "aisha",
+        "name": "Aisha",
+        "gender": "female",
+        "desc": "Expressiva e natural no dialeto saudita",
+        "lang": "Árabe saudita"
+      }
+    ]
+  },
+  "directions": [
+    {
+      "tag": "[cheerful]",
+      "label": "Alegre 😄",
+      "desc": "Tom animado e positivo"
+    },
+    {
+      "tag": "[whisper]",
+      "label": "Sussurro 🤫",
+      "desc": "Tom suave e confidencial"
+    },
+    {
+      "tag": "[excited]",
+      "label": "Entusiasmado ⚡",
+      "desc": "Voz rápida e enérgica"
+    },
+    {
+      "tag": "[calm]",
+      "label": "Calmo 🌿",
+      "desc": "Cadência serena e pausada"
+    },
+    {
+      "tag": "[sad]",
+      "label": "Melancólico 🥺",
+      "desc": "Tom emotivo e baixo"
+    },
+    {
+      "tag": "[curious]",
+      "label": "Curioso 🧐",
+      "desc": "Entonação questionadora"
+    }
+  ]
+}

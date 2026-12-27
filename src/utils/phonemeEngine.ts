@@ -132,15 +132,30 @@ export function interpolateVisemes(
   return blendVisemes(from, to, t * t * (3 - 2 * t));
 }
 
+const morphFields = ['openY', 'scaleX', 'roundness', 'curve', 'teeth', 'glowBoost'] as const;
+
+export function advanceVisemes(
+  from: VisemeMorphTarget, to: VisemeMorphTarget, speed: number, core: AudioCore | null = getBrowserAudioCore(),
+) {
+  // Dois vetores de seis canais e a velocidade. O último campo recebe o erro máximo.
+  const data = new Float64Array(13);
+  for (const [i, key] of morphFields.entries()) {
+    data[i] = from[key];
+    data[i + 6] = to[key];
+  }
+  data[12] = speed;
+  if (!core?.runKernel('avatar', data)) {
+    data[12] = 0;
+    for (let i = 0; i < 6; i++) {
+      data[i] += (data[i + 6] - data[i]) * speed;
+      data[12] = Math.max(data[12], Math.abs(data[i + 6] - data[i]));
+    }
+  }
+  return { morph: mouth(data[0], data[1], data[2], data[3], data[4], data[5]), remainingDifference: data[12] };
+}
+
 export function blendVisemes(from: VisemeMorphTarget, to: VisemeMorphTarget, smoothT: number): VisemeMorphTarget {
-  return {
-    openY: from.openY + (to.openY - from.openY) * smoothT,
-    scaleX: from.scaleX + (to.scaleX - from.scaleX) * smoothT,
-    roundness: from.roundness + (to.roundness - from.roundness) * smoothT,
-    curve: from.curve + (to.curve - from.curve) * smoothT,
-    teeth: from.teeth + (to.teeth - from.teeth) * smoothT,
-    glowBoost: from.glowBoost + (to.glowBoost - from.glowBoost) * smoothT,
-  };
+  return advanceVisemes(from, to, smoothT).morph;
 }
 
 function eyes(leftEyeScaleY: number, rightEyeScaleY: number, leftEyeRotation: number, rightEyeRotation: number,

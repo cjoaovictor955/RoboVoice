@@ -16,3 +16,8 @@ export function loadBrowserAudioCore(): Promise<AudioCore | null> {
 export function getBrowserAudioCore(): AudioCore | null {
   return activeCore;
 }
+
+// Animação e prévias usam o mesmo módulo antes da primeira conversa.
+if (typeof document !== 'undefined' && typeof WebAssembly !== 'undefined') {
+  window.setTimeout(() => { void loadBrowserAudioCore(); }, 0);
+}

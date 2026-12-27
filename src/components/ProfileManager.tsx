@@ -1,14 +1,9 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  AvatarProfile,
-  AudioFilterType,
-  EyeStyle,
-  Expression,
-  MouthStyle,
-} from '../types';
+import type { AvatarProfile, Expression } from '../types';
 import {
   AUDIO_FILTER_OPTIONS,
+  NEW_AVATAR,
   EYE_STYLE_OPTIONS,
   MOUTH_STYLE_OPTIONS,
 } from '../utils/presets';
@@ -64,6 +59,7 @@ const SPEECH_FIELDS = [
   { key: 'pitch', label: 'Entonação Padrão (Pitch)', min: 0.5, max: 2, suffix: '' },
   { key: 'volume', label: 'Volume Padrão', min: 0, max: 1, suffix: '%' },
 ] as const;
+const BLINK_FIELD = { key: 'blinkInterval', label: 'Intervalo de Piscada', min: 1.5, max: 8, suffix: 's' } as const;
 
 const EXPRESSION_OPTIONS: Array<{ id: Expression; label: string }> = [
   { id: 'neutral', label: 'Neutra' },
@@ -111,18 +107,6 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
       nameInputRef.current?.focus({ preventScroll: true });
     });
 
-    return () => {
-      window.cancelAnimationFrame(focusFrame);
-      unlockBodyScroll();
-      if (previouslyFocusedElement?.isConnected) {
-        previouslyFocusedElement.focus({ preventScroll: true });
-      }
-    };
-  }, [isEditorOpen]);
-
-  useEffect(() => {
-    if (!isEditorOpen) return;
-
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         event.preventDefault();
@@ -149,34 +133,20 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
     };
 
     document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      window.cancelAnimationFrame(focusFrame);
+      unlockBodyScroll();
+      if (previouslyFocusedElement?.isConnected) previouslyFocusedElement.focus({ preventScroll: true });
+    };
   }, [isEditorOpen]);
 
-  const startCreateNew = () => {
-    const newProfile: AvatarProfile = {
-      id: `custom-${Date.now()}`,
-      name: 'NOVO AVATAR',
-      tagline: 'Perfil de sintetizador personalizado',
-      eyeStyle: 'cyber_glow',
-      mouthStyle: 'cyber_viseme',
-      eyeColor: '#06b6d4',
-      mouthColor: '#22d3ee',
-      chassisColor: '#09090b',
-      accentGlow: '#0891b2',
-      bgAtmosphere: 'oled_dark',
-      lang: 'pt-BR',
-      pitch: 1.0,
-      rate: 1.0,
-      volume: 1.0,
-      audioFilter: 'natural',
-      defaultExpression: 'neutral',
-      pupilTracking: true,
-      blinkInterval: 3.5,
-    };
+  function edit(profile: AvatarProfile | typeof NEW_AVATAR) {
+    const create = !('id' in profile);
     setSaveError('');
-    setEditingProfile(newProfile);
-    setIsCreatingNew(true);
-  };
+    setEditingProfile(create ? { ...profile, id: `custom-${Date.now()}` } : { ...profile });
+    setIsCreatingNew(create);
+  }
 
   const startDuplicate = (profile: AvatarProfile) => {
     const names = new Set(profiles.map(({ name }) => name.trim().toLocaleLowerCase('pt-BR')));
@@ -187,15 +157,8 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
       name = truncateUnicode(profile.name, 32 - suffix.length) + suffix;
       number += 1;
     } while (names.has(name.toLocaleLowerCase('pt-BR')));
-    const duplicated: AvatarProfile = {
-      ...profile,
-      id: `custom-${Date.now()}`,
-      name,
-      isPreset: false,
-    };
-    setSaveError('');
-    setEditingProfile(duplicated);
-    setIsCreatingNew(true);
+    const { id: _originalId, ...copy } = profile;
+    edit({ ...copy, name, isPreset: false });
   };
 
   const handleSave = () => {
@@ -219,12 +182,59 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
     onSaveProfile({
       ...editingProfile,
       name: normalizedName,
-      tagline: truncateUnicode(normalizedTagline || 'Perfil de sintetizador personalizado', 100),
+      tagline: truncateUnicode(normalizedTagline || NEW_AVATAR.tagline, 100),
     });
     setSaveError('');
     setEditingProfile(null);
     setIsCreatingNew(false);
   };
+
+  function selectField<K extends 'eyeStyle' | 'mouthStyle' | 'audioFilter' | 'defaultExpression'>(
+    key: K, field: string, label: string,
+    options: ReadonlyArray<{ id: AvatarProfile[K]; label: string; desc?: string }>,
+    help?: string,
+  ) {
+    if (!editingProfile) return null;
+    const id = `${profileFormId}-${field}`;
+    const description = help && `${profileFormId}-${help}-help`;
+    const value = editingProfile[key];
+    return (
+      <div className="rv-profile-field">
+        <label htmlFor={id} className={help ? 'font-medium' : undefined}>{label}</label>
+        <select id={id} aria-describedby={description} value={value}
+          className={help ? 'rv-style-select' : undefined}
+          onChange={({ target }) => {
+            const choice = options.find(option => option.id === target.value);
+            if (choice) setEditingProfile({ ...editingProfile, [key]: choice.id });
+          }}>
+          {options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+        </select>
+        {description && <p id={description} className="text-xs text-slate-400">
+          {options.find(option => option.id === value)?.desc}
+        </p>}
+      </div>
+    );
+  }
+
+  function slider({ key, label, min, max, suffix }: typeof SPEECH_FIELDS[number] | typeof BLINK_FIELD) {
+    if (!editingProfile) return null;
+    const blink = key === 'blinkInterval';
+    const id = profileFormId + '-' + (blink ? 'blink' : key);
+    const value = editingProfile[key];
+    return (
+      <div key={key} className="rv-profile-field">
+        <div className="flex items-center justify-between text-xs">
+          <label htmlFor={id} className="text-slate-300">{label}</label>
+          <span className={`font-mono font-bold ${blink ? 'text-emerald-400' : 'text-cyan-400'}`}>
+            {key === 'volume' ? Math.round(value * 100) : value}{suffix}
+          </span>
+        </div>
+        <input id={id} type="range" min={min} max={max} step={blink ? 0.5 : 0.05} value={value}
+          onChange={e => setEditingProfile({ ...editingProfile, [key]: e.target.valueAsNumber })}
+          className={blink ? 'accent-emerald-400' : 'accent-cyan-400'} />
+      </div>
+    );
+  }
 
   return (
     <div className="rv-panel flex w-full min-w-0 flex-col gap-6 p-4 sm:p-7">
@@ -239,7 +249,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
           <button
             type="button"
             onClick={() => setPendingAction({ kind: 'reset' })}
-            className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/5 bg-white/5 px-3 py-2.5 text-xs font-mono uppercase tracking-wider text-slate-300 transition-all hover:bg-white/10 hover:text-white sm:flex-none"
+            className="rv-profile-reset"
             title="Restaurar avatares padrão"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -248,9 +258,9 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
           <button
             id="btn-create-avatar"
             type="button"
-            onClick={startCreateNew}
+            onClick={() => edit(NEW_AVATAR)}
             disabled={atProfileLimit}
-            className="rv-profile-create flex min-h-11 flex-[1.25] items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold sm:flex-none disabled:opacity-50"
+            className="rv-profile-create rv-profile-new"
           >
             <Plus className="w-4 h-4" />
             Novo avatar
@@ -268,9 +278,12 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {profiles.map((profile) => {
           const isActive = profile.id === activeProfileId;
-          const eyeLabel = EYE_STYLE_OPTIONS.find((option) => option.id === profile.eyeStyle)?.label || profile.eyeStyle;
-          const mouthLabel = MOUTH_STYLE_OPTIONS.find((option) => option.id === profile.mouthStyle)?.label || profile.mouthStyle;
-          const filterLabel = AUDIO_FILTER_OPTIONS.find((option) => option.id === profile.audioFilter)?.label || profile.audioFilter;
+          const specs = [
+            { Icon: Eye, id: profile.eyeStyle, options: EYE_STYLE_OPTIONS },
+            { Icon: Activity, id: profile.mouthStyle, options: MOUTH_STYLE_OPTIONS },
+            { Icon: Sliders, id: `${profile.rate}x / ${profile.pitch}p`, options: null },
+            { Icon: Sparkles, id: profile.audioFilter, options: AUDIO_FILTER_OPTIONS },
+          ];
           return (
             <div
               key={profile.id}
@@ -286,7 +299,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                 <div className="flex min-w-0 items-center gap-3">
                   {/* Miniatura do avatar com as cores reais do perfil. */}
                   <div
-                    className="relative flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border"
+                    className="rv-profile-mini"
                     style={{
                       borderColor: profile.eyeColor,
                       background: `radial-gradient(circle at 50% 38%, ${profile.eyeColor}28, ${profile.chassisColor} 66%)`,
@@ -295,8 +308,9 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                     aria-hidden="true"
                   >
                     <div className="flex items-center gap-2">
-                      <div className="h-2 w-2.5 rounded-full shadow-[0_0_8px_currentColor]" style={{ color: profile.eyeColor, backgroundColor: profile.eyeColor }} />
-                      <div className="h-2 w-2.5 rounded-full shadow-[0_0_8px_currentColor]" style={{ color: profile.eyeColor, backgroundColor: profile.eyeColor }} />
+                      {['left', 'right'].map(side => (
+                        <div key={side} className="rv-mini-eye" style={{ color: profile.eyeColor, backgroundColor: profile.eyeColor }} />
+                      ))}
                     </div>
                     <div className="h-1 w-5 rounded-full shadow-[0_0_7px_currentColor]" style={{ color: profile.mouthColor, backgroundColor: profile.mouthColor }} />
                   </div>
@@ -305,7 +319,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                     <h3 className="font-bold text-sm text-white flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="[overflow-wrap:anywhere]">{profile.name}</span>
                       {profile.isPreset && (
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-slate-400 border border-white/10 uppercase tracking-widest">
+                        <span className="rv-preset-badge">
                           Preset
                         </span>
                       )}
@@ -315,34 +329,27 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                 </div>
 
                 {isActive && (
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 uppercase tracking-widest">
+                  <span className="rv-active-badge">
                     ATIVO
                   </span>
                 )}
               </div>
 
               {/* Specs & Configuration Badges */}
-              <div className="grid grid-cols-2 gap-2 my-3 text-[11px] font-mono text-slate-400 bg-white/5 p-3 rounded-xl border border-white/5">
-                <div className="flex items-center gap-1.5">
-                  <Eye className="w-3 h-3 text-cyan-400" />
-                  <span className="truncate" title={eyeLabel}>{eyeLabel}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Activity className="w-3 h-3 text-cyan-400" />
-                  <span className="truncate" title={mouthLabel}>{mouthLabel}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Sliders className="w-3 h-3 text-cyan-400" />
-                  <span>{profile.rate}x / {profile.pitch}p</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Sparkles className="w-3 h-3 text-emerald-400" />
-                  <span className="truncate" title={filterLabel}>{filterLabel}</span>
-                </div>
+              <div className="rv-profile-specs">
+                {specs.map(({ Icon, id, options }) => {
+                  const label = options?.find(option => option.id === id)?.label || id;
+                  return (
+                    <div key={id} className="flex items-center gap-1.5">
+                      <Icon className={`w-3 h-3 ${Icon === Sparkles ? 'text-emerald-400' : 'text-cyan-400'}`} />
+                      <span className={options ? 'truncate' : undefined} title={options ? label : undefined}>{label}</span>
+                    </div>
+                  );
+                })}
               </div>
 
               {/* Action Buttons */}
-              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-3 border-t border-white/5 [&>button]:min-h-11 [&>button]:min-w-11 [&>button]:inline-flex [&>button]:items-center [&>button]:justify-center">
+              <div className="rv-profile-actions">
                 <button
                   type="button"
                   onClick={() => onSelectProfile(profile)}
@@ -358,12 +365,8 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setSaveError('');
-                    setEditingProfile({ ...profile });
-                    setIsCreatingNew(false);
-                  }}
-                  className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white cursor-pointer transition-colors"
+                  onClick={() => edit(profile)}
+                  className="rv-profile-action"
                   title="Editar Perfil"
                   aria-label={`Editar perfil ${profile.name}`}
                 >
@@ -374,7 +377,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                   type="button"
                   onClick={() => startDuplicate(profile)}
                   disabled={atProfileLimit}
-                  className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white cursor-pointer transition-colors disabled:opacity-50"
+                  className="rv-profile-action disabled:opacity-50"
                   title="Duplicar Perfil"
                   aria-label={`Duplicar perfil ${profile.name}`}
                 >
@@ -385,7 +388,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                   <button
                     type="button"
                     onClick={() => setPendingAction({ kind: 'delete', profileId: profile.id, profileName: profile.name })}
-                    className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 cursor-pointer transition-colors"
+                    className="rv-profile-delete"
                     title="Excluir Perfil"
                     aria-label={`Excluir perfil ${profile.name}`}
                   >
@@ -407,7 +410,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
             aria-modal="true"
             aria-labelledby={modalTitleId}
             aria-describedby={modalDescriptionId}
-            className="flex max-h-full w-full min-w-0 max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#0D0D10] px-4 shadow-2xl sm:px-6"
+            className="rv-profile-dialog"
           >
             {/* Modal Header */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 py-2">
@@ -424,7 +427,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                 type="button"
                 onClick={() => setEditingProfile(null)}
                 aria-label="Fechar editor de perfil"
-                className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="rv-profile-close"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -435,95 +438,38 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
               id={profileFormId}
               noValidate
               onSubmit={(event) => { event.preventDefault(); handleSave(); }}
-              className="custom-scrollbar min-h-0 space-y-4 overflow-y-auto overscroll-contain py-4 px-1 [&_fieldset]:min-w-0 [&_input]:min-w-0 [&_select]:w-full [&_select]:min-w-0 [&_select]:min-h-11 [&_input[type=text]]:min-h-11 [&_input[type=range]]:min-h-6"
+              className="rv-profile-form custom-scrollbar"
             >
-              {/* Name & Tagline */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor={`${profileFormId}-name`} className="text-xs font-medium text-slate-300">
-                    Nome do Avatar
-                  </label>
-                  <input
-                    ref={nameInputRef}
-                    id={`${profileFormId}-name`}
-                    type="text"
-                    value={editingProfile.name}
-                    onChange={(e) => {
-                      setSaveError('');
-                      setEditingProfile({ ...editingProfile, name: e.target.value });
-                    }}
-                    maxLength={32}
-                    required
-                    aria-invalid={Boolean(saveError)}
-                    aria-describedby={saveError ? `${profileFormId}-error` : undefined}
-                    className="bg-[#0A0A0B] border border-white/10 rounded-xl px-3.5 py-2 text-sm text-white focus:border-cyan-500 outline-hidden font-mono"
-                    placeholder="Ex: CYBER-X"
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor={`${profileFormId}-tagline`} className="text-xs font-medium text-slate-300">Slogan / Descrição</label>
-                  <input
-                    id={`${profileFormId}-tagline`}
-                    type="text"
-                    value={editingProfile.tagline}
-                    onChange={(e) => setEditingProfile({ ...editingProfile, tagline: e.target.value })}
-                    maxLength={100}
-                    className="bg-[#0A0A0B] border border-white/10 rounded-xl px-3.5 py-2 text-sm text-white focus:border-cyan-500 outline-hidden"
-                    placeholder="Ex: IA Tática Neural"
-                  />
-                </div>
+              <div className="rv-profile-pair">
+                {(['name', 'tagline'] as const).map(key => {
+                  const name = key === 'name';
+                  const id = `${profileFormId}-${key}`;
+                  return (
+                    <div key={key} className="rv-profile-field">
+                      <label htmlFor={id} className="font-medium">{name ? 'Nome do Avatar' : 'Slogan / Descrição'}</label>
+                      <input ref={name ? nameInputRef : undefined} id={id} type="text" value={editingProfile[key]}
+                        onChange={e => {
+                          if (name) setSaveError('');
+                          setEditingProfile({ ...editingProfile, [key]: e.target.value });
+                        }}
+                        maxLength={name ? 32 : 100} required={name}
+                        aria-invalid={name ? Boolean(saveError) : undefined}
+                        aria-describedby={name && saveError ? `${profileFormId}-error` : undefined}
+                        className={name ? 'font-mono' : undefined}
+                        placeholder={name ? 'Ex: CYBER-X' : 'Ex: IA Tática Neural'} />
+                    </div>
+                  );
+                })}
               </div>
               {saveError && <p id={`${profileFormId}-error`} role="alert" className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{saveError}</p>}
 
-              {/* Eye Style & Mouth Style */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor={`${profileFormId}-eye-style`} className="text-xs font-medium text-slate-300">Estilo dos Olhos</label>
-                  <select
-                    id={`${profileFormId}-eye-style`}
-                    aria-describedby={`${profileFormId}-eye-help`}
-                    value={editingProfile.eyeStyle}
-                    onChange={(e) =>
-                      setEditingProfile({ ...editingProfile, eyeStyle: e.target.value as EyeStyle })
-                    }
-                    className="bg-[#0A0A0B] border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white focus:border-cyan-500 outline-hidden cursor-pointer"
-                  >
-                    {EYE_STYLE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id} className="bg-[#0D0D10] text-slate-300">
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <p id={`${profileFormId}-eye-help`} className="text-xs text-slate-400">
-                    {EYE_STYLE_OPTIONS.find((option) => option.id === editingProfile.eyeStyle)?.desc}
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor={`${profileFormId}-mouth-style`} className="text-xs font-medium text-slate-300">Estilo da Boca</label>
-                  <select
-                    id={`${profileFormId}-mouth-style`}
-                    aria-describedby={`${profileFormId}-mouth-help`}
-                    value={editingProfile.mouthStyle}
-                    onChange={(e) =>
-                      setEditingProfile({ ...editingProfile, mouthStyle: e.target.value as MouthStyle })
-                    }
-                    className="bg-[#0A0A0B] border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white focus:border-cyan-500 outline-hidden cursor-pointer"
-                  >
-                    {MOUTH_STYLE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id} className="bg-[#0D0D10] text-slate-300">
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <p id={`${profileFormId}-mouth-help`} className="text-xs text-slate-400">
-                    {MOUTH_STYLE_OPTIONS.find((option) => option.id === editingProfile.mouthStyle)?.desc}
-                  </p>
-                </div>
+              <div className="rv-profile-pair">
+                {selectField('eyeStyle', 'eye-style', 'Estilo dos Olhos', EYE_STYLE_OPTIONS, 'eye')}
+                {selectField('mouthStyle', 'mouth-style', 'Estilo da Boca', MOUTH_STYLE_OPTIONS, 'mouth')}
               </div>
 
               {/* Color Customizer */}
-              <div className="grid grid-cols-1 gap-4 rounded-2xl border border-white/5 bg-white/5 p-3 sm:grid-cols-3 [&_button]:size-7 [&_button[aria-pressed=true]]:ring-2 [&_button[aria-pressed=true]]:ring-white [&_button[aria-pressed=true]]:ring-offset-1 [&_button[aria-pressed=true]]:ring-offset-black [&_input]:size-8">
+              <div className="rv-profile-colors">
                 {COLOR_FIELDS.map(({ key, id, label, target, palette }) => {
                   const value = editingProfile[key];
                   const inputId = profileFormId + '-' + id + '-color';
@@ -538,14 +484,12 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                         <label htmlFor={inputId} className="text-xs font-medium text-slate-300">{label}</label>
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-mono text-slate-400">{value}</span>
-                          <input id={inputId} type="color" value={value} onChange={e => applyColor(e.target.value)}
-                            className="h-6 w-6 cursor-pointer rounded-md border-0 bg-transparent" />
+                          <input id={inputId} type="color" value={value} onChange={e => applyColor(e.target.value)} />
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {palette.map(color => (
                           <button key={color} type="button" onClick={() => applyColor(color)}
-                            className="h-6 w-6 cursor-pointer rounded-md border border-white/10 transition-transform hover:scale-110"
                             style={{ backgroundColor: color }} aria-label={'Usar ' + color + ' ' + target}
                             aria-pressed={value.toLowerCase() === color.toLowerCase()} />
                         ))}
@@ -557,69 +501,10 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
 
               {/* Speech & Audio Parameters Tuning */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-white/5 rounded-2xl border border-white/5">
-                {SPEECH_FIELDS.map(({ key, min, max, label, suffix }) => {
-                  const id = profileFormId + '-' + key;
-                  const value = editingProfile[key];
-                  return (
-                    <div key={key} className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <label htmlFor={id} className="text-slate-300">{label}</label>
-                        <span className="font-mono font-bold text-cyan-400">
-                          {key === 'volume' ? Math.round(value * 100) : value}{suffix}
-                        </span>
-                      </div>
-                      <input id={id} type="range" min={min} max={max} step={0.05} value={value}
-                        onChange={e => setEditingProfile({ ...editingProfile, [key]: e.target.valueAsNumber })}
-                        className="h-1.5 w-full cursor-pointer rounded-full bg-white/10 accent-cyan-400" />
-                    </div>
-                  );
-                })}
-
-                {/* Audio filter */}
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor={`${profileFormId}-audio-filter`} className="text-xs text-slate-300">Efeito de Áudio Padrão</label>
-                  <select
-                    id={`${profileFormId}-audio-filter`}
-                    value={editingProfile.audioFilter}
-                    onChange={(e) => setEditingProfile({ ...editingProfile, audioFilter: e.target.value as AudioFilterType })}
-                    className="cursor-pointer rounded-xl border border-white/10 bg-[#0A0A0B] px-3 py-2 text-xs text-white outline-hidden focus:border-cyan-500"
-                  >
-                    {AUDIO_FILTER_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                  </select>
-                </div>
-
-                {/* Default expression */}
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor={`${profileFormId}-expression`} className="text-xs text-slate-300">Expressão em Repouso</label>
-                  <select
-                    id={`${profileFormId}-expression`}
-                    value={editingProfile.defaultExpression}
-                    onChange={(e) => setEditingProfile({ ...editingProfile, defaultExpression: e.target.value as Expression })}
-                    className="cursor-pointer rounded-xl border border-white/10 bg-[#0A0A0B] px-3 py-2 text-xs text-white outline-hidden focus:border-cyan-500"
-                  >
-                    {EXPRESSION_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                  </select>
-                </div>
-
-                {/* Blink Interval */}
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor={`${profileFormId}-blink`} className="text-slate-300">Intervalo de Piscada</label>
-                    <span className="font-mono text-emerald-400 font-bold">{editingProfile.blinkInterval}s</span>
-                  </div>
-                  <input
-                    id={`${profileFormId}-blink`}
-                    type="range"
-                    min="1.5"
-                    max="8.0"
-                    step="0.5"
-                    value={editingProfile.blinkInterval}
-                    onChange={(e) =>
-                      setEditingProfile({ ...editingProfile, blinkInterval: parseFloat(e.target.value) })
-                    }
-                    className="w-full accent-emerald-400 bg-white/10 h-1.5 rounded-full cursor-pointer"
-                  />
-                </div>
+                {SPEECH_FIELDS.map(slider)}
+                {selectField('audioFilter', 'audio-filter', 'Efeito de Áudio Padrão', AUDIO_FILTER_OPTIONS)}
+                {selectField('defaultExpression', 'expression', 'Expressão em Repouso', EXPRESSION_OPTIONS)}
+                {slider(BLINK_FIELD)}
 
                 {/* Pupil tracking toggle */}
                 <div className="flex items-center justify-between text-xs pt-4">
@@ -649,12 +534,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                     <button
                       key={atm.id}
                       type="button"
-                      onClick={() =>
-                        setEditingProfile({
-                          ...editingProfile,
-                          bgAtmosphere: atm.id,
-                        })
-                      }
+                      onClick={() => setEditingProfile({ ...editingProfile, bgAtmosphere: atm.id })}
                       className={`p-2.5 rounded-xl border text-center font-mono cursor-pointer transition-all ${
                         editingProfile.bgAtmosphere === atm.id
                           ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
@@ -674,14 +554,14 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingProfile(null)}
-                className="min-h-11 flex-1 px-2 sm:flex-none sm:px-5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-sm font-semibold cursor-pointer border border-white/5"
+                className="rv-profile-cancel"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 form={profileFormId}
-                className="flex min-h-11 flex-[1.4] items-center justify-center gap-2 px-2 sm:flex-none sm:px-6 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black text-sm font-bold shadow-[0_0_20px_rgba(6,182,212,0.3)] cursor-pointer"
+                className="rv-profile-save"
               >
                 <Check className="w-4 h-4" />
                 Salvar Perfil

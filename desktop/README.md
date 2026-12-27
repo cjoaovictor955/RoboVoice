@@ -1,4 +1,4 @@
-# RoboVoice Studio 5.1.0-experimental.1 para Windows x64
+# RoboVoice Studio 5.1.0-experimental.2 para Windows x64
 
 Projeto do CEP Bairro da Juventude de Criciúma.
 

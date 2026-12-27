@@ -1,12 +1,21 @@
+import type React from 'react';
+import { facePartTranslate } from './faceLayout';
 import type { FaceGestureMode, FaceMotionStyle } from './faceBehavior';
 import { defaultDetails, readFaceDetails, type FaceDetails } from './faceDetails';
 
-export type ConversationBackground = 'aurora' | 'nebula' | 'sunset' | 'midnight' | 'matrix';
-export type ConversationFaceMode = 'evolved' | 'legacy';
-export type ConversationFaceShape = 'soft-square' | 'oval' | 'round' | 'wide' | 'android' | 'shield';
-export type ConversationEyeStyle = 'orb' | 'capsule' | 'minimal' | 'digital' | 'anime' | 'pixel';
-export type ConversationShellStyle = 'glass' | 'porcelain' | 'carbon' | 'hologram';
-export type ConversationGestureStyle = 'organic' | 'robotic' | 'hologram';
+const FACE_MODES = ['evolved', 'legacy'] as const;
+const BACKGROUNDS = ['aurora', 'nebula', 'sunset', 'midnight', 'matrix'] as const;
+const FACE_SHAPES = ['soft-square', 'oval', 'round', 'wide', 'android', 'shield'] as const;
+const EYE_STYLES = ['orb', 'capsule', 'minimal', 'digital', 'anime', 'pixel'] as const;
+const SHELL_STYLES = ['glass', 'porcelain', 'carbon', 'hologram'] as const;
+const GESTURE_STYLES = ['organic', 'robotic', 'hologram'] as const;
+
+export type ConversationBackground = typeof BACKGROUNDS[number];
+export type ConversationFaceMode = typeof FACE_MODES[number];
+export type ConversationFaceShape = typeof FACE_SHAPES[number];
+export type ConversationEyeStyle = typeof EYE_STYLES[number];
+export type ConversationShellStyle = typeof SHELL_STYLES[number];
+export type ConversationGestureStyle = typeof GESTURE_STYLES[number];
 export const EDITABLE_FACE_PART_IDS = ['halo', 'shoulders', 'leftEar', 'rightEar', 'leftBrow', 'rightBrow', 'leftEye', 'rightEye', 'nose', 'mouth'] as const;
 export type EditableFacePartId = typeof EDITABLE_FACE_PART_IDS[number];
 
@@ -43,6 +52,61 @@ export interface ConversationAppearance {
   showHalo: boolean;
   showShoulders: boolean;
   faceParts: EditableFaceParts;
+}
+
+export interface FaceEditor {
+  active: boolean;
+  selectedPart: EditableFacePartId | null;
+  onPointerDown: (part: EditableFacePartId, event: React.PointerEvent<HTMLElement | SVGSVGElement>) => void;
+  onScale: (part: EditableFacePartId, delta: number) => void;
+}
+
+export function partBindings(parts: EditableFaceParts, accent: string, editor?: FaceEditor, overlay = false) {
+  const active = editor?.active;
+  return (part: EditableFacePartId, paint?: React.CSSProperties) => {
+    const selected = active && editor.selectedPart === part;
+    const style: React.CSSProperties = {
+      ...paint,
+      translate: facePartTranslate(part, parts[part]),
+      scale: parts[part].scale,
+      cursor: active ? 'grab' : undefined,
+      outline: selected ? `2px solid ${accent}` : active ? '1px dashed rgba(255,255,255,.2)' : undefined,
+      outlineOffset: selected ? '6px' : '3px',
+      touchAction: active ? 'none' : undefined,
+      pointerEvents: active && overlay ? 'auto' : undefined,
+    };
+    return {
+      style,
+      onPointerDown: active ? (event: React.PointerEvent<HTMLElement | SVGSVGElement>) => editor.onPointerDown(part, event) : undefined,
+      onWheel: active ? (event: React.WheelEvent<HTMLElement | SVGSVGElement>) => {
+        event.preventDefault();
+        event.stopPropagation();
+        editor.onScale(part, event.deltaY < 0 ? .05 : -.05);
+      } : undefined,
+    };
+  };
+}
+
+function rgb(color: string): string {
+  const normalized = color.trim().replace('#', '');
+  if (!/^[\da-f]{6}$/iu.test(normalized)) return '34, 211, 238';
+  const value = Number.parseInt(normalized, 16);
+  return `${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}`;
+}
+
+export function colorWithAlpha(color: string, alpha: number): string {
+  return `rgba(${rgb(color)}, ${Math.min(1, Math.max(0, alpha))})`;
+}
+
+export function facePalette(primary: string, secondary: string): React.CSSProperties & Record<'--rv-face-a' | '--rv-face-b', string> {
+  return { '--rv-face-a': rgb(primary), '--rv-face-b': rgb(secondary) };
+}
+
+export function faceSides(accent: string, secondary: string) {
+  return [
+    { ear: 'leftEar', brow: 'leftBrow', color: accent, left: true },
+    { ear: 'rightEar', brow: 'rightBrow', color: secondary, left: false },
+  ] as const;
 }
 
 interface StorageLike {
@@ -87,14 +151,10 @@ export const DEFAULT_CONVERSATION_APPEARANCE: Readonly<ConversationAppearance> =
   faceParts: createDefaultEditableFaceParts(),
 });
 
-const FACE_MODES = new Set<ConversationFaceMode>(['evolved', 'legacy']);
-const BACKGROUNDS = new Set<ConversationBackground>(['aurora', 'nebula', 'sunset', 'midnight', 'matrix']);
-const FACE_SHAPES = new Set<ConversationFaceShape>(['soft-square', 'oval', 'round', 'wide', 'android', 'shield']);
-const EYE_STYLES = new Set<ConversationEyeStyle>(['orb', 'capsule', 'minimal', 'digital', 'anime', 'pixel']);
-const SHELL_STYLES = new Set<ConversationShellStyle>(['glass', 'porcelain', 'carbon', 'hologram']);
-const MOTION_STYLES = new Set<FaceMotionStyle>(['calm', 'natural', 'expressive']);
-const GESTURE_MODES = new Set<FaceGestureMode>(['contextual', 'off']);
-const GESTURE_STYLES = new Set<ConversationGestureStyle>(['organic', 'robotic', 'hologram']);
+function option<T extends string>(value: unknown, choices: readonly T[], fallback: T): T {
+  return choices.find(choice => choice === value) ?? fallback;
+}
+
 const HEX_COLOR = /^#[\da-f]{6}$/iu;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -155,51 +215,35 @@ export function sanitizeConversationAppearance(value: unknown): ConversationAppe
   const defaults = createDefaultConversationAppearance();
   if (!isRecord(value)) return defaults;
 
+  const flag = (field: keyof ConversationAppearance) => {
+    const saved = value[field];
+    return typeof saved === 'boolean' ? saved : defaults[field] === true;
+  };
+  const legacyMode = value.reactiveGestures === false || value.gesture === 'none' ? 'off' : defaults.gestureMode;
+  const legacyStyle = option(value.handStyle, ['robotic', 'hologram'], defaults.gestureStyle);
   return {
     details: readFaceDetails(value.details),
-    lightweight: typeof value.lightweight === 'boolean' ? value.lightweight : defaults.lightweight,
-    faceMode: typeof value.faceMode === 'string' && FACE_MODES.has(value.faceMode as ConversationFaceMode)
-      ? value.faceMode as ConversationFaceMode
-      : defaults.faceMode,
-    background: typeof value.background === 'string' && BACKGROUNDS.has(value.background as ConversationBackground)
-      ? value.background as ConversationBackground
-      : defaults.background,
-    faceShape: typeof value.faceShape === 'string' && FACE_SHAPES.has(value.faceShape as ConversationFaceShape)
-      ? value.faceShape as ConversationFaceShape
-      : defaults.faceShape,
-    eyeStyle: typeof value.eyeStyle === 'string' && EYE_STYLES.has(value.eyeStyle as ConversationEyeStyle)
-      ? value.eyeStyle as ConversationEyeStyle
-      : defaults.eyeStyle,
-    shellStyle: typeof value.shellStyle === 'string' && SHELL_STYLES.has(value.shellStyle as ConversationShellStyle)
-      ? value.shellStyle as ConversationShellStyle
-      : defaults.shellStyle,
-    motionStyle: typeof value.motionStyle === 'string' && MOTION_STYLES.has(value.motionStyle as FaceMotionStyle)
-      ? value.motionStyle as FaceMotionStyle
-      : defaults.motionStyle,
-    gestureMode: typeof value.gestureMode === 'string' && GESTURE_MODES.has(value.gestureMode as FaceGestureMode)
-      ? value.gestureMode as FaceGestureMode
-      : value.reactiveGestures === false || value.gesture === 'none'
-        ? 'off'
-        : defaults.gestureMode,
-    gestureStyle: typeof value.gestureStyle === 'string' && GESTURE_STYLES.has(value.gestureStyle as ConversationGestureStyle)
-      ? value.gestureStyle as ConversationGestureStyle
-      : value.handStyle === 'robotic' || value.handStyle === 'hologram'
-        ? value.handStyle
-        : defaults.gestureStyle,
-    useProfileColors: typeof value.useProfileColors === 'boolean'
-      ? value.useProfileColors
-      : defaults.useProfileColors,
+    lightweight: flag('lightweight'),
+    faceMode: option(value.faceMode, FACE_MODES, defaults.faceMode),
+    background: option(value.background, BACKGROUNDS, defaults.background),
+    faceShape: option(value.faceShape, FACE_SHAPES, defaults.faceShape),
+    eyeStyle: option(value.eyeStyle, EYE_STYLES, defaults.eyeStyle),
+    shellStyle: option(value.shellStyle, SHELL_STYLES, defaults.shellStyle),
+    motionStyle: option(value.motionStyle, ['calm', 'natural', 'expressive'], defaults.motionStyle),
+    gestureMode: option(value.gestureMode, ['contextual', 'off'], legacyMode),
+    gestureStyle: option(value.gestureStyle, GESTURE_STYLES, legacyStyle),
+    useProfileColors: flag('useProfileColors'),
     primaryColor: validColor(value.primaryColor, defaults.primaryColor),
     secondaryColor: validColor(value.secondaryColor, defaults.secondaryColor),
     eyeScale: clampNumber(value.eyeScale, defaults.eyeScale, 0.75, 1.3),
     mouthScale: clampNumber(value.mouthScale, defaults.mouthScale, 0.75, 1.35),
     glowIntensity: clampNumber(value.glowIntensity, defaults.glowIntensity, 0, 1.5),
     animationIntensity: clampNumber(value.animationIntensity, defaults.animationIntensity, 0, 1.5),
-    showGrid: typeof value.showGrid === 'boolean' ? value.showGrid : defaults.showGrid,
-    showRings: typeof value.showRings === 'boolean' ? value.showRings : defaults.showRings,
-    showParticles: typeof value.showParticles === 'boolean' ? value.showParticles : defaults.showParticles,
-    showHalo: typeof value.showHalo === 'boolean' ? value.showHalo : defaults.showHalo,
-    showShoulders: typeof value.showShoulders === 'boolean' ? value.showShoulders : defaults.showShoulders,
+    showGrid: flag('showGrid'),
+    showRings: flag('showRings'),
+    showParticles: flag('showParticles'),
+    showHalo: flag('showHalo'),
+    showShoulders: flag('showShoulders'),
     faceParts: sanitizeEditableFaceParts(value.faceParts, defaults.faceParts),
   };
 }

@@ -57,24 +57,35 @@ export class MicrophoneActivity {
   }
 }
 
+const VOICE_POSES: readonly VisemeType[] = ['REST', 'EE', 'OO', 'AA', 'FV', 'TH_SZ'];
+
+// The default frame returns the immediate candidate. A player passes its own
+// six slots and clock to retain the previous pose across short transients.
 export function analyseVoiceFrame(
   samples: Uint8Array,
   bins: Uint8Array,
   previousLevel: number,
   core: AudioCore | null,
+  frame = new Float64Array(6),
+  now = 90,
 ): { level: number; candidate: VisemeType } {
   const packed = core && samples.length <= 32_768 && bins.length > 0
     ? core.voiceFrame(samples, bins)
     : centeredEnergy(samples) * 4 + spectrumCode(bins);
   const rms = samples.length > 0 ? Math.sqrt(Math.floor(packed / 4) / samples.length) / 128 : 0;
-  const target = Math.min(1, rms * 3.4);
-  const smoothing = target > previousLevel ? 0.52 : 0.2;
-  const level = previousLevel + (target - previousLevel) * smoothing;
-  if (level <= 0.055) return { level, candidate: 'REST' };
-  switch (packed % 4) {
-    case 1: return { level, candidate: 'EE' };
-    case 2: return { level, candidate: 'OO' };
-    case 3: return { level, candidate: 'AA' };
-    default: return { level, candidate: level > 0.42 ? 'TH_SZ' : 'FV' };
+  frame[0] = rms;
+  frame[1] = packed % 4;
+  frame[2] = now;
+  frame[3] = previousLevel;
+  if (!core?.runKernel('voice', frame)) {
+    const target = Math.min(1, rms * 3.4);
+    const level = previousLevel + (target - previousLevel) * (target > previousLevel ? 0.52 : 0.2);
+    frame[3] = level;
+    const pose = level <= 0.055 ? 0 : frame[1] || (level > 0.42 ? 5 : 4);
+    if (pose !== frame[4] && now - frame[5] >= (pose === 0 ? 55 : 90)) {
+      frame[4] = pose;
+      frame[5] = now;
+    }
   }
+  return { level: frame[3], candidate: VOICE_POSES[frame[4]] };
 }

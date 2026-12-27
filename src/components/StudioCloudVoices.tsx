@@ -76,6 +76,71 @@ interface ProviderPanelProps extends StudioCloudProps {
   handleInsertEmotion: (tag: string | null) => void;
 }
 
+function CloudKey({ provider, name, inputRef, value, onChange, configured, placeholder }: {
+  provider: 'azure' | 'elevenlabs' | 'openai';
+  name: string;
+  inputRef: StudioCloudProps['keyFieldRef'];
+  value: string;
+  onChange: (key: string) => void;
+  configured?: boolean;
+  placeholder: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  const id = provider + '-api-key';
+  const azure = provider === 'azure';
+  const label = azure ? 'chave do ' + name : 'chave da API da ' + name;
+  const toggle = (visible ? 'Ocultar ' : 'Mostrar ') + label;
+  return <>
+    <label htmlFor={id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+      <span className="inline-flex items-center gap-1.5 font-medium">
+        <Key className="h-3.5 w-3.5" /> {label[0].toUpperCase() + label.slice(1)}{!azure && ' (somente nesta sessão)'}
+      </span>
+      {value || configured ? (
+        <span className="flex items-center gap-1 text-emerald-300">
+          <Check className="size-3" /> {value ? 'Configurada nesta sessão' : 'Configurada no servidor local'}
+        </span>
+      ) : <span className="text-amber-300">{azure ? 'Necessária para usar a nuvem' : 'Requerida'}</span>}
+    </label>
+    <div className="relative">
+      <input id={id} ref={inputRef} type={visible ? 'text' : 'password'} value={value}
+        onChange={event => onChange(event.target.value)} autoComplete="new-password"
+        className="rv-control w-full pr-11 font-mono text-xs"
+        placeholder={configured ? 'Usando a chave segura do servidor' : placeholder} />
+      <button type="button" onClick={() => setVisible(current => !current)} title={toggle}
+        aria-controls={id} aria-label={toggle} aria-pressed={visible}
+        className="absolute right-3 top-1/2 -translate-y-1/2 rounded text-slate-500 hover:text-white focus-visible:outline-2">
+        {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+      </button>
+    </div>
+  </>;
+}
+
+function VoiceChoices({ voices, value, onChange, groq }: {
+  voices: typeof OPENAI_VOICES;
+  value: string;
+  onChange: (voice: string) => void;
+  groq?: boolean;
+}) {
+  const active = groq
+    ? 'bg-amber-500/20 border-amber-500 ring-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.2)]'
+    : 'bg-emerald-500/20 border-emerald-500 ring-emerald-400 shadow-[0_0_10px_rgba(16,185,129,0.2)]';
+  return voices.map(({ id, name, gender, desc }) => (
+    <button key={id} type="button" onClick={() => onChange(id)} aria-pressed={value === id}
+      className={`flex flex-col p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+        value === id ? 'text-white ring-1 ' + active
+          : 'bg-[#0A0A0B] border-white/5 text-slate-400 hover:border-white/20 hover:text-slate-200'
+      }`}>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+        <span className="font-bold text-xs text-slate-100">{name}</span>
+        <span className={`text-[9px] font-mono px-1 py-0.5 rounded ${gender === 'female' ? 'bg-pink-500/20 text-pink-300' : 'bg-blue-500/20 text-blue-300'}`}>
+          {gender === 'female' ? 'Fem' : 'Masc'}
+        </span>
+      </div>
+      <span className="text-[11px] text-slate-400 leading-tight">{desc}</span>
+    </button>
+  ));
+}
+
 export default React.memo(function StudioCloudVoices({
   ttsEngine,
   setTtsEngine,
@@ -120,9 +185,6 @@ export default React.memo(function StudioCloudVoices({
   const [newGroqKey, setNewGroqKey] = useState('');
   const [newGroqKeyLabel, setNewGroqKeyLabel] = useState('');
   const [groqVaultMessage, setGroqVaultMessage] = useState('');
-  const [showOpenaiKey, setShowOpenaiKey] = useState(false);
-  const [showElevenKey, setShowElevenKey] = useState(false);
-  const [showAzureKey, setShowAzureKey] = useState(false);
   const [groqConnectionState, setGroqConnectionState] = useState<'idle' | 'testing' | 'ok' | 'error'>('idle');
   const [groqConnectionMessage, setGroqConnectionMessage] = useState('');
   const [elevenAccountVoices, setElevenAccountVoices] = useState<ElevenLabsAccountVoice[]>([]);
@@ -432,32 +494,7 @@ export default React.memo(function StudioCloudVoices({
               <span className="text-slate-500 text-[10px]">Voz Selecionada: <b className="text-amber-400 capitalize">{groqVoice}</b></span>
             </label>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.25rem),1fr))] gap-2">
-              {groqVoices.map((v) => {
-                const isSelected = groqVoice === v.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => setGroqVoice(v.id)}
-                    aria-pressed={isSelected}
-                    className={`flex flex-col p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-amber-500/20 border-amber-500 text-white ring-1 ring-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.2)]'
-                        : 'bg-[#0A0A0B] border-white/5 text-slate-400 hover:border-white/20 hover:text-slate-200'
-                    }`}
-                  >
-                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
-                      <span className="font-bold text-xs text-slate-100">{v.name}</span>
-                      <span className={`text-[9px] font-mono px-1 py-0.5 rounded ${v.gender === 'female' ? 'bg-pink-500/20 text-pink-300' : 'bg-blue-500/20 text-blue-300'}`}>
-                        {v.gender === 'female' ? 'Fem' : 'Masc'}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-slate-400 leading-tight">
-                      {v.desc}
-                    </span>
-                  </button>
-                );
-              })}
+              <VoiceChoices voices={groqVoices} value={groqVoice} onChange={setGroqVoice} groq />
             </div>
           </div>
 
@@ -511,34 +548,9 @@ export default React.memo(function StudioCloudVoices({
 
           <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-1.5 md:col-span-2">
-              <label htmlFor="azure-api-key" className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-                <span className="inline-flex items-center gap-1.5 font-medium"><Key className="h-3.5 w-3.5 text-sky-300" /> Chave do Azure Speech</span>
-                <span className={azureApiKey || ttsServerStatus?.azure ? 'text-emerald-300' : 'text-amber-300'}>
-                  {azureApiKey ? 'Configurada nesta sessão' : ttsServerStatus?.azure ? 'Configurada no servidor local' : 'Necessária para usar a nuvem'}
-                </span>
-              </label>
-              <div className="relative">
-                <input
-                  id="azure-api-key"
-                  ref={keyFieldRef}
-                  type={showAzureKey ? 'text' : 'password'}
-                  value={azureApiKey}
-                  onChange={(event) => setAzureApiKey(event.target.value)}
-                  placeholder={ttsServerStatus?.azure ? 'Usando a chave segura do servidor' : 'Cole a chave do recurso Speech'}
-                  autoComplete="new-password"
-                  className="rv-control w-full pr-11 font-mono text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowAzureKey((current) => !current)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded text-slate-500 hover:text-white"
-                  aria-label={showAzureKey ? 'Ocultar chave do Azure Speech' : 'Mostrar chave do Azure Speech'}
-                  aria-controls="azure-api-key"
-                  aria-pressed={showAzureKey}
-                >
-                  {showAzureKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
+              <CloudKey key="azure" provider="azure" value={azureApiKey} name="Azure Speech"
+                onChange={setAzureApiKey} inputRef={keyFieldRef} placeholder="Cole a chave do recurso Speech"
+                configured={ttsServerStatus?.azure} />
               <p className="text-xs leading-5 text-slate-500">A chave digitada permanece somente nesta sessão. Para maior segurança, use <code className="text-sky-300">AZURE_SPEECH_KEY</code> no arquivo .env.local.</p>
             </div>
 
@@ -596,41 +608,9 @@ export default React.memo(function StudioCloudVoices({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="openai-api-key" className="text-[11px] font-mono text-slate-300 uppercase tracking-widest flex items-center justify-between">
-                <span className="flex items-center gap-1.5">
-                  <Key className="w-3.5 h-3.5 text-emerald-400" />
-                  Chave da API da OpenAI (somente nesta sessão)
-                </span>
-                {openaiApiKey || ttsServerStatus?.openai ? (
-                  <span className="text-emerald-400 text-[10px] flex items-center gap-1 font-sans">
-                    <Check className="w-3 h-3" /> {openaiApiKey ? 'Configurada nesta sessão' : 'Configurada no servidor'}
-                  </span>
-                ) : (
-                  <span className="text-amber-400 text-[10px] font-sans">Requerida</span>
-                )}
-              </label>
-              <div className="relative">
-                <input
-                  id="openai-api-key"
-                  type={showOpenaiKey ? 'text' : 'password'}
-                  value={openaiApiKey}
-                  onChange={(e) => setOpenaiApiKey(e.target.value)}
-                  placeholder={ttsServerStatus?.openai ? 'Usando a chave segura do servidor' : 'sk-proj-...'}
-                  autoComplete="new-password"
-                  className="w-full bg-[#0A0A0B] border border-white/10 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-xs text-white outline-hidden font-mono pr-10"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowOpenaiKey(!showOpenaiKey)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
-                  aria-label={showOpenaiKey ? 'Ocultar chave da API da OpenAI' : 'Mostrar chave da API da OpenAI'}
-                  aria-controls="openai-api-key"
-                  aria-pressed={showOpenaiKey}
-                  title={showOpenaiKey ? 'Ocultar chave da API da OpenAI' : 'Mostrar chave da API da OpenAI'}
-                >
-                  {showOpenaiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
+              <CloudKey key="openai" provider="openai" value={openaiApiKey} name="OpenAI"
+                onChange={setOpenaiApiKey} inputRef={keyFieldRef} placeholder="sk-proj-..."
+                configured={ttsServerStatus?.openai} />
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -654,32 +634,7 @@ export default React.memo(function StudioCloudVoices({
               Vozes em Português Brasileiro (OpenAI):
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
-              {OPENAI_VOICES.map((v) => {
-                const isSelected = openaiVoice === v.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => setOpenaiVoice(v.id)}
-                    aria-pressed={isSelected}
-                    className={`flex flex-col p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-emerald-500/20 border-emerald-500 text-white ring-1 ring-emerald-400 shadow-[0_0_10px_rgba(16,185,129,0.2)]'
-                        : 'bg-[#0A0A0B] border-white/5 text-slate-400 hover:border-white/20 hover:text-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-xs text-slate-100">{v.name}</span>
-                      <span className={`text-[9px] font-mono px-1 py-0.5 rounded ${v.gender === 'female' ? 'bg-pink-500/20 text-pink-300' : 'bg-blue-500/20 text-blue-300'}`}>
-                        {v.gender === 'female' ? 'Fem' : 'Masc'}
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 line-clamp-2 leading-tight">
-                      {v.desc}
-                    </span>
-                  </button>
-                );
-              })}
+              <VoiceChoices voices={OPENAI_VOICES} value={openaiVoice} onChange={setOpenaiVoice} />
             </div>
           </div>
         </div>
@@ -707,42 +662,9 @@ export default React.memo(function StudioCloudVoices({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="elevenlabs-api-key" className="text-[11px] font-mono text-slate-300 uppercase tracking-widest flex items-center justify-between">
-                <span className="flex items-center gap-1.5">
-                  <Key className="w-3.5 h-3.5 text-purple-400" />
-                  Chave da API da ElevenLabs (somente nesta sessão)
-                </span>
-                {elevenlabsApiKey || ttsServerStatus?.elevenlabs ? (
-                  <span className="text-emerald-400 text-[10px] flex items-center gap-1 font-sans">
-                    <Check className="w-3 h-3" /> {elevenlabsApiKey ? 'Configurada nesta sessão' : 'Configurada no servidor'}
-                  </span>
-                ) : (
-                  <span className="text-amber-400 text-[10px] font-sans">Requerida</span>
-                )}
-              </label>
-              <div className="relative">
-                <input
-                  id="elevenlabs-api-key"
-                  ref={keyFieldRef}
-                  type={showElevenKey ? 'text' : 'password'}
-                  value={elevenlabsApiKey}
-                  onChange={(e) => setElevenlabsApiKey(e.target.value)}
-                  placeholder={ttsServerStatus?.elevenlabs ? 'Usando a chave segura do servidor' : 'Cole sua chave da ElevenLabs'}
-                  autoComplete="new-password"
-                  className="w-full bg-[#0A0A0B] border border-white/10 focus:border-purple-500 rounded-xl px-3.5 py-2.5 text-xs text-white outline-hidden font-mono pr-10"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowElevenKey(!showElevenKey)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400"
-                  aria-label={showElevenKey ? 'Ocultar chave da API da ElevenLabs' : 'Mostrar chave da API da ElevenLabs'}
-                  aria-controls="elevenlabs-api-key"
-                  aria-pressed={showElevenKey}
-                  title={showElevenKey ? 'Ocultar chave da API da ElevenLabs' : 'Mostrar chave da API da ElevenLabs'}
-                >
-                  {showElevenKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
+              <CloudKey key="elevenlabs" provider="elevenlabs" value={elevenlabsApiKey} name="ElevenLabs"
+                onChange={setElevenlabsApiKey} inputRef={keyFieldRef} placeholder="Cole sua chave da ElevenLabs"
+                configured={ttsServerStatus?.elevenlabs} />
             </div>
 
             <div className="flex flex-col gap-1.5">

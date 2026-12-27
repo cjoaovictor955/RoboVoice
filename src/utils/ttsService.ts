@@ -1,3 +1,5 @@
+import catalog from './voices.json' with { type: 'json' };
+import { voiceList } from './voiceList';
 import {
   GROQ_ENGLISH_MODEL,
   GROQ_MAX_TOTAL_CHARS,
@@ -50,14 +52,7 @@ export interface OpenAIVoiceOption {
   desc: string;
 }
 
-export const OPENAI_VOICES: OpenAIVoiceOption[] = [
-  { id: 'alloy', name: 'Alloy', gender: 'female', desc: 'Voz neutra, equilibrada e natural em PT-BR' },
-  { id: 'nova', name: 'Nova', gender: 'female', desc: 'Feminina calorosa, expressiva e vibrante em PT-BR' },
-  { id: 'shimmer', name: 'Shimmer', gender: 'female', desc: 'Feminina suave, límpida e calma' },
-  { id: 'echo', name: 'Echo', gender: 'male', desc: 'Masculino suave, acolhedor e claro em PT-BR' },
-  { id: 'onyx', name: 'Onyx', gender: 'male', desc: 'Masculino profundo, autoritário e grave' },
-  { id: 'fable', name: 'Fable', gender: 'male', desc: 'Masculino expressivo, ótimo para histórias e robôs' },
-];
+export const OPENAI_VOICES: OpenAIVoiceOption[] = voiceList(catalog.openai);
 
 export interface ElevenLabsVoiceOption {
   id: string;
@@ -66,13 +61,7 @@ export interface ElevenLabsVoiceOption {
   desc: string;
 }
 
-export const ELEVENLABS_VOICES: ElevenLabsVoiceOption[] = [
-  { id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel', gender: 'female', desc: 'Calma e natural em PT-BR' },
-  { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', gender: 'male', desc: 'Grave, narração ultra realista em PT-BR' },
-  { id: 'ErXwobaYiN019PkySvjV', name: 'Antoni', gender: 'male', desc: 'Jovem, versátil e conversacional' },
-  { id: 'TxGEqnHWrfWFTfGW9XjX', name: 'Josh', gender: 'male', desc: 'Profundo e enérgico' },
-  { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Bella', gender: 'female', desc: 'Expressiva e calorosa em PT-BR' },
-];
+export const ELEVENLABS_VOICES: ElevenLabsVoiceOption[] = voiceList(catalog.elevenlabs);
 
 export interface ElevenLabsModelOption {
   id: string;
@@ -89,26 +78,7 @@ export interface ElevenLabsAccountVoice {
   accent: string;
 }
 
-export const ELEVENLABS_MODELS: ElevenLabsModelOption[] = [
-  {
-    id: 'eleven_flash_v2_5',
-    name: 'Flash v2.5',
-    description: 'Baixa latência e suporte multilíngue',
-    recommendedFor: 'Conversa em tempo real',
-  },
-  {
-    id: 'eleven_multilingual_v2',
-    name: 'Multilingual v2',
-    description: 'Maior estabilidade e expressão em textos longos',
-    recommendedFor: 'Narração em português',
-  },
-  {
-    id: 'eleven_v3',
-    name: 'Eleven v3',
-    description: 'Modelo mais expressivo, com interpretação emocional',
-    recommendedFor: 'Personagens e conteúdo criativo',
-  },
-];
+export const ELEVENLABS_MODELS: ElevenLabsModelOption[] = catalog.elevenModels;
 
 const ELEVENLABS_MODEL_IDS = new Set(ELEVENLABS_MODELS.map((model) => model.id));
 
@@ -287,133 +257,64 @@ export async function synthesizeGroqAudio(params: {
   }
 }
 
-// Helper: Synthesize with OpenAI (Excellent for PT-BR)
-export async function synthesizeOpenAIAudio(params: {
+interface SpeechRequest {
   apiKey?: string;
-  model?: string;
-  voice?: string;
-  input: string;
-  speed?: number;
   signal?: AbortSignal;
-}): Promise<Blob> {
-  requireSpeechServer();
-  const { apiKey = '', model = 'tts-1', voice = 'alloy', input, speed = 1.0, signal } = params;
-  if (!input.trim()) throw new Error('O texto para sintetizar não pode estar vazio.');
+}
+interface SpokenInput extends SpeechRequest {
+  input: string;
+  voice?: string;
+  speed?: number;
+}
 
+const providers = { openai: 'a OpenAI', elevenlabs: 'a ElevenLabs', azure: 'o Azure Speech' };
+
+async function proxyVoice(provider: keyof typeof providers, { apiKey, signal }: SpeechRequest, payload: object) {
+  const name = providers[provider];
+  const key = apiKey?.trim();
   let response: Response;
   try {
-    response = await fetch('/api/tts/openai', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify({
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-        model,
-        voice,
-        input: input.trim(),
-        speed,
-      }),
+    response = await fetch('/api/tts/' + provider, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+      body: JSON.stringify({ apiKey: key || undefined, ...payload }),
     });
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new Error('O servidor local de voz não está acessível. Inicie o aplicativo com "npm run dev".');
   }
-
   if (!response.ok) {
-    throw new Error(await readProxyError(response, `Falha ao gerar voz com a OpenAI (código ${response.status}).`));
+    throw new Error(await readProxyError(response, `Falha ao gerar voz com ${name} (código ${response.status}).`));
   }
-
   const audio = await response.blob();
-  if (audio.size === 0) throw new Error('A OpenAI não devolveu dados de áudio.');
+  if (!audio.size) throw new Error(name[0].toUpperCase() + name.slice(1) + ' não devolveu dados de áudio.');
   return audio;
 }
 
-// Helper: Synthesize with ElevenLabs (Top tier for PT-BR)
-export async function synthesizeElevenLabsAudio(params: {
-  apiKey?: string;
-  voiceId?: string;
-  text: string;
-  modelId?: string;
-  signal?: AbortSignal;
-}): Promise<Blob> {
+function speechInput(text: string) {
   requireSpeechServer();
-  const { apiKey = '', voiceId = '21m00Tcm4TlvDq8ikWAM', text, modelId = 'eleven_multilingual_v2', signal } = params;
   if (!text.trim()) throw new Error('O texto para sintetizar não pode estar vazio.');
-  if (!isElevenLabsModelSupported(modelId)) throw new Error('O modelo de voz da ElevenLabs não é compatível com este aplicativo.');
-
-  let response: Response;
-  try {
-    response = await fetch('/api/tts/elevenlabs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify({
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-        voiceId,
-        text: text.trim(),
-        modelId,
-      }),
-    });
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    throw new Error('O servidor local de voz não está acessível. Inicie o aplicativo com "npm run dev".');
-  }
-
-  if (!response.ok) {
-    throw new Error(await readProxyError(response, `Falha ao gerar voz com a ElevenLabs (código ${response.status}).`));
-  }
-
-  const audio = await response.blob();
-  if (audio.size === 0) throw new Error('A ElevenLabs não devolveu dados de áudio.');
-  return audio;
+  return text.trim();
 }
 
-// Azure Speech oferece vozes neurais pt-BR e uma camada gratuita mensal (F0).
-export async function synthesizeAzureAudio(params: {
-  apiKey?: string;
-  region?: string;
-  voice?: string;
-  input: string;
-  speed?: number;
-  signal?: AbortSignal;
-}): Promise<Blob> {
-  requireSpeechServer();
-  const {
-    apiKey = '',
-    region = AZURE_DEFAULT_REGION,
-    voice = AZURE_DEFAULT_VOICE,
-    input,
-    speed = 1,
-    signal,
-  } = params;
-  const normalizedRegion = normalizeAzureRegion(region);
-  if (!input.trim()) throw new Error('O texto para sintetizar não pode estar vazio.');
-  if (!isAzureRegionValid(normalizedRegion)) throw new Error('A região do Azure Speech é inválida.');
+export async function synthesizeOpenAIAudio(params: SpokenInput & { model?: string }) {
+  const { model = 'tts-1', voice = 'alloy', speed = 1 } = params;
+  return proxyVoice('openai', params, { model, voice, input: speechInput(params.input), speed });
+}
+
+export async function synthesizeElevenLabsAudio(params: SpeechRequest & {
+  voiceId?: string; text: string; modelId?: string;
+}) {
+  const { voiceId = '21m00Tcm4TlvDq8ikWAM', modelId = 'eleven_multilingual_v2' } = params;
+  const text = speechInput(params.text);
+  if (!isElevenLabsModelSupported(modelId)) throw new Error('O modelo de voz da ElevenLabs não é compatível com este aplicativo.');
+  return proxyVoice('elevenlabs', params, { voiceId, text, modelId });
+}
+
+export async function synthesizeAzureAudio(params: SpokenInput & { region?: string }) {
+  const { region = AZURE_DEFAULT_REGION, voice = AZURE_DEFAULT_VOICE, speed = 1 } = params;
+  const input = speechInput(params.input);
+  const normalized = normalizeAzureRegion(region);
+  if (!isAzureRegionValid(normalized)) throw new Error('A região do Azure Speech é inválida.');
   if (!isAzureVoiceSupported(voice)) throw new Error('A voz brasileira selecionada não é compatível com o Azure Speech.');
-
-  let response: Response;
-  try {
-    response = await fetch('/api/tts/azure', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify({
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-        region: normalizedRegion,
-        voice,
-        input: input.trim(),
-        speed,
-      }),
-    });
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    throw new Error('O servidor local de voz não está acessível. Inicie o aplicativo com "npm run dev".');
-  }
-
-  if (!response.ok) {
-    throw new Error(await readProxyError(response, `Falha ao gerar voz com o Azure Speech (código ${response.status}).`));
-  }
-  const audio = await response.blob();
-  if (audio.size === 0) throw new Error('O Azure Speech não devolveu dados de áudio.');
-  return audio;
+  return proxyVoice('azure', params, { region: normalized, voice, input, speed });
 }

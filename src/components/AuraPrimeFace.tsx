@@ -6,7 +6,7 @@ import type {
   ConversationAppearance,
   ConversationEyeStyle,
   ConversationGestureStyle,
-  EditableFacePartId,
+  FaceEditor,
 } from '../utils/conversationAppearance';
 import {
   auraGestureDuration,
@@ -15,7 +15,8 @@ import {
   motionStyleMultiplier,
 } from '../utils/faceBehavior';
 import type { AuraGesture, AuraSpeechMood } from '../utils/faceBehavior';
-import { facePartTranslate } from '../utils/faceLayout';
+import { colorWithAlpha, facePalette, faceSides, partBindings } from '../utils/conversationAppearance';
+import { faceGeometry } from '../utils/faceCore';
 
 export interface GesturePreviewRequest {
   gesture: AuraGesture;
@@ -37,12 +38,7 @@ interface AuraPrimeFaceProps {
   spokenText?: string;
   fullscreen: boolean;
   previewGesture?: GesturePreviewRequest | null;
-  faceEditor?: {
-    active: boolean;
-    selectedPart: EditableFacePartId | null;
-    onPointerDown: (part: EditableFacePartId, event: React.PointerEvent<HTMLElement | SVGSVGElement>) => void;
-    onScale: (part: EditableFacePartId, delta: number) => void;
-  };
+  faceEditor?: FaceEditor;
 }
 
 type AuraMood = Expression | AuraSpeechMood;
@@ -63,47 +59,6 @@ const GESTURE_LABELS: Record<AuraGesture, string> = {
   idea: 'A Aura teve uma ideia',
   care: 'A Aura demonstra acolhimento',
 };
-
-function colorWithAlpha(color: string, alpha: number): string {
-  const normalized = color.trim().replace('#', '');
-  const safeAlpha = Math.min(1, Math.max(0, alpha));
-  if (!/^[\da-f]{6}$/iu.test(normalized)) return `rgba(34, 211, 238, ${safeAlpha})`;
-  const value = Number.parseInt(normalized, 16);
-  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${safeAlpha})`;
-}
-
-function shellSurface(
-  appearance: ConversationAppearance,
-  accent: string,
-  secondaryAccent: string,
-): string {
-  if (appearance.shellStyle === 'porcelain') {
-    return [
-      'linear-gradient(118deg, rgba(255,255,255,.94), rgba(203,213,225,.88) 36%, rgba(100,116,139,.78) 76%, rgba(30,41,59,.92))',
-      `radial-gradient(circle at 34% 18%, ${colorWithAlpha(accent, 0.24)}, transparent 34%)`,
-    ].join(',');
-  }
-  if (appearance.shellStyle === 'carbon') {
-    return [
-      'repeating-linear-gradient(135deg,rgba(255,255,255,.035) 0 2px,transparent 2px 7px)',
-      `radial-gradient(circle at 45% 18%, ${colorWithAlpha(accent, 0.15)}, transparent 35%)`,
-      'linear-gradient(155deg,#151b26,#05080e 64%,#010307)',
-    ].join(',');
-  }
-  if (appearance.shellStyle === 'hologram') {
-    return [
-      `linear-gradient(180deg,${colorWithAlpha(accent, 0.11)},${colorWithAlpha(secondaryAccent, 0.035)})`,
-      'repeating-linear-gradient(0deg,rgba(255,255,255,.035) 0 1px,transparent 1px 5px)',
-      'rgba(3,8,16,.58)',
-    ].join(',');
-  }
-  return [
-    'linear-gradient(118deg,rgba(255,255,255,.14),transparent 20%,rgba(255,255,255,.035) 52%,transparent 72%)',
-    `radial-gradient(circle at 36% 14%,${colorWithAlpha(accent, 0.2)},transparent 32%)`,
-    `radial-gradient(circle at 70% 78%,${colorWithAlpha(secondaryAccent, 0.12)},transparent 42%)`,
-    'linear-gradient(158deg,rgba(36,48,65,.98),rgba(8,13,22,.995) 58%,rgba(2,5,11,.99))',
-  ].join(',');
-}
 
 function GestureGlyph({ gesture, accent, secondaryAccent }: {
   gesture: Exclude<AuraGesture, 'none'>;
@@ -235,28 +190,7 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
   const geometry = FACE_GEOMETRY[appearance.faceShape];
   const hologram = appearance.shellStyle === 'hologram';
   const porcelain = appearance.shellStyle === 'porcelain';
-  const editablePartProps = (part: EditableFacePartId) => {
-    const transform = appearance.faceParts[part];
-    const active = Boolean(faceEditor?.active);
-    const selected = active && faceEditor?.selectedPart === part;
-    return {
-      style: {
-        translate: facePartTranslate(part, transform),
-        scale: transform.scale,
-        cursor: active ? 'grab' : undefined,
-        outline: selected ? `2px solid ${accent}` : active ? '1px dashed rgba(255,255,255,.2)' : undefined,
-        outlineOffset: selected ? '6px' : '3px',
-        touchAction: active ? 'none' : undefined,
-        pointerEvents: active ? 'auto' : undefined,
-      } as React.CSSProperties,
-      onPointerDown: active ? (event: React.PointerEvent<HTMLElement | SVGSVGElement>) => faceEditor?.onPointerDown(part, event) : undefined,
-      onWheel: active ? (event: React.WheelEvent<HTMLElement | SVGSVGElement>) => {
-        event.preventDefault();
-        event.stopPropagation();
-        faceEditor?.onScale(part, event.deltaY < 0 ? 0.05 : -0.05);
-      } : undefined,
-    };
-  };
+  const editablePartProps = partBindings(appearance.faceParts, accent, faceEditor, true);
 
   const showGesture = useCallback((nextGesture: AuraGesture) => {
     if (gestureTimerRef.current) clearTimeout(gestureTimerRef.current);
@@ -341,42 +275,10 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
     };
   }, [behavior, isListening, isSpeaking, isThinking]);
 
-  const mouth = useMemo(() => {
-    const open = isSpeaking ? Math.min(1, Math.max(0.08, currentMorph.openY * 0.88 + level * 0.18)) : mood === 'surprised' ? 0.45 : 0.03;
-    const smile = mood === 'happy' ? 9 : mood === 'confident' ? 6 : mood === 'caring' ? 3 : mood === 'sleepy' ? -2 : 0;
-    const naturalWidth = isSpeaking ? Math.min(134, Math.max(66, 96 * currentMorph.scaleX)) : mood === 'happy' || mood === 'confident' ? 104 : 78;
-    const width = Math.min(160, naturalWidth * appearance.mouthScale);
-    const height = isSpeaking ? 7 + open * 43 : mood === 'surprised' ? 31 : smile ? 12 : 4;
-    const left = 90 - width / 2;
-    const right = 90 + width / 2;
-    const middle = 39;
-    const top = middle - height / 2 - smile * 0.22;
-    const bottom = middle + height / 2 + smile * 0.68 + currentMorph.curve * 2;
-    return {
-      path: `M ${left} ${middle} Q 90 ${top - currentMorph.curve * 2 + smile} ${right} ${middle} Q 90 ${bottom + smile} ${left} ${middle} Z`,
-      top,
-      height,
-      width,
-    };
-  }, [appearance.mouthScale, currentMorph, isSpeaking, level, mood]);
-
-  const eyeScaleY = isBlinking
-    ? 0.055
-    : mood === 'sleepy'
-      ? 0.4
-      : mood === 'surprised'
-        ? 1.16
-        : mood === 'curious'
-          ? 1.06
-        : mood === 'focused'
-          ? 0.78
-          : mood === 'caring'
-            ? 0.94
-            : mood === 'confident'
-              ? 0.9
-          : mood === 'happy'
-            ? 0.88
-            : 1;
+  const mouth = useMemo(() =>
+    faceGeometry('prime', mood, currentMorph, level, appearance.mouthScale, isSpeaking, false),
+    [appearance.mouthScale, currentMorph, isSpeaking, level, mood]);
+  const eyeScaleY = isBlinking ? .055 : mouth.eyeScale;
 
   const renderEye = (side: 'left' | 'right') => {
     const left = side === 'left';
@@ -434,7 +336,8 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
     );
   };
 
-  const browRotation = mood === 'thinking' || mood === 'curious' ? 8 : mood === 'focused' ? -5 : mood === 'caring' ? -3 : mood === 'surprised' ? -9 : mood === 'happy' || mood === 'confident' ? 4 : 0;
+  const cheeks = mood === 'happy' || mood === 'caring' || mood === 'confident' ? .25 : .11;
+  const sides = faceSides(accent, secondaryAccent);
   const headAnimate = behavior === 0 ? { rotate: 0, y: 0, scale: 1 } : isThinking
     ? { rotate: -2.4 * behavior, y: -2, scale: 1 }
     : isListening
@@ -450,9 +353,10 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
           aria-hidden="true"
           data-face-part="halo"
           className="absolute left-1/2 top-[44%] h-[285px] w-[285px] rounded-full border"
-          style={{ borderColor: colorWithAlpha(accent, 0.16), boxShadow: `inset 0 0 54px ${colorWithAlpha(accent, 0.05)}, 0 0 ${48 * glow}px ${colorWithAlpha(secondaryAccent, 0.075)}`, ...editablePartProps('halo').style }}
-          onPointerDown={editablePartProps('halo').onPointerDown}
-          onWheel={editablePartProps('halo').onWheel}
+          {...editablePartProps('halo', {
+            borderColor: colorWithAlpha(accent, .16),
+            boxShadow: `inset 0 0 54px ${colorWithAlpha(accent, .05)}, 0 0 ${48 * glow}px ${colorWithAlpha(secondaryAccent, .075)}`,
+          })}
           animate={behavior === 0 ? undefined : { rotate: 360, scale: isListening ? [1, 1.035, 1] : [1, 1.012, 1] }}
           transition={{ rotate: { duration: 28 / Math.max(0.5, behavior), repeat: Infinity, ease: 'linear' }, scale: { duration: 1.8, repeat: Infinity, ease: 'easeInOut' } }}
         >
@@ -476,33 +380,33 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
         animate={headAnimate}
         transition={{ duration: behavior === 0 ? 0 : isSpeaking ? 1.35 : isThinking || isListening ? 0.55 : 6 / Math.max(0.58, behavior), repeat: behavior > 0 && (isSpeaking || (!isThinking && !isListening)) ? Infinity : 0, ease: 'easeInOut' }}
       >
-        {appearance.faceParts.leftEar.visible && <div
-          aria-hidden="true"
-          className="absolute -left-4 top-[31%] h-24 w-8 rounded-[55%_20%_20%_55%] border"
-          style={{ borderColor: colorWithAlpha(accent, 0.25), background: `linear-gradient(90deg,${colorWithAlpha(accent, 0.12)},rgba(3,7,14,.96))`, boxShadow: `0 0 20px ${colorWithAlpha(accent, isListening ? 0.32 : 0.12)}`, ...editablePartProps('leftEar').style }}
-          onPointerDown={editablePartProps('leftEar').onPointerDown}
-          onWheel={editablePartProps('leftEar').onWheel}
-        >
-          <motion.span className="absolute left-1/2 top-1/2 h-9 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ backgroundColor: accent }} animate={isListening && behavior > 0 ? { scaleY: [0.45, 1, 0.45], opacity: [0.35, 1, 0.35] } : { opacity: 0.45 }} transition={{ duration: 0.9, repeat: Infinity }} />
-        </div>}
-        {appearance.faceParts.rightEar.visible && <div
-          aria-hidden="true"
-          className="absolute -right-4 top-[31%] h-24 w-8 rounded-[20%_55%_55%_20%] border"
-          style={{ borderColor: colorWithAlpha(secondaryAccent, 0.25), background: `linear-gradient(90deg,rgba(3,7,14,.96),${colorWithAlpha(secondaryAccent, 0.12)})`, boxShadow: `0 0 20px ${colorWithAlpha(secondaryAccent, isListening ? 0.32 : 0.12)}`, ...editablePartProps('rightEar').style }}
-          onPointerDown={editablePartProps('rightEar').onPointerDown}
-          onWheel={editablePartProps('rightEar').onWheel}
-        >
-          <motion.span className="absolute left-1/2 top-1/2 h-9 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ backgroundColor: secondaryAccent }} animate={isListening && behavior > 0 ? { scaleY: [1, 0.45, 1], opacity: [1, 0.35, 1] } : { opacity: 0.45 }} transition={{ duration: 0.9, repeat: Infinity }} />
-        </div>}
+        {sides.map(({ ear, color, left }) => {
+          if (!appearance.faceParts[ear].visible) return null;
+          const tint = colorWithAlpha(color, .12);
+          const dark = 'rgba(3,7,14,.96)';
+          const pulse = left ? { scaleY: [.45, 1, .45], opacity: [.35, 1, .35] }
+            : { scaleY: [1, .45, 1], opacity: [1, .35, 1] };
+          return <div key={ear} aria-hidden="true"
+            className={`rv-ear top-[31%] ${left ? '-left-4 rounded-[55%_20%_20%_55%]' : '-right-4 rounded-[20%_55%_55%_20%]'}`}
+            {...editablePartProps(ear, {
+              borderColor: colorWithAlpha(color, .25),
+              background: `linear-gradient(90deg,${left ? tint : dark},${left ? dark : tint})`,
+              boxShadow: `0 0 20px ${colorWithAlpha(color, isListening ? .32 : .12)}`,
+            })}>
+            <motion.span className="rv-ear-light h-9" style={{ backgroundColor: color }}
+              animate={isListening && behavior > 0 ? pulse : { opacity: .45 }} transition={{ duration: .9, repeat: Infinity }} />
+          </div>;
+        })}
 
         <div
           data-face-outline="aura"
+          data-face-shell={appearance.shellStyle}
           className="absolute inset-0 overflow-hidden border"
           style={{
             borderRadius: geometry.radius,
             clipPath: geometry.clip,
             borderColor: hologram ? colorWithAlpha(accent, 0.55) : 'rgba(255,255,255,.14)',
-            background: shellSurface(appearance, accent, secondaryAccent),
+            ...facePalette(accent, secondaryAccent),
             boxShadow: hologram
               ? `inset 0 0 34px ${colorWithAlpha(accent, 0.1)},0 0 ${38 * glow}px ${colorWithAlpha(accent, 0.17)}`
               : `inset 0 1px rgba(255,255,255,.16),inset 16px 0 38px ${colorWithAlpha(accent, 0.055)},inset -16px 0 38px ${colorWithAlpha(secondaryAccent, 0.05)},inset 0 -38px 75px rgba(0,0,0,.5),0 28px 70px rgba(0,0,0,.52),0 0 ${45 * glow}px ${colorWithAlpha(accent, 0.1)}`,
@@ -533,14 +437,17 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
 
         <div className="pointer-events-none absolute inset-0">
           <div className="absolute left-1/2 top-[29%] grid w-[84%] -translate-x-1/2 grid-cols-2 items-center justify-items-center">
-            {appearance.faceParts.leftBrow.visible && <motion.span data-face-part="leftBrow" className="absolute left-1/4 -top-5 h-4 w-14 rounded-[50%] border-t-[3px]" style={{ borderColor: accent, filter: `drop-shadow(0 0 5px ${colorWithAlpha(accent, 0.68)})`, ...editablePartProps('leftBrow').style }} onPointerDown={editablePartProps('leftBrow').onPointerDown} onWheel={editablePartProps('leftBrow').onWheel} animate={{ rotate: -browRotation, y: mood === 'surprised' ? -4 : 0, scaleX: mood === 'focused' ? 0.92 : 1 }} />}
-            {appearance.faceParts.rightBrow.visible && <motion.span data-face-part="rightBrow" className="absolute left-3/4 -top-5 h-4 w-14 rounded-[50%] border-t-[3px]" style={{ borderColor: secondaryAccent, filter: `drop-shadow(0 0 5px ${colorWithAlpha(secondaryAccent, 0.68)})`, ...editablePartProps('rightBrow').style }} onPointerDown={editablePartProps('rightBrow').onPointerDown} onWheel={editablePartProps('rightBrow').onWheel} animate={{ rotate: browRotation, y: mood === 'surprised' ? -4 : 0, scaleX: mood === 'focused' ? 0.92 : 1 }} />}
+            {sides.map(({ brow, color, left }) => appearance.faceParts[brow].visible && (
+              <motion.span key={brow} data-face-part={brow} className={`rv-brow-arc -top-5 w-14 border-t-[3px] ${left ? 'left-1/4' : 'left-3/4'}`}
+                {...editablePartProps(brow, { borderColor: color, filter: `drop-shadow(0 0 5px ${colorWithAlpha(color, .68)})` })}
+                animate={{ rotate: left ? -mouth.browRotation : mouth.browRotation, y: mood === 'surprised' ? -4 : 0, scaleX: mood === 'focused' ? .92 : 1 }} />
+            ))}
             {appearance.faceParts.leftEye.visible && <div data-face-part="leftEye" className="col-start-1 row-start-1" {...editablePartProps('leftEye')}>{renderEye('left')}</div>}
             {appearance.faceParts.rightEye.visible && <div data-face-part="rightEye" className="col-start-2 row-start-1" {...editablePartProps('rightEye')}>{renderEye('right')}</div>}
           </div>
 
-          <span aria-hidden="true" className="absolute left-[18%] top-[51%] h-4 w-12 rounded-full blur-lg" style={{ backgroundColor: colorWithAlpha(accent, mood === 'happy' || mood === 'caring' || mood === 'confident' ? 0.25 : 0.11) }} />
-          <span aria-hidden="true" className="absolute right-[18%] top-[51%] h-4 w-12 rounded-full blur-lg" style={{ backgroundColor: colorWithAlpha(secondaryAccent, mood === 'happy' || mood === 'caring' || mood === 'confident' ? 0.25 : 0.11) }} />
+          <span aria-hidden="true" className="absolute left-[18%] top-[51%] h-4 w-12 rounded-full blur-lg" style={{ backgroundColor: colorWithAlpha(accent, cheeks) }} />
+          <span aria-hidden="true" className="absolute right-[18%] top-[51%] h-4 w-12 rounded-full blur-lg" style={{ backgroundColor: colorWithAlpha(secondaryAccent, cheeks) }} />
           {appearance.faceParts.nose.visible && <span aria-hidden="true" data-face-part="nose" className="absolute left-1/2 top-[48%] flex h-9 w-8 justify-center" {...editablePartProps('nose')}><span className="h-full w-px bg-gradient-to-b from-white/25 to-transparent" /></span>}
 
           {appearance.faceParts.mouth.visible && <svg viewBox="0 0 180 82" data-face-part="mouth" className="absolute left-1/2 top-[57%] h-[82px] w-[72%] overflow-visible" aria-hidden="true" {...editablePartProps('mouth')}>

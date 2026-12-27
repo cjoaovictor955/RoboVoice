@@ -5,15 +5,8 @@ import path from "path";
 import dotenv from "dotenv";
 import { getNodeAudioCore } from "./server/nodeAudioCore";
 import { installDesktop, reportDesktopStart } from "./desktop/server.mjs";
-import {
-  GROQ_ENGLISH_MODEL,
-  GROQ_MAX_TOTAL_CHARS,
-  GROQ_MODELS,
-  countCharacters,
-  isGroqModelSupported,
-  isGroqVoiceCompatible,
-  splitGroqSpeechText,
-} from "./src/utils/groqConfig";
+import { GROQ_MODELS } from "./src/utils/groqConfig";
+import { planSpeech } from "./server/speechRequest";
 import {
   GroqUpstreamError,
   fetchGroqSpeechChunk,
@@ -41,15 +34,6 @@ import {
   normalizeGroqChatMessages,
 } from "./src/utils/groqChatConfig";
 import {
-  AZURE_DEFAULT_REGION,
-  AZURE_DEFAULT_VOICE,
-  buildAzureSsml,
-  isAzureRegionValid,
-  isAzureVoiceSupported,
-  normalizeAzureRegion,
-} from "./src/utils/azureSpeech";
-import { isElevenLabsModelSupported } from "./src/utils/ttsService";
-import {
   getAIProvider,
   isAIModelSupported,
   isAIProviderId,
@@ -70,10 +54,7 @@ function isRecordLike(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-const MAX_EXTERNAL_TTS_INPUT_CHARS = 4_096;
 const MAX_EXTERNAL_TTS_AUDIO_BYTES = 25 * 1024 * 1024;
-const OPENAI_TTS_MODELS = new Set(["tts-1", "tts-1-hd"]);
-const OPENAI_TTS_VOICES = new Set(["alloy", "nova", "shimmer", "echo", "onyx", "fable"]);
 const PROJECT_DOWNLOAD_REQUEST_ID_PATTERN = /^[a-z0-9-]{12,80}$/iu;
 const PROJECT_DOWNLOAD_STATUS_TTL_MS = 10 * 60 * 1_000;
 const PROJECT_DOWNLOAD_STATUS_LIMIT = 100;
@@ -662,46 +643,15 @@ async function startServer() {
   app.post("/api/tts/groq", async (req, res) => {
     const abortScope = createRequestAbortScope(req, res, 120_000);
     try {
-      const { apiKey, model = GROQ_ENGLISH_MODEL, voice = "autumn", input, speed = 1.0 } = req.body || {};
-      const key = resolveApiKey(apiKey, process.env.GROQ_API_KEY);
-
-      if (!key) {
-        return res.status(400).json({
-          error: "Informe uma chave da API do Groq na tela ou configure GROQ_API_KEY no servidor.",
-          code: "groq_missing_api_key",
-        });
-      }
-
-      if (typeof input !== "string" || !input.trim()) {
-        return res.status(400).json({ error: "O texto para sintetizar está vazio.", code: "groq_empty_input" });
-      }
-      if (typeof model !== "string" || !isGroqModelSupported(model)) {
-        return res.status(400).json({ error: "O modelo Orpheus selecionado não é suportado.", code: "groq_invalid_model" });
-      }
-      if (typeof voice !== "string" || !isGroqVoiceCompatible(model, voice)) {
-        return res.status(400).json({
-          error: "A voz selecionada não pertence ao idioma do modelo Orpheus escolhido.",
-          code: "groq_invalid_voice",
-        });
-      }
-
-      const numericSpeed = Number(speed);
-      if (!Number.isFinite(numericSpeed) || numericSpeed < 0.5 || numericSpeed > 5) {
-        return res.status(400).json({
-          error: "A velocidade da voz do Groq deve estar entre 0,5 e 5.",
-          code: "groq_invalid_speed",
-        });
-      }
-
-      const cleanInput = input.trim();
-      if (countCharacters(cleanInput) > GROQ_MAX_TOTAL_CHARS) {
-        return res.status(400).json({
-          error: `O texto pode ter no máximo ${GROQ_MAX_TOTAL_CHARS} caracteres no Groq.`,
-          code: "groq_input_too_long",
-        });
-      }
-
-      const chunks = splitGroqSpeechText(cleanInput, model === GROQ_ENGLISH_MODEL);
+      const key = resolveApiKey(req.body?.apiKey, process.env.GROQ_API_KEY);
+      if (!key) return res.status(400).json({
+        error: "Informe uma chave da API do Groq na tela ou configure GROQ_API_KEY no servidor.",
+        code: "groq_missing_api_key",
+      });
+      const plan = planSpeech("groq", req.body || {});
+      if ("error" in plan) return res.status(400).json(plan);
+      if (!("chunks" in plan)) throw new Error("Plano Orpheus inválido.");
+      const { model, voice, speed, chunks } = plan;
       const wavChunks: Buffer[] = [];
       for (const chunk of chunks) {
         wavChunks.push(await fetchGroqSpeechChunk({
@@ -709,7 +659,7 @@ async function startServer() {
           model,
           voice,
           input: chunk,
-          speed: numericSpeed,
+          speed,
           signal: abortScope.signal,
         }));
       }
@@ -730,82 +680,6 @@ async function startServer() {
     }
   });
 
-  // OpenAI TTS Proxy (Excelente para PT-BR)
-  app.post("/api/tts/openai", async (req, res) => {
-    const abortScope = createRequestAbortScope(req, res, 65_000);
-    try {
-      const { apiKey, model = "tts-1", voice = "alloy", input, speed = 1.0 } = req.body || {};
-      const key = resolveApiKey(apiKey, process.env.OPENAI_API_KEY);
-
-      if (!key) {
-        return res.status(400).json({ error: "OpenAI API Key não foi fornecida." });
-      }
-
-      if (typeof input !== "string" || !input.trim()) {
-        return res.status(400).json({ error: "Texto de entrada (input) está vazio." });
-      }
-      if (input.trim().length > MAX_EXTERNAL_TTS_INPUT_CHARS) {
-        return res.status(400).json({ error: `O texto pode ter no máximo ${MAX_EXTERNAL_TTS_INPUT_CHARS} caracteres.` });
-      }
-      if (typeof model !== "string" || !OPENAI_TTS_MODELS.has(model)) {
-        return res.status(400).json({ error: "O modelo de voz da OpenAI selecionado não é suportado." });
-      }
-      if (typeof voice !== "string" || !OPENAI_TTS_VOICES.has(voice)) {
-        return res.status(400).json({ error: "A voz da OpenAI selecionada não é suportada." });
-      }
-      const numericSpeed = Number(speed);
-      if (!Number.isFinite(numericSpeed) || numericSpeed < 0.25 || numericSpeed > 4) {
-        return res.status(400).json({ error: "A velocidade da voz da OpenAI deve estar entre 0,25 e 4." });
-      }
-
-      const response = await fetch("https://api.openai.com/v1/audio/speech", {
-        method: "POST",
-        signal: abortScope.signal,
-        headers: {
-          "Authorization": `Bearer ${key.trim()}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          voice,
-          input: input.trim(),
-          response_format: "mp3",
-          speed: numericSpeed,
-        }),
-      });
-
-      if (!response.ok) {
-        return await sendExternalTtsUpstreamError(res, "OpenAI", response);
-      }
-
-      const audioBuffer = await readLimitedAudioResponse(response);
-      if (!audioBuffer || !isExpectedExternalAudioResponse(response, audioBuffer.byteLength)) {
-        return res.status(502).json({
-          error: "A OpenAI devolveu uma resposta de áudio inválida ou grande demais.",
-          code: "openai_invalid_audio",
-        });
-      }
-      res.set({
-        "Content-Type": "audio/mpeg",
-        "Content-Length": audioBuffer.byteLength.toString(),
-        "Cache-Control": "no-store",
-      });
-
-      return res.send(audioBuffer);
-    } catch (error: unknown) {
-      console.error("Falha no proxy de voz da OpenAI:", error instanceof Error ? error.message : "erro desconhecido");
-      if (res.destroyed || res.headersSent) return res;
-      return res.status(abortScope.signal.aborted ? 504 : 502).json({
-        error: abortScope.signal.aborted
-          ? "A geração de voz demorou demais e foi cancelada."
-          : "Não foi possível concluir a síntese com a OpenAI.",
-      });
-    } finally {
-      abortScope.dispose();
-    }
-  });
-
-  // ElevenLabs TTS Proxy (Ultra realista para PT-BR)
   app.post("/api/tts/elevenlabs/voices", async (req, res) => {
     const abortScope = createRequestAbortScope(req, res, 25_000);
     try {
@@ -859,158 +733,61 @@ async function startServer() {
     }
   });
 
-  app.post("/api/tts/elevenlabs", async (req, res) => {
-    const abortScope = createRequestAbortScope(req, res, 65_000);
-    try {
-      const { apiKey, voiceId = "21m00Tcm4TlvDq8ikWAM", text, modelId = "eleven_multilingual_v2" } = req.body || {};
-      const key = resolveApiKey(apiKey, process.env.ELEVENLABS_API_KEY);
+  const providers = {
+    openai: ["OpenAI", "a OpenAI", "OPENAI_API_KEY"],
+    elevenlabs: ["ElevenLabs", "a ElevenLabs", "ELEVENLABS_API_KEY"],
+    azure: ["Azure", "o Azure Speech", "AZURE_SPEECH_KEY"],
+  } as const;
+  for (const id of ["openai", "elevenlabs", "azure"] as const) {
+    const [name, service, env] = providers[id];
+    app.post("/api/tts/" + id, async (req, res) => {
+      const scope = createRequestAbortScope(req, res, 65_000);
+      try {
+        const key = resolveApiKey(req.body?.apiKey, process.env[env]);
+        if (!key) return res.status(400).json(id === "azure"
+          ? { error: "A chave do Azure Speech não foi fornecida.", code: "azure_missing_api_key" }
+          : { error: name + " API Key não foi fornecida." });
 
-      if (!key) {
-        return res.status(400).json({ error: "ElevenLabs API Key não foi fornecida." });
-      }
-
-      if (typeof text !== "string" || !text.trim()) {
-        return res.status(400).json({ error: "Texto de entrada está vazio." });
-      }
-      if (text.trim().length > MAX_EXTERNAL_TTS_INPUT_CHARS) {
-        return res.status(400).json({ error: `O texto pode ter no máximo ${MAX_EXTERNAL_TTS_INPUT_CHARS} caracteres.` });
-      }
-      if (typeof voiceId !== "string" || !/^[A-Za-z0-9_-]{5,100}$/.test(voiceId)) {
-        return res.status(400).json({ error: "O identificador da voz ElevenLabs é inválido." });
-      }
-      if (typeof modelId !== "string" || !isElevenLabsModelSupported(modelId)) {
-        return res.status(400).json({ error: "O modelo de voz ElevenLabs é inválido." });
-      }
-
-      const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-        method: "POST",
-        signal: abortScope.signal,
-        headers: {
-          "xi-api-key": key.trim(),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          text: text.trim(),
-          model_id: modelId,
-          voice_settings: {
-            stability: 0.5,
-            similarity_boost: 0.75,
-          },
-        }),
-      });
-
-      if (!response.ok) {
-        return await sendExternalTtsUpstreamError(res, "ElevenLabs", response);
-      }
-
-      const audioBuffer = await readLimitedAudioResponse(response);
-      if (!audioBuffer || !isExpectedExternalAudioResponse(response, audioBuffer.byteLength)) {
-        return res.status(502).json({
-          error: "A ElevenLabs devolveu uma resposta de áudio inválida ou grande demais.",
-          code: "elevenlabs_invalid_audio",
+        const plan = planSpeech(id, req.body || {}, process.env.AZURE_SPEECH_REGION || undefined);
+        if ("error" in plan) return res.status(400).json(plan);
+        const post = (url: string, headers: Record<string, string>, body: string) =>
+          fetch(url, { method: "POST", signal: scope.signal, headers, body });
+        let response: Response;
+        if (id === "azure" && "ssml" in plan && /^[a-z][a-z0-9]{1,31}$/.test(plan.region)) {
+          response = await post(`https://${plan.region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+            "Ocp-Apim-Subscription-Key": key, "Content-Type": "application/ssml+xml",
+            "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3", "User-Agent": "RoboVoice-Studio",
+          }, plan.ssml);
+        } else if (id === "elevenlabs" && "body" in plan && "voice" in plan && /^[A-Za-z0-9_-]{5,100}$/.test(plan.voice)) {
+          response = await post(`https://api.elevenlabs.io/v1/text-to-speech/${plan.voice}`,
+            { "xi-api-key": key, "Content-Type": "application/json" }, JSON.stringify(plan.body));
+        } else if (id === "openai" && "body" in plan && !("voice" in plan)) {
+          response = await post("https://api.openai.com/v1/audio/speech",
+            { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, JSON.stringify(plan.body));
+        } else {
+          throw new Error("Plano de voz incompatível com o provedor.");
+        }
+        if (!response.ok) return await sendExternalTtsUpstreamError(res, name, response);
+        const audio = await readLimitedAudioResponse(response);
+        if (!audio || !isExpectedExternalAudioResponse(response, audio.byteLength)) {
+          return res.status(502).json({
+            error: service[0].toUpperCase() + service.slice(1) + " devolveu uma resposta de áudio inválida ou grande demais.",
+            code: id + "_invalid_audio",
+          });
+        }
+        res.set({ "Content-Type": "audio/mpeg", "Content-Length": String(audio.byteLength), "Cache-Control": "no-store" });
+        return res.send(audio);
+      } catch {
+        if (res.destroyed || res.headersSent) return res;
+        return res.status(scope.signal.aborted ? 504 : 502).json({
+          error: scope.signal.aborted ? "A geração de voz demorou demais e foi cancelada."
+            : "Não foi possível concluir a síntese com " + service + ".",
         });
+      } finally {
+        scope.dispose();
       }
-      res.set({
-        "Content-Type": "audio/mpeg",
-        "Content-Length": audioBuffer.byteLength.toString(),
-        "Cache-Control": "no-store",
-      });
-
-      return res.send(audioBuffer);
-    } catch (error: unknown) {
-      console.error("Falha no proxy de voz da ElevenLabs:", error instanceof Error ? error.message : "erro desconhecido");
-      if (res.destroyed || res.headersSent) return res;
-      return res.status(abortScope.signal.aborted ? 504 : 502).json({
-        error: abortScope.signal.aborted
-          ? "A geração de voz demorou demais e foi cancelada."
-          : "Não foi possível concluir a síntese com a ElevenLabs.",
-      });
-    } finally {
-      abortScope.dispose();
-    }
-  });
-
-  // Azure Speech: vozes neurais nativas em português brasileiro, com cota F0 mensal.
-  app.post("/api/tts/azure", async (req, res) => {
-    const abortScope = createRequestAbortScope(req, res, 65_000);
-    try {
-      const {
-        apiKey,
-        region = process.env.AZURE_SPEECH_REGION || AZURE_DEFAULT_REGION,
-        voice = AZURE_DEFAULT_VOICE,
-        input,
-        speed = 1,
-      } = req.body || {};
-      const key = resolveApiKey(apiKey, process.env.AZURE_SPEECH_KEY);
-      const normalizedRegion = normalizeAzureRegion(region);
-      const numericSpeed = Number(speed);
-
-      if (!key) {
-        return res.status(400).json({
-          error: "A chave do Azure Speech não foi fornecida.",
-          code: "azure_missing_api_key",
-        });
-      }
-      if (typeof input !== "string" || !input.trim()) {
-        return res.status(400).json({ error: "Texto de entrada está vazio." });
-      }
-      if (input.trim().length > MAX_EXTERNAL_TTS_INPUT_CHARS) {
-        return res.status(400).json({ error: `O texto pode ter no máximo ${MAX_EXTERNAL_TTS_INPUT_CHARS} caracteres.` });
-      }
-      if (!isAzureRegionValid(normalizedRegion)) {
-        return res.status(400).json({ error: "A região do Azure Speech é inválida." });
-      }
-      if (typeof voice !== "string" || !isAzureVoiceSupported(voice)) {
-        return res.status(400).json({ error: "A voz brasileira selecionada não é compatível com o Azure Speech." });
-      }
-      if (!Number.isFinite(numericSpeed) || numericSpeed < 0.5 || numericSpeed > 2) {
-        return res.status(400).json({ error: "A velocidade do Azure Speech deve estar entre 0,5 e 2." });
-      }
-
-      const response = await fetch(
-        `https://${normalizedRegion}.tts.speech.microsoft.com/cognitiveservices/v1`,
-        {
-          method: "POST",
-          signal: abortScope.signal,
-          headers: {
-            "Ocp-Apim-Subscription-Key": key,
-            "Content-Type": "application/ssml+xml",
-            "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
-            "User-Agent": "RoboVoice-Studio",
-          },
-          body: buildAzureSsml(input, voice, numericSpeed),
-        },
-      );
-
-      if (!response.ok) {
-        return await sendExternalTtsUpstreamError(res, "Azure", response);
-      }
-
-      const audioBuffer = await readLimitedAudioResponse(response);
-      if (!audioBuffer || !isExpectedExternalAudioResponse(response, audioBuffer.byteLength)) {
-        return res.status(502).json({
-          error: "O Azure Speech devolveu uma resposta de áudio inválida ou grande demais.",
-          code: "azure_invalid_audio",
-        });
-      }
-      res.set({
-        "Content-Type": "audio/mpeg",
-        "Content-Length": audioBuffer.byteLength.toString(),
-        "Cache-Control": "no-store",
-      });
-      return res.send(audioBuffer);
-    } catch (error: unknown) {
-      console.error("Falha no proxy de voz do Azure:", error instanceof Error ? error.message : "erro desconhecido");
-      if (res.destroyed || res.headersSent) return res;
-      return res.status(abortScope.signal.aborted ? 504 : 502).json({
-        error: abortScope.signal.aborted
-          ? "A geração de voz demorou demais e foi cancelada."
-          : "Não foi possível concluir a síntese com o Azure Speech.",
-      });
-    } finally {
-      abortScope.dispose();
-    }
-  });
+    });
+  }
 
   // A missing API endpoint must not return the single-page app with HTTP 200.
   const apiNotFound: express.RequestHandler = (_req, res) => {

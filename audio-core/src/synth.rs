@@ -69,3 +69,57 @@ pub unsafe extern "C" fn synth_pulse(params: *const f64, output: *mut f32, frame
         *sample = (filtered * gain) as f32;
     }
 }
+
+extern "C" {
+    fn rv_render(
+        out: *mut f32,
+        capacity: u32,
+        frames: u32,
+        count: u32,
+        index: u32,
+        period: f64,
+        base: f64,
+    ) -> u32;
+}
+
+#[no_mangle]
+extern "C" fn rv_sin(x: f64) -> f64 {
+    libm::sin(x)
+}
+#[no_mangle]
+extern "C" fn rv_cos(x: f64) -> f64 {
+    libm::cos(x)
+}
+#[no_mangle]
+extern "C" fn rv_pow(x: f64, y: f64) -> f64 {
+    libm::pow(x, y)
+}
+
+/// # Safety
+/// O worker reserva capacity amostras f32 alinhadas e graváveis. O bloco é
+/// exclusivo durante a chamada. Nenhum ponteiro sobrevive ao retorno.
+#[no_mangle]
+pub unsafe extern "C" fn synth_block(
+    out: *mut f32,
+    capacity: u32,
+    frames: u32,
+    count: u32,
+    index: u32,
+    period: f64,
+    base: f64,
+) -> u32 {
+    let length = period * f64::from(count);
+    if capacity == 0
+        || capacity > 131_072
+        || index >= count
+        || !(period > 1100.0 && period <= 131_072.0)
+        || !(12.0..=360.0).contains(&base)
+        || length > f64::from(u32::MAX - 1)
+        || (length - f64::from(frames)).abs() > 1.000001
+    {
+        return 0;
+    }
+    // SAFETY: os limites acima garantem conversões e índices representáveis.
+    // O C++ limita cada pulso à capacidade restante do bloco emprestado.
+    unsafe { rv_render(out, capacity, frames, count, index, period, base) }
+}

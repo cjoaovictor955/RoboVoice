@@ -24,7 +24,7 @@ try {
     throw new Error('O núcleo de áudio deve funcionar sem importações externas.');
   }
   writeFileSync(path.join(root, 'audio-core', 'audio-core.wasm'), bytes);
-  console.log(`Núcleo Rust: ${bytes.length} bytes de WebAssembly.`);
+  console.log(`Núcleo Rust e C++: ${bytes.length} bytes de WebAssembly.`);
 } finally {
   rmSync(buildDirectory, { recursive: true, force: true });
 }

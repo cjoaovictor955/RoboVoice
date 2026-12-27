@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AvatarProfile, Expression } from '../types';
+import { dialPreview } from './workshopPreview';
 import { FaceWorkshop, TabletPreview } from './FaceWorkshop';
 import type {
   ConversationAppearance,
@@ -42,7 +43,7 @@ interface ConversationAppearancePanelProps {
   onPreviewExpression?: (expression: Expression) => void;
 }
 
-const SECTION_BUTTON = 'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/12 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40';
+const SECTION_BUTTON = 'rv-panel-button';
 
 const BACKGROUNDS: Array<{ id: ConversationBackground; name: string; preview: string }> = [
   { id: 'aurora', name: 'Aurora', preview: 'linear-gradient(135deg,#063344,#14213d,#3b1b5a)' },
@@ -88,11 +89,17 @@ const MOTIONS: Array<{ id: FaceMotionStyle; name: string; detail: string }> = [
   { id: 'expressive', name: 'Expressiva', detail: 'Reações mais marcantes' },
 ];
 
-const GESTURE_STYLES: Array<{ id: ConversationGestureStyle; name: string; detail: string }> = [
-  { id: 'organic', name: 'Traço orgânico', detail: 'Curvas leves de luz' },
-  { id: 'robotic', name: 'Articulado', detail: 'Módulos mecânicos' },
-  { id: 'hologram', name: 'Holográfico', detail: 'Projeção translúcida' },
+const GESTURE_STYLES: Array<{ id: ConversationGestureStyle; name: string; detail: string; sample: string }> = [
+  { id: 'organic', name: 'Traço orgânico', detail: 'Curvas leves de luz',
+    sample: 'rounded-[50%] border-cyan-300/35 bg-gradient-to-r from-transparent via-cyan-300/15 to-transparent' },
+  { id: 'robotic', name: 'Articulado', detail: 'Módulos mecânicos',
+    sample: 'rounded-md border-violet-300/35 bg-[linear-gradient(90deg,transparent_48%,rgba(167,139,250,.2)_49%,rgba(167,139,250,.2)_51%,transparent_52%)]' },
+  { id: 'hologram', name: 'Holográfico', detail: 'Projeção translúcida',
+    sample: 'rounded-lg border-dashed border-sky-300/45 bg-[repeating-linear-gradient(0deg,rgba(125,211,252,.12)_0_1px,transparent_1px_4px)]' },
 ];
+
+const TILE_OPTIONS = { shellStyle: SHELLS, motionStyle: MOTIONS, gestureStyle: GESTURE_STYLES };
+const TILE_CLASSES = { shellStyle: 'p-2.5', motionStyle: 'rv-motion p-3', gestureStyle: 'rv-gesture p-2.5' };
 
 const PRESETS: Array<{
   id: string;
@@ -163,7 +170,20 @@ function SectionTitle({ children, detail }: { children: React.ReactNode; detail?
   );
 }
 
-type QuickKey = 'eyeScale' | 'mouthScale' | 'glowIntensity' | 'animationIntensity';
+const QUICK_RANGES = [
+  ['eyeScale', 'eye-scale', 'Escala dos olhos', .75, 1.3],
+  ['mouthScale', 'mouth-scale', 'Escala da boca', .75, 1.35],
+  ['glowIntensity', 'glow', 'Brilho de cena', 0, 1.5],
+  ['animationIntensity', 'motion', 'Intensidade do movimento', 0, 1.5],
+] as const;
+const SWITCHES = [
+  ['showHalo', 'Halo orbital', 'Cria uma assinatura ao redor da cabeça.'],
+  ['showShoulders', 'Busto e ombros', 'Dá peso e presença ao personagem.'],
+  ['showParticles', 'Partículas de energia', 'Movimento ambiental discreto.'],
+  ['showRings', 'Anéis reativos', 'Respondem à voz e à escuta.'],
+  ['showGrid', 'Grade técnica', 'Textura geométrica no cenário.'],
+] as const;
+type QuickKey = typeof QUICK_RANGES[number][0];
 type QuickDraft = Partial<Pick<ConversationAppearance, QuickKey>>;
 type PreviewRef = React.RefObject<((patch: QuickDraft) => void) | null>;
 
@@ -171,8 +191,40 @@ function QuickPreview({ profile, appearance, live }: {
   profile: AvatarProfile; appearance: ConversationAppearance; live: PreviewRef;
 }) {
   const [patch, setPatch] = useState<QuickDraft>({});
-  React.useImperativeHandle(live, () => setPatch, []);
-  return <TabletPreview look={{...appearance,...patch}} profile={profile}/>;
+  const art = useRef<HTMLDivElement>(null);
+  const lastPaint = useRef(-Infinity);
+  // Mantenha a escala original no SVG. Durante o arraste só a transformação
+  // das partes afetadas muda. Ao confirmar, o perfil volta a comandar a escala.
+  React.useImperativeHandle(live, () => next => {
+    // O controle e o percentual recebem cada amostra. Limite apenas a
+    // miniatura de 84 px, que pode exigir a rasterização de todo o SVG.
+    const active = Object.keys(next).length > 0;
+    if (active) {
+      const now = performance.now();
+      if (now - lastPaint.current < 120) return;
+      lastPaint.current = now;
+    } else {
+      lastPaint.current = -Infinity;
+      art.current?.removeAttribute('data-resizing');
+    }
+    if (next.eyeScale !== undefined || next.mouthScale !== undefined) {
+      art.current?.setAttribute('data-resizing', '');
+      const eyes = next.eyeScale !== undefined;
+      const scale = eyes ? (next.eyeScale ?? 1) / appearance.eyeScale
+        : (next.mouthScale ?? 1) / appearance.mouthScale;
+      art.current?.querySelectorAll<HTMLElement>(eyes ? '.rv-eyelid' : '.rv-smile svg')
+        .forEach(el => { el.style.scale = eyes ? String(scale) : scale + ' 1'; });
+    } else {
+      if (!active) {
+        art.current?.querySelectorAll<HTMLElement>('.rv-eyelid, .rv-smile svg')
+          .forEach(el => el.style.removeProperty('scale'));
+      }
+      setPatch(next);
+    }
+  }, [appearance]);
+  return <div ref={art} className="origin-top-left scale-[.215]">
+    <TabletPreview look={{...appearance,...patch}} profile={profile}/>
+  </div>;
 }
 
 function RangeControl({
@@ -183,7 +235,6 @@ function RangeControl({
   value,
   minimum,
   maximum,
-  step,
   onChange,
 }: {
   id: string;
@@ -193,38 +244,70 @@ function RangeControl({
   field: QuickKey;
   minimum: number;
   maximum: number;
-  step: number;
   onChange: (value: number) => void;
 }) {
-  const [draft, setDraft] = useState<number | null>(null);
+  const box = useRef<HTMLLabelElement>(null);
+  const dial = useRef<ReturnType<typeof dialPreview>>(null);
+  const slider = useRef<HTMLInputElement>(null);
+  const readout = useRef<HTMLSpanElement>(null);
   const pending = useRef<number | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const commit = () => {
     clearTimeout(timer.current);
     if (pending.current === null) return;
-    onChange(pending.current);
+    const next = pending.current;
     pending.current = null;
+    dial.current?.dispose();
+    dial.current = null;
+    if (readout.current) readout.current.textContent = Math.round(next * 100) + '%';
     live.current?.({});
-    setDraft(null);
+    onChange(next);
   };
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const slide = (next: number) => {
-    if (!live.current) return onChange(next);
-    // Only the thumbnail and readout need to track each intermediate position.
-    live.current({[field]:next});
-    setDraft(next);
-    pending.current = next;
+  React.useLayoutEffect(() => {
+    const input = slider.current;
+    if (!input || !readout.current) return;
+    input.value = String(value);
+    readout.current.textContent = Math.round(value * 100) + '%';
+  }, [value]);
+  useEffect(() => () => {
     clearTimeout(timer.current);
-    timer.current = window.setTimeout(commit, 120);
-  };
+    dial.current?.dispose();
+  }, []);
+  React.useLayoutEffect(() => {
+    const input = slider.current;
+    if (!input) return;
+    function slide(event: Event) {
+      if (event.type === 'input') event.stopPropagation();
+      const next = (event.currentTarget as HTMLInputElement).valueAsNumber;
+      if (event.type === 'change' && pending.current === null && next === value) return;
+      if (pending.current === null && box.current && slider.current && readout.current
+        && !matchMedia('(forced-colors: active)').matches) {
+        dial.current = dialPreview(box.current, slider.current, readout.current, minimum, maximum);
+      }
+      pending.current = next;
+      if (dial.current) dial.current.paint(next);
+      else if (readout.current) readout.current.textContent = Math.round(next * 100) + '%';
+      live.current?.({ [field]: next });
+      clearTimeout(timer.current);
+      if (event.type === 'change') commit();
+      else timer.current = window.setTimeout(commit, 220);
+    }
+    input.addEventListener('input', slide);
+    input.addEventListener('change', slide);
+    return () => {
+      input.removeEventListener('input', slide);
+      input.removeEventListener('change', slide);
+    };
+  });
   return (
-    <label htmlFor={id} className="block rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-3">
+    <label ref={box} htmlFor={id} className="rv-quick relative block rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-3">
       <span className="mb-2 flex items-center justify-between gap-3 text-[11px] text-slate-300">
         <span>{label}</span>
-        <span className="rounded-md bg-cyan-300/10 px-1.5 py-0.5 font-mono text-[11px] text-cyan-200">{Math.round((draft ?? value) * 100)}%</span>
+        <span ref={readout} className="h-5 w-12 text-center [contain:strict] rounded-md bg-cyan-300/10 px-1.5 py-0.5 font-mono text-[11px] text-cyan-200" />
       </span>
-      <input id={id} type="range" min={minimum} max={maximum} step={step} value={draft ?? value} onChange={(event) => slide(event.target.valueAsNumber)}
-        onBlur={commit} onPointerUp={commit} onPointerCancel={commit} onKeyUp={commit} className="w-full accent-cyan-400" />
+      <input ref={slider} id={id} aria-label={label} type="range" min={minimum} max={maximum} step={0.05} defaultValue={value}
+        onBlur={commit} onPointerUp={commit}
+        onPointerCancel={commit} onKeyUp={commit} className="h-6 w-full [contain:strict] accent-cyan-400" />
     </label>
   );
 }
@@ -282,6 +365,19 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
   const onCloseRef = useRef(onClose);
   onCloseRef.current = advanced ? cancelAdvanced : onClose;
   const evolved = appearance.faceMode === 'evolved';
+
+  function tiles(field: 'shellStyle' | 'motionStyle' | 'gestureStyle') {
+    return TILE_OPTIONS[field].map(option => (
+      <button key={option.id} type="button" onClick={() => update({ [field]: option.id })}
+        aria-pressed={appearance[field] === option.id} className={`rv-choice ${TILE_CLASSES[field]}`}>
+        {'surface' in option
+          ? <span className="mb-2 block h-8 rounded-xl border border-white/10" style={{ background: option.surface }} />
+          : 'sample' in option ? <span className={`mb-2 block h-6 w-full border ${option.sample}`} /> : <Activity />}
+        <span className={field === 'gestureStyle' ? 'rv-tile-title text-[11px]' : 'rv-tile-title'}>{option.name}</span>
+        <span className="rv-tile-detail">{option.detail}</span>
+      </button>
+    ));
+  }
 
   const cancelReset = () => {
     confirmResetRef.current = false;
@@ -350,7 +446,7 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
         <div className="flex min-w-0 items-center gap-3">
           {tablet ? (
             <div aria-hidden="true" className="pointer-events-none h-12 w-[84px] shrink-0 overflow-hidden rounded-xl bg-black">
-              <div className="origin-top-left scale-[.215]"><QuickPreview appearance={appearance} profile={profile} live={live}/></div>
+              <QuickPreview appearance={appearance} profile={profile} live={live}/>
             </div>
           ) : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-200"><Paintbrush className="h-4 w-4" /></span>}
           <div className="min-w-0">
@@ -364,10 +460,9 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
       <nav aria-label="Seções da personalização" className="custom-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-white/10 px-3 py-1.5">
         <button type="button" className={SECTION_BUTTON + ' rv-open-workshop'} ref={opener}
           onClick={()=>{setAdvanced(true); requestAnimationFrame(()=>closeButtonRef.current?.focus({preventScroll:true}));}}>Avançado</button>
-        <button type="button" onClick={() => jumpToSection('style')} className={SECTION_BUTTON}>Estilo</button>
-        {evolved && <button type="button" onClick={() => jumpToSection('motion')} className={SECTION_BUTTON}>Movimento</button>}
-        <button type="button" onClick={() => jumpToSection('colors')} className={SECTION_BUTTON}>Cores</button>
-        <button type="button" onClick={() => jumpToSection('details')} className={SECTION_BUTTON}>Ajustes</button>
+        {Object.entries({ style: 'Estilo', motion: 'Movimento', colors: 'Cores', details: 'Ajustes' })
+          .map(([id, label]) => (id !== 'motion' || evolved) &&
+            <button key={id} type="button" onClick={() => jumpToSection(id)} className={SECTION_BUTTON}>{label}</button>)}
       </nav>
 
       <div ref={scrollRef} className="custom-scrollbar relative min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-3 sm:p-4">
@@ -384,7 +479,7 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
             {FACE_MODES.map((mode) => {
               const selected = appearance.faceMode === mode.id;
               return (
-                <button key={mode.id} type="button" onClick={() => update({ faceMode: mode.id })} aria-pressed={selected} className={`relative rounded-2xl border px-3 py-3 text-left transition ${selected ? 'border-cyan-300/55 bg-cyan-300/[0.09] text-cyan-50 shadow-[inset_0_0_20px_rgba(34,211,238,.04)]' : 'border-white/[0.08] bg-white/[0.025] text-slate-400 hover:border-white/20 hover:text-white'}`}>
+                <button key={mode.id} type="button" onClick={() => update({ faceMode: mode.id })} aria-pressed={selected} className="rv-choice rv-generation">
                   {selected && <Check className="absolute right-2.5 top-2.5 h-3.5 w-3.5 text-cyan-200" />}
                   <span className="block text-xs font-semibold">{mode.name}</span>
                   <span className="mt-1 block pr-3 text-[11px] leading-relaxed text-slate-300">{mode.detail}</span>
@@ -416,16 +511,7 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
             <section>
               <SectionTitle>Material do casco</SectionTitle>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {SHELLS.map((shell) => {
-                  const selected = appearance.shellStyle === shell.id;
-                  return (
-                    <button key={shell.id} type="button" onClick={() => update({ shellStyle: shell.id })} aria-pressed={selected} className={`rounded-2xl border p-2.5 text-left transition ${selected ? 'border-cyan-300/55 bg-cyan-300/[0.08]' : 'border-white/[0.08] bg-white/[0.025] hover:border-white/20'}`}>
-                      <span className="mb-2 block h-8 rounded-xl border border-white/10" style={{ background: shell.surface }} />
-                      <span className={`block text-xs font-semibold ${selected ? 'text-cyan-100' : 'text-slate-300'}`}>{shell.name}</span>
-                      <span className="mt-0.5 block text-[11px] text-slate-400">{shell.detail}</span>
-                    </button>
-                  );
-                })}
+                {tiles('shellStyle')}
               </div>
             </section>
           </>
@@ -443,8 +529,9 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
               const disabled = !evolved && (shape.id === 'android' || shape.id === 'shield');
               const selected = appearance.faceShape === shape.id;
               return (
-                <button key={shape.id} type="button" disabled={disabled} onClick={() => update({ faceShape: shape.id })} aria-pressed={selected} className={`rounded-2xl border p-2 text-center transition disabled:cursor-not-allowed disabled:opacity-30 ${selected ? 'border-cyan-300/55 bg-cyan-300/[0.08] text-cyan-100' : 'border-white/[0.08] bg-white/[0.025] text-slate-300 hover:border-white/20 hover:text-slate-200'}`}>
-                  <span className={`mx-auto mb-1.5 block h-8 w-7 border ${shape.silhouette}`} style={{ borderColor: selected ? 'rgba(103,232,249,.7)' : 'rgba(255,255,255,.18)', background: selected ? 'linear-gradient(145deg,rgba(34,211,238,.2),rgba(139,92,246,.08))' : 'rgba(255,255,255,.025)' }} />
+                <button key={shape.id} type="button" disabled={disabled} onClick={() => update({ faceShape: shape.id })}
+                  aria-pressed={selected} className="rv-choice rv-design p-2">
+                  <span className={shape.silhouette} />
                   <span className="block truncate text-[11px] font-medium">{shape.name}</span>
                 </button>
               );
@@ -455,7 +542,8 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
               const disabled = !tablet && !evolved && (eye.id === 'anime' || eye.id === 'pixel');
               const selected = appearance.eyeStyle === eye.id;
               return (
-                <button key={eye.id} type="button" disabled={disabled} onClick={() => update({ eyeStyle: eye.id })} aria-pressed={selected} className={`rounded-xl border px-2 py-2 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-30 ${selected ? 'border-violet-300/55 bg-violet-300/[0.08] text-violet-100' : 'border-white/[0.08] bg-white/[0.025] text-slate-300 hover:border-white/20 hover:text-slate-200'}`}>
+                <button key={eye.id} type="button" disabled={disabled} onClick={() => update({ eyeStyle: eye.id })}
+                  aria-pressed={selected} className="rv-choice rv-eyes rounded-xl px-2 py-2 text-[11px] font-medium">
                   <Eye className="mx-auto mb-1 h-3.5 w-3.5" />{eye.name}
                 </button>
               );
@@ -467,16 +555,7 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
           <section data-appearance-section="motion">
             <SectionTitle detail="O rosto se move o tempo todo de forma sutil, sem repetir gestos decorativos.">Personalidade em movimento</SectionTitle>
             <div className="grid grid-cols-3 gap-2">
-              {MOTIONS.map((motionStyle) => {
-                const selected = appearance.motionStyle === motionStyle.id;
-                return (
-                  <button key={motionStyle.id} type="button" onClick={() => update({ motionStyle: motionStyle.id })} aria-pressed={selected} className={`rounded-2xl border p-3 text-left transition ${selected ? 'border-cyan-300/55 bg-cyan-300/[0.08]' : 'border-white/[0.08] bg-white/[0.025] hover:border-white/20'}`}>
-                    <Activity className={`mb-2 h-4 w-4 ${selected ? 'text-cyan-200' : 'text-slate-400'}`} />
-                    <span className={`block text-xs font-semibold ${selected ? 'text-cyan-100' : 'text-slate-300'}`}>{motionStyle.name}</span>
-                    <span className="mt-0.5 hidden text-[11px] leading-relaxed text-slate-400 sm:block">{motionStyle.detail}</span>
-                  </button>
-                );
-              })}
+              {tiles('motionStyle')}
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <button type="button" onClick={() => update({ gestureMode: 'contextual' })} aria-pressed={appearance.gestureMode === 'contextual'} className={`rounded-2xl border p-3 text-left transition ${appearance.gestureMode === 'contextual' ? 'border-emerald-300/45 bg-emerald-300/[0.07]' : 'border-white/[0.08] bg-white/[0.025]'}`}>
@@ -490,16 +569,7 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
             </div>
             <p className="mb-2 mt-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">Acabamento da linguagem corporal</p>
             <div className="grid grid-cols-3 gap-2">
-              {GESTURE_STYLES.map((gestureStyle) => {
-                const selected = appearance.gestureStyle === gestureStyle.id;
-                return (
-                  <button key={gestureStyle.id} type="button" onClick={() => update({ gestureStyle: gestureStyle.id })} aria-pressed={selected} className={`rounded-2xl border p-2.5 text-left transition ${selected ? 'border-violet-300/45 bg-violet-300/[0.07]' : 'border-white/[0.08] bg-white/[0.025] hover:border-white/20'}`}>
-                    <span className={`mb-2 block h-6 w-full border ${gestureStyle.id === 'organic' ? 'rounded-[50%] border-cyan-300/35 bg-gradient-to-r from-transparent via-cyan-300/15 to-transparent' : gestureStyle.id === 'robotic' ? 'rounded-md border-violet-300/35 bg-[linear-gradient(90deg,transparent_48%,rgba(167,139,250,.2)_49%,rgba(167,139,250,.2)_51%,transparent_52%)]' : 'rounded-lg border-dashed border-sky-300/45 bg-[repeating-linear-gradient(0deg,rgba(125,211,252,.12)_0_1px,transparent_1px_4px)]'}`} />
-                    <span className={`block text-[11px] font-semibold ${selected ? 'text-violet-100' : 'text-slate-300'}`}>{gestureStyle.name}</span>
-                    <span className="mt-0.5 hidden text-[11px] text-slate-400 sm:block">{gestureStyle.detail}</span>
-                  </button>
-                );
-              })}
+              {tiles('gestureStyle')}
             </div>
           </section>
         )}
@@ -509,14 +579,14 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
             <SectionTitle detail="Escolha uma reação para vê-la por alguns segundos com o editor fechado. O teste preserva seus ajustes.">Laboratório de atuação</SectionTitle>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {GESTURE_PREVIEWS.map(({ id, name, Icon }) => (
-                <button key={id} type="button" onClick={() => onPreviewGesture?.(id)} className="min-h-11 rounded-xl border border-white/[0.08] bg-black/15 px-1.5 py-2 text-[11px] font-medium text-slate-400 transition hover:border-cyan-300/35 hover:text-cyan-100">
+                <button key={id} type="button" onClick={() => onPreviewGesture?.(id)} className="rv-preview-reaction px-1.5 font-medium text-slate-400 hover:border-cyan-300/35 hover:text-cyan-100">
                   <Icon className="mx-auto mb-1 h-3.5 w-3.5" />{name}
                 </button>
               ))}
             </div>
             <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-5">
               {EXPRESSIONS.map((mood) => (
-                <button key={mood.id} type="button" onClick={() => onPreviewExpression?.(mood.id)} className="min-h-11 rounded-xl border border-white/[0.08] bg-black/15 px-1 py-2 text-[11px] text-slate-300 transition hover:border-violet-300/35 hover:text-violet-100">
+                <button key={mood.id} type="button" onClick={() => onPreviewExpression?.(mood.id)} className="rv-preview-reaction px-1 text-slate-300 hover:border-violet-300/35 hover:text-violet-100">
                   <Smile className="mx-auto mb-1 h-3 w-3" />{mood.name}
                 </button>
               ))}
@@ -527,9 +597,13 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
         <section data-appearance-section="colors">
           <SectionTitle>Paleta e ambiente</SectionTitle>
           <ToggleControl label="Harmonizar com o perfil" detail="Usa as cores da assistente escolhida." checked={appearance.useProfileColors} onChange={(useProfileColors) => update({ useProfileColors })} />
-          <div className={`mt-2 grid grid-cols-2 gap-2 transition ${appearance.useProfileColors ? 'pointer-events-none opacity-35' : ''}`} aria-disabled={appearance.useProfileColors}>
-            <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2.5 text-xs text-slate-300">Luz principal<input type="color" value={appearance.primaryColor} onChange={(event) => update({ primaryColor: event.target.value })} disabled={appearance.useProfileColors} className="h-8 w-11 cursor-pointer rounded-lg border-0 bg-transparent p-0" aria-label="Cor principal do rosto" /></label>
-            <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2.5 text-xs text-slate-300">Luz de apoio<input type="color" value={appearance.secondaryColor} onChange={(event) => update({ secondaryColor: event.target.value })} disabled={appearance.useProfileColors} className="h-8 w-11 cursor-pointer rounded-lg border-0 bg-transparent p-0" aria-label="Cor secundária do rosto" /></label>
+          <div className={`rv-palettes mt-2 grid grid-cols-2 gap-2 transition ${appearance.useProfileColors ? 'pointer-events-none opacity-35' : ''}`} aria-disabled={appearance.useProfileColors}>
+            {(['primaryColor', 'secondaryColor'] as const).map(field => (
+              <label key={field}>{field === 'primaryColor' ? 'Luz principal' : 'Luz de apoio'}
+                <input type="color" value={appearance[field]} onChange={event => update({ [field]: event.target.value })}
+                  disabled={appearance.useProfileColors} aria-label={field === 'primaryColor' ? 'Cor principal do rosto' : 'Cor secundária do rosto'} />
+              </label>
+            ))}
           </div>
           <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5">
             {BACKGROUNDS.map((background) => {
@@ -549,17 +623,15 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
             Ajustes finos <span className="text-lg font-light text-slate-400 transition group-open:rotate-45">+</span>
           </summary>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            <RangeControl live={live} field="eyeScale" id="appearance-eye-scale" label="Escala dos olhos" value={appearance.eyeScale} minimum={0.75} maximum={1.3} step={0.05} onChange={(eyeScale) => update({ eyeScale })} />
-            <RangeControl live={live} field="mouthScale" id="appearance-mouth-scale" label="Escala da boca" value={appearance.mouthScale} minimum={0.75} maximum={1.35} step={0.05} onChange={(mouthScale) => update({ mouthScale })} />
-            <RangeControl live={live} field="glowIntensity" id="appearance-glow" label="Brilho de cena" value={appearance.glowIntensity} minimum={0} maximum={1.5} step={0.05} onChange={(glowIntensity) => update({ glowIntensity })} />
-            <RangeControl live={live} field="animationIntensity" id="appearance-motion" label="Intensidade do movimento" value={appearance.animationIntensity} minimum={0} maximum={1.5} step={0.05} onChange={(animationIntensity) => update({ animationIntensity })} />
+            {QUICK_RANGES.map(([field, id, label, minimum, maximum]) => (
+              <RangeControl key={field} field={field} id={'appearance-' + id} live={live} label={label}
+                value={appearance[field]} minimum={minimum} maximum={maximum} onChange={value => update({ [field]: value })} />
+            ))}
           </div>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <ToggleControl label="Halo orbital" detail="Cria uma assinatura ao redor da cabeça." checked={appearance.showHalo} onChange={(showHalo) => update({ showHalo })} />
-            <ToggleControl label="Busto e ombros" detail="Dá peso e presença ao personagem." checked={appearance.showShoulders} onChange={(showShoulders) => update({ showShoulders })} />
-            <ToggleControl label="Partículas de energia" detail="Movimento ambiental discreto." checked={appearance.showParticles} onChange={(showParticles) => update({ showParticles })} />
-            <ToggleControl label="Anéis reativos" detail="Respondem à voz e à escuta." checked={appearance.showRings} onChange={(showRings) => update({ showRings })} />
-            <ToggleControl label="Grade técnica" detail="Textura geométrica no cenário." checked={appearance.showGrid} onChange={(showGrid) => update({ showGrid })} />
+            {SWITCHES.map(([field, label, detail]) => (
+              <ToggleControl key={field} label={label} detail={detail} checked={appearance[field]} onChange={value => update({ [field]: value })} />
+            ))}
           </div>
         </details>
       </div>

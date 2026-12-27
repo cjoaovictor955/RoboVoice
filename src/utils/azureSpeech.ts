@@ -1,3 +1,5 @@
+import catalog from './voices.json' with { type: 'json' };
+import { voiceList } from './voiceList';
 export const AZURE_DEFAULT_REGION = 'brazilsouth';
 export const AZURE_DEFAULT_VOICE = 'pt-BR-FranciscaNeural';
 
@@ -8,24 +10,7 @@ export interface AzureVoiceOption {
   description: string;
 }
 
-export const AZURE_PT_BR_VOICES: AzureVoiceOption[] = [
-  { id: 'pt-BR-FranciscaNeural', name: 'Francisca', gender: 'female', description: 'Voz neural brasileira; estilo calmo disponível' },
-  { id: 'pt-BR-BrendaNeural', name: 'Brenda', gender: 'female', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-ElzaNeural', name: 'Elza', gender: 'female', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-GiovannaNeural', name: 'Giovanna', gender: 'female', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-LeilaNeural', name: 'Leila', gender: 'female', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-LeticiaNeural', name: 'Leticia', gender: 'female', description: 'Voz infantil brasileira' },
-  { id: 'pt-BR-ManuelaNeural', name: 'Manuela', gender: 'female', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-ThalitaNeural', name: 'Thalita', gender: 'female', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-YaraNeural', name: 'Yara', gender: 'female', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-AntonioNeural', name: 'Antonio', gender: 'male', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-DonatoNeural', name: 'Donato', gender: 'male', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-FabioNeural', name: 'Fabio', gender: 'male', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-HumbertoNeural', name: 'Humberto', gender: 'male', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-JulioNeural', name: 'Julio', gender: 'male', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-NicolauNeural', name: 'Nicolau', gender: 'male', description: 'Voz neural brasileira' },
-  { id: 'pt-BR-ValerioNeural', name: 'Valerio', gender: 'male', description: 'Voz neural brasileira' },
-];
+export const AZURE_PT_BR_VOICES: AzureVoiceOption[] = voiceList(catalog.azure);
 
 const AZURE_VOICE_IDS = new Set(AZURE_PT_BR_VOICES.map((voice) => voice.id));
 

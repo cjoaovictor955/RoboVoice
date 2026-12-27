@@ -1,0 +1,32 @@
+use std::{env, path::PathBuf, process::Command};
+
+fn main() {
+    println!("cargo:rerun-if-env-changed=ROBOVOICE_ZIG");
+    println!("cargo:rerun-if-changed=src/studio.cpp");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("studio.o");
+    let zig = env::var_os("ROBOVOICE_ZIG").unwrap_or_else(|| "zig".into());
+    let status = Command::new(zig)
+        .args([
+            "c++",
+            "-target",
+            "wasm32-freestanding",
+            "-mcpu=baseline",
+            "-std=c++17",
+            "-O3",
+            "-g0",
+            "-ffp-contract=off",
+            "-fno-exceptions",
+            "-fno-rtti",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-c",
+            "src/studio.cpp",
+            "-o",
+        ])
+        .arg(&out)
+        .status()
+        .expect("Instale Zig 0.14.1 no PATH ou defina ROBOVOICE_ZIG");
+    assert!(status.success(), "Erro ao compilar o Estúdio");
+    println!("cargo:rustc-link-arg={}", out.display());
+}

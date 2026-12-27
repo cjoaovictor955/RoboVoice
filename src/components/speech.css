@@ -1,0 +1,188 @@
+@layer components {
+  .rv-workspace-grid-backdrop {
+    @apply pointer-events-none fixed inset-0 -z-10 opacity-70 [background-image:linear-gradient(rgba(255,255,255,.018)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.018)_1px,transparent_1px)] [background-size:48px_48px] [mask-image:linear-gradient(to_bottom,black,transparent_78%)];
+  }
+  .rv-skip-link {
+    @apply sr-only z-[10000] rounded-lg bg-cyan-400 px-4 py-2 font-bold text-black focus:not-sr-only focus:fixed focus:left-4 focus:top-4;
+  }
+
+  .rv-studio-layout, .rv-chat-layout, .rv-lab-layout {
+    @apply grid min-w-0 items-start gap-5 2xl:gap-7;
+  }
+  .rv-studio-layout {
+    @apply xl:grid-cols-[minmax(340px,0.72fr)_minmax(0,1.28fr)];
+  }
+  .rv-chat-layout {
+    @apply xl:grid-cols-[minmax(300px,0.64fr)_minmax(0,1.36fr)];
+  }
+  .rv-lab-layout {
+    @apply xl:grid-cols-[minmax(380px,0.86fr)_minmax(0,1.14fr)];
+  }
+
+  .rv-download-status, .rv-toast {
+    @apply fixed bottom-4 left-1/2 z-[900] -translate-x-1/2 border px-4 py-3 text-xs shadow-2xl;
+  }
+  .rv-download-status {
+    @apply flex w-[min(42rem,calc(100vw-2rem))] flex-col gap-3 rounded-2xl bg-[#101418]/98 sm:flex-row sm:items-center;
+  }
+
+  .rv-download-retry, .rv-download-dismiss {
+    @apply rounded-lg border transition focus-visible:outline-2 focus-visible:outline-offset-2;
+  }
+  .rv-download-retry {
+    @apply border-emerald-400/30 bg-emerald-400/10 px-3 py-2 font-bold text-emerald-200 hover:bg-emerald-400/20 focus-visible:outline-emerald-400;
+  }
+  .rv-download-dismiss {
+    @apply h-9 w-9 border-white/10 text-base text-slate-400 hover:bg-white/5 hover:text-white focus-visible:outline-cyan-400;
+  }
+  .rv-toast {
+    @apply max-w-[calc(100vw-2rem)] rounded-xl bg-[#101418];
+  }
+
+  .rv-message-input {
+    @apply min-w-0 flex-1 rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-sm text-white outline-hidden focus:border-cyan-500;
+  }
+  .rv-message-send {
+    @apply min-h-11 min-w-11 rounded-xl bg-cyan-500 px-4 text-black hover:bg-cyan-400 disabled:opacity-40;
+  }
+  .rv-message-bubble {
+    @apply min-w-0 max-w-[82%] [overflow-wrap:anywhere] rounded-2xl px-4 py-3 text-sm leading-relaxed;
+  }
+  .rv-message-replay {
+    @apply mt-2 flex min-h-11 items-center gap-1 text-sm text-violet-300 hover:text-white disabled:opacity-40;
+  }
+  .rv-chat-stage {
+    @apply flex max-w-full shrink-0 items-center gap-2 rounded-full border px-3 py-2;
+  }
+  .rv-chat-notice {
+    @apply flex flex-col gap-3 rounded-2xl border border-amber-400/25 bg-amber-400/[0.07] p-4 lg:flex-row lg:items-center lg:justify-between;
+  }
+
+  .rv-connect-groq, .rv-use-groq, .rv-provider-key {
+    @apply rounded-xl px-3 py-2 text-xs;
+  }
+  .rv-connect-groq {
+    @apply min-h-11 whitespace-nowrap bg-amber-300 font-bold text-amber-950 hover:bg-amber-200;
+  }
+  .rv-use-groq {
+    @apply border border-violet-300/25 bg-violet-300/10 font-bold text-violet-100 hover:bg-violet-300/20;
+  }
+  .rv-provider-key {
+    @apply inline-flex items-center gap-1 border border-white/10 bg-white/[0.06] font-semibold text-slate-100 hover:bg-white/10;
+  }
+  .rv-chat-columns {
+    @apply grid gap-4 items-start md:grid-cols-[minmax(0,1fr)_minmax(17rem,19rem)];
+  }
+  .rv-transcript {
+    @apply order-last flex h-[clamp(20rem,60dvh,29rem)] min-h-80 min-w-0 flex-col rounded-2xl border border-white/10 bg-[#08080A] md:order-first;
+  }
+  .rv-tool-shimmer {
+    @apply pointer-events-none absolute inset-0 opacity-40 [background-image:linear-gradient(90deg,transparent,rgba(255,255,255,.08),transparent)] [background-size:220%_100%] animate-[shimmer_1.8s_linear_infinite];
+  }
+  .rv-tool-icon {
+    @apply relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border;
+  }
+  .rv-empty-transcript {
+    @apply flex h-full min-h-[250px] flex-col items-center justify-center text-center;
+  }
+  .rv-empty-mic {
+    @apply mb-4 rounded-full border border-cyan-500/20 bg-cyan-500/10 p-5 text-cyan-400;
+  }
+  .rv-chat-photo {
+    @apply ml-auto max-w-sm overflow-hidden rounded-2xl border border-fuchsia-400/20 bg-fuchsia-500/5 p-2;
+  }
+  .rv-chat-caption {
+    @apply mt-1.5 flex items-center justify-between gap-3 px-1 text-xs text-fuchsia-200;
+  }
+  .rv-save-photo {
+    @apply inline-flex items-center gap-1 rounded-lg border border-fuchsia-300/15 px-2 py-1 font-semibold text-fuchsia-200 hover:border-fuchsia-300/35 hover:text-white;
+  }
+  .rv-web-source {
+    @apply block rounded-lg border border-white/8 bg-black/20 px-2.5 py-2 hover:border-sky-400/30;
+  }
+
+  .rv-chat-error, .rv-voice-notice {
+    @apply mx-4 mb-3 flex items-start gap-2 rounded-xl border p-3 text-xs;
+  }
+  .rv-chat-error {
+    @apply border-rose-500/30 bg-rose-500/10 text-rose-200;
+  }
+  .rv-voice-notice {
+    @apply border-amber-400/25 bg-amber-400/[0.08] leading-relaxed text-amber-100;
+  }
+  .rv-chat-controls {
+    @apply order-first flex min-w-0 flex-col gap-3 rounded-2xl border border-white/10 bg-black/20 p-3 md:order-last;
+  }
+
+  .rv-send-recording, .rv-listen {
+    @apply flex h-24 w-24 items-center justify-center rounded-full border-4;
+  }
+  .rv-send-recording {
+    @apply flex-col gap-1 border-emerald-400/30 bg-emerald-300 font-semibold text-slate-950 hover:bg-emerald-200;
+  }
+  .rv-listen {
+    @apply text-black transition disabled:opacity-40;
+  }
+
+  .rv-stop-chat, .rv-clear-chat {
+    @apply flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-300 disabled:opacity-40;
+  }
+  .rv-stop-chat {
+    @apply hover:bg-white/5;
+  }
+  .rv-clear-chat {
+    @apply hover:text-rose-300;
+  }
+  .rv-continuous {
+    @apply flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 p-3;
+  }
+
+  .rv-transcription, .rv-voice-output, .rv-device-voice {
+    @apply min-h-11 w-full min-w-0 rounded-xl border border-white/10 bg-[#09090B] px-2 py-2 text-sm text-white outline-hidden;
+  }
+  .rv-transcription {
+    @apply focus:border-cyan-500;
+  }
+  .rv-voice-output {
+    @apply focus:border-amber-500;
+  }
+
+  .rv-configure-voice, .rv-preview-voice, .rv-repeat-answer {
+    @apply min-h-11 items-center border;
+  }
+  .rv-configure-voice {
+    @apply mt-2 inline-flex w-full justify-center rounded-lg border-amber-400/20 text-sm font-medium text-amber-300 hover:text-white disabled:opacity-50;
+  }
+  .rv-preview-voice {
+    @apply flex gap-1 rounded-lg border-cyan-400/20 px-2 py-1 text-xs font-semibold text-cyan-300 transition hover:border-cyan-300/50 hover:text-white disabled:opacity-40;
+  }
+  .rv-device-voice {
+    @apply mt-2 focus:border-cyan-500;
+  }
+  .rv-repeat-answer {
+    @apply mt-2 flex w-full justify-center gap-2 rounded-xl border-cyan-400/30 px-3 text-cyan-200 hover:bg-cyan-400/10 disabled:opacity-50;
+  }
+
+  .rv-fullscreen-error, .rv-fullscreen-controls {
+    @apply pointer-events-auto border bg-slate-950/95;
+  }
+  .rv-fullscreen-error {
+    @apply mb-2 max-h-[25dvh] max-w-lg overflow-auto rounded-xl border-rose-300/30 px-3 py-2 text-center text-sm text-rose-100;
+  }
+  .rv-fullscreen-controls {
+    @apply relative flex w-full max-w-[18rem] items-center gap-1.5 rounded-full border-white/15 p-1.5 text-slate-100;
+  }
+
+  .rv-fullscreen-mic, .rv-discard-recording, .rv-fullscreen-continuous {
+    @apply inline-flex min-h-12 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-cyan-300;
+  }
+  .rv-fullscreen-mic {
+    @apply min-w-0 flex-1 touch-manipulation gap-2 px-2 py-1 font-semibold text-slate-950 focus-visible:outline-offset-2;
+  }
+  .rv-discard-recording {
+    @apply w-[6.75rem] gap-1 text-sm text-slate-200 hover:bg-white/10;
+  }
+  .rv-fullscreen-continuous {
+    @apply w-[6.75rem] gap-1 text-sm hover:bg-white/10 disabled:opacity-60;
+  }
+}

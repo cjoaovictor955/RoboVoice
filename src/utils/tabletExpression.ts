@@ -1,3 +1,4 @@
+import { getBrowserAudioCore } from './browserAudioCore';
 import type { ConversationStage } from '../components/VoiceChat';
 import type { Expression, VisemeMorphTarget } from '../types';
 import type { AuraSpeechMood } from './faceBehavior';
@@ -30,7 +31,14 @@ export function touchGaze(x: number, y: number, width: number, height: number) {
 }
 
 // Keep the top and bottom lips together for closed consonants, even when audio is loud.
-export function tabletLips(morph: VisemeMorphTarget, level: number) {
+export function tabletLips(morph: VisemeMorphTarget, level: number, core = getBrowserAudioCore()) {
+  if (core) {
+    const frame = new Float64Array([0, morph.openY, morph.scaleX, morph.roundness, morph.curve, morph.teeth, level]);
+    if (core.runKernel('face', frame)) {
+      const [halfWidth, opening, bend, teeth] = frame;
+      return { halfWidth, opening, bend, teeth };
+    }
+  }
   const open = Math.max(0, Math.min(1, morph.openY));
   const roundness = Math.min(1, Math.max(0, morph.roundness));
   const halfWidth = Math.min(62, Math.max(19, 45 * morph.scaleX - roundness * 5));

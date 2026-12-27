@@ -21,6 +21,15 @@ const VISEMES_LIST: { id: VisemeType; title: string; desc: string; phonemes: str
   { id: 'SURPRISE', title: 'SURPRISE (Espanto)', desc: 'Abertura vertical máxima', phonemes: '!, ?, Exclamações' },
 ];
 
+const METERS = [
+  { key: 'openY', label: 'Abertura Y (openY)', tone: 'text-cyan-300', bar: 'bg-cyan-400', min: 0, range: 1 },
+  { key: 'roundness', label: 'Arredondamento', tone: 'text-violet-300', bar: 'bg-violet-400', min: 0, range: 1 },
+  { key: 'scaleX', label: 'Largura X (scaleX)', tone: 'text-cyan-300', bar: 'bg-cyan-400', min: 0, range: 1.6 },
+  { key: 'curve', label: 'Curvatura (curve)', tone: 'text-amber-300', bar: 'bg-amber-400', min: -1, range: 2 },
+  { key: 'teeth', label: 'Grade (teeth)', tone: 'text-cyan-300', bar: 'bg-cyan-400', min: 0, range: 1 },
+  { key: 'glowBoost', label: 'Brilho (glow)', tone: 'text-emerald-300', bar: 'bg-emerald-400', min: 1, range: 1 },
+] as const;
+
 export const PhonemeLab: React.FC<PhonemeLabProps> = ({
   activeViseme,
   currentMorph,
@@ -48,11 +57,7 @@ export const PhonemeLab: React.FC<PhonemeLabProps> = ({
               type="button"
               onClick={() => onSelectViseme(item.id)}
               aria-pressed={isSelected}
-              className={`flex flex-col items-start p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                isSelected
-                  ? 'bg-cyan-500/10 border-cyan-400 text-cyan-200 ring-1 ring-cyan-400/40 shadow-[0_0_15px_rgba(6,182,212,0.2)]'
-                  : 'bg-[#0A0A0B] border-white/5 hover:border-white/15 text-slate-300 hover:bg-[#0F0F12]'
-              }`}
+              className="rv-viseme"
             >
               <div className="flex items-center justify-between w-full mb-1">
                 <span className="font-mono font-bold text-xs">{item.id}</span>
@@ -84,89 +89,21 @@ export const PhonemeLab: React.FC<PhonemeLabProps> = ({
         </p>
 
         <div className="grid grid-cols-2 gap-3 font-mono text-xs sm:grid-cols-3 xl:grid-cols-6">
-          {/* openY */}
-          <div className="flex flex-col gap-1.5 p-3 bg-white/5 rounded-xl border border-white/5">
-            <span className="text-slate-400 text-[10px] uppercase tracking-wider">Abertura Y (openY)</span>
-            <div className="flex items-center justify-between">
-              <div className="w-16 bg-white/10 h-1.5 rounded-full overflow-hidden">
-                <div
-                  className="bg-cyan-400 h-full rounded-full transition-all duration-75"
-                  style={{ width: `${Math.round(currentMorph.openY * 100)}%` }}
-                />
+          {METERS.map(({ key, label, tone, bar, min, range }) => {
+            const value = currentMorph[key];
+            const width = Math.round((value - min) / range * 100);
+            return (
+              <div key={key} className="flex flex-col gap-1.5 p-3 bg-white/5 rounded-xl border border-white/5">
+                <span className="text-slate-400 text-[10px] uppercase tracking-wider">{label}</span>
+                <div className="flex items-center justify-between">
+                  <div className="w-16 bg-white/10 h-1.5 rounded-full overflow-hidden">
+                    <div className={`${bar} h-full rounded-full transition-all duration-75`} style={{ width: `${width}%` }} />
+                  </div>
+                  <span className={`${tone} font-bold`}>{value.toFixed(2)}</span>
+                </div>
               </div>
-              <span className="text-cyan-300 font-bold">{currentMorph.openY.toFixed(2)}</span>
-            </div>
-          </div>
-
-          {/* roundness */}
-          <div className="flex flex-col gap-1.5 p-3 bg-white/5 rounded-xl border border-white/5">
-            <span className="text-slate-400 text-[10px] uppercase tracking-wider">Arredondamento</span>
-            <div className="flex items-center justify-between">
-              <div className="w-16 bg-white/10 h-1.5 rounded-full overflow-hidden">
-                <div
-                  className="bg-violet-400 h-full rounded-full transition-all duration-75"
-                  style={{ width: `${Math.round(currentMorph.roundness * 100)}%` }}
-                />
-              </div>
-              <span className="text-violet-300 font-bold">{currentMorph.roundness.toFixed(2)}</span>
-            </div>
-          </div>
-
-          {/* scaleX */}
-          <div className="flex flex-col gap-1.5 p-3 bg-white/5 rounded-xl border border-white/5">
-            <span className="text-slate-400 text-[10px] uppercase tracking-wider">Largura X (scaleX)</span>
-            <div className="flex items-center justify-between">
-              <div className="w-16 bg-white/10 h-1.5 rounded-full overflow-hidden">
-                <div
-                  className="bg-cyan-400 h-full rounded-full transition-all duration-75"
-                  style={{ width: `${Math.round((currentMorph.scaleX / 1.6) * 100)}%` }}
-                />
-              </div>
-              <span className="text-cyan-300 font-bold">{currentMorph.scaleX.toFixed(2)}</span>
-            </div>
-          </div>
-
-          {/* curve */}
-          <div className="flex flex-col gap-1.5 p-3 bg-white/5 rounded-xl border border-white/5">
-            <span className="text-slate-400 text-[10px] uppercase tracking-wider">Curvatura (curve)</span>
-            <div className="flex items-center justify-between">
-              <div className="w-16 bg-white/10 h-1.5 rounded-full overflow-hidden">
-                <div
-                  className="bg-amber-400 h-full rounded-full transition-all duration-75"
-                  style={{ width: `${Math.round(((currentMorph.curve + 1) / 2) * 100)}%` }}
-                />
-              </div>
-              <span className="text-amber-300 font-bold">{currentMorph.curve.toFixed(2)}</span>
-            </div>
-          </div>
-
-          {/* teeth */}
-          <div className="flex flex-col gap-1.5 p-3 bg-white/5 rounded-xl border border-white/5">
-            <span className="text-slate-400 text-[10px] uppercase tracking-wider">Grade (teeth)</span>
-            <div className="flex items-center justify-between">
-              <div className="w-16 bg-white/10 h-1.5 rounded-full overflow-hidden">
-                <div
-                  className="bg-cyan-400 h-full rounded-full transition-all duration-75"
-                  style={{ width: `${Math.round(currentMorph.teeth * 100)}%` }}
-                />
-              </div>
-              <span className="text-cyan-300 font-bold">{currentMorph.teeth.toFixed(2)}</span>
-            </div>
-          </div>
-
-          {/* glowBoost */}
-          <div className="flex flex-col gap-1.5 p-3 bg-white/5 rounded-xl border border-white/5">
-            <span className="text-slate-400 text-[10px] uppercase tracking-wider">Brilho (glow)</span>
-            <div className="flex items-center justify-between">
-              <div className="w-16 bg-white/10 h-1.5 rounded-full overflow-hidden">
-                <div
-                  className="bg-emerald-400 h-full rounded-full transition-all duration-75"
-                  style={{ width: `${Math.round(((currentMorph.glowBoost - 1) / 1) * 100)}%` }}
-                />
-              </div>
-              <span className="text-emerald-300 font-bold">{currentMorph.glowBoost.toFixed(2)}</span>
-            </div>
-          </div>
+            );
+          })}
         </div>
       </div>
     </section>

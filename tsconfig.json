@@ -1,4 +1,5 @@
 {
+  "exclude": ["node_modules", "build", "dist", "docs", "desktop/target", "server/core/target"],
   "compilerOptions": {
     "target": "ES2022",
     "experimentalDecorators": true,

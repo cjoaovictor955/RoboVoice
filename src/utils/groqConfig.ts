@@ -1,3 +1,6 @@
+import catalog from './voices.json' with { type: 'json' };
+import { voiceList } from './voiceList';
+
 export const GROQ_ENGLISH_MODEL = 'canopylabs/orpheus-v1-english';
 export const GROQ_ARABIC_MODEL = 'canopylabs/orpheus-arabic-saudi';
 export const GROQ_MAX_INPUT_CHARS = 200;
@@ -26,24 +29,6 @@ export function getGroqModelTermsUrl(modelId: string): string {
   return `https://console.groq.com/playground?model=${encodeURIComponent(modelId)}`;
 }
 
-const ENGLISH_VOICES: GroqVoiceOption[] = [
-  { id: 'autumn', name: 'Autumn', gender: 'female', desc: 'Expressiva, clara e dinâmica', lang: 'Inglês', recommendedFor: 'Narração e diálogos vívidos' },
-  { id: 'diana', name: 'Diana', gender: 'female', desc: 'Profissional, nítida e articulada', lang: 'Inglês', recommendedFor: 'Avisos e tutoriais' },
-  { id: 'hannah', name: 'Hannah', gender: 'female', desc: 'Calorosa, suave e amigável', lang: 'Inglês', recommendedFor: 'Assistente pessoal' },
-  { id: 'austin', name: 'Austin', gender: 'male', desc: 'Enérgico, confiante e jovem', lang: 'Inglês', recommendedFor: 'Apresentações e personagens ativos' },
-  { id: 'daniel', name: 'Daniel', gender: 'male', desc: 'Equilibrado, firme e confiável', lang: 'Inglês', recommendedFor: 'Leitura técnica' },
-  { id: 'troy', name: 'Troy', gender: 'male', desc: 'Grave, robusto e cinematográfico', lang: 'Inglês', recommendedFor: 'Narração profunda' },
-];
-
-const ARABIC_VOICES: GroqVoiceOption[] = [
-  { id: 'abdullah', name: 'Abdullah', gender: 'male', desc: 'Natural e articulada no dialeto saudita', lang: 'Árabe saudita' },
-  { id: 'fahad', name: 'Fahad', gender: 'male', desc: 'Firme e clara no dialeto saudita', lang: 'Árabe saudita' },
-  { id: 'sultan', name: 'Sultan', gender: 'male', desc: 'Marcante e expressiva no dialeto saudita', lang: 'Árabe saudita' },
-  { id: 'lulwa', name: 'Lulwa', gender: 'female', desc: 'Suave e natural no dialeto saudita', lang: 'Árabe saudita' },
-  { id: 'noura', name: 'Noura', gender: 'female', desc: 'Clara e acolhedora no dialeto saudita', lang: 'Árabe saudita' },
-  { id: 'aisha', name: 'Aisha', gender: 'female', desc: 'Expressiva e natural no dialeto saudita', lang: 'Árabe saudita' },
-];
-
 export const GROQ_MODELS: GroqModelOption[] = [
   {
     id: GROQ_ENGLISH_MODEL,
@@ -63,26 +48,19 @@ export const GROQ_MODELS: GroqModelOption[] = [
   },
 ];
 
-const GROQ_VOICES_BY_MODEL: Record<string, GroqVoiceOption[]> = {
-  [GROQ_ENGLISH_MODEL]: ENGLISH_VOICES,
-  [GROQ_ARABIC_MODEL]: ARABIC_VOICES,
+const voices = {
+  [GROQ_ENGLISH_MODEL]: voiceList(catalog.groq[GROQ_ENGLISH_MODEL]),
+  [GROQ_ARABIC_MODEL]: voiceList(catalog.groq[GROQ_ARABIC_MODEL]),
 };
-
-export const GROQ_EMOTION_TAGS = [
-  { tag: '[cheerful]', label: 'Alegre 😄', desc: 'Tom animado e positivo' },
-  { tag: '[whisper]', label: 'Sussurro 🤫', desc: 'Tom suave e confidencial' },
-  { tag: '[excited]', label: 'Entusiasmado ⚡', desc: 'Voz rápida e enérgica' },
-  { tag: '[calm]', label: 'Calmo 🌿', desc: 'Cadência serena e pausada' },
-  { tag: '[sad]', label: 'Melancólico 🥺', desc: 'Tom emotivo e baixo' },
-  { tag: '[curious]', label: 'Curioso 🧐', desc: 'Entonação questionadora' },
-];
+export const GROQ_EMOTION_TAGS = catalog.directions;
 
 export function getGroqModel(modelId: string): GroqModelOption | undefined {
   return GROQ_MODELS.find((model) => model.id === modelId);
 }
 
 export function getGroqVoicesForModel(modelId: string): GroqVoiceOption[] {
-  return GROQ_VOICES_BY_MODEL[modelId] || [];
+  if (modelId !== GROQ_ENGLISH_MODEL && modelId !== GROQ_ARABIC_MODEL) return [];
+  return voices[modelId];
 }
 
 export function isGroqModelSupported(modelId: string): boolean {

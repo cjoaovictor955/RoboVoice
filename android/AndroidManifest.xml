@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="br.org.cep.robovoice.experimental" android:versionCode="510" android:versionName="5.1.0-experimental.1">
+    package="br.org.cep.robovoice.experimental" android:versionCode="511" android:versionName="5.1.0-experimental.2">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />

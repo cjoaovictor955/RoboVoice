@@ -41,13 +41,10 @@ import { AIAudioController } from '../utils/aiAudioPlayer';
 import { loadBrowserAudioCore } from '../utils/browserAudioCore';
 import { CaptureStage, VoiceCapture } from '../utils/voiceCapture';
 import { takeCodePoints } from '../utils/unicodeText';
-import { VISEME_TARGETS } from '../utils/phonemeEngine';
-import { createSpeechPlan } from '../utils/speechPlan';
+import { InterruptedVoiceError, playSpeechAudio, playSystemVoice, type SpeechEvents } from '../utils/speechPlayback';
 import {
-  estimateSpeechDurationMs,
   listPortugueseVoices,
   prepareTextForSpeech,
-  segmentSpeechText,
   selectReplayVoice,
 } from '../utils/browserSpeech';
 import { microphoneCapabilityError } from '../utils/voiceRuntime';
@@ -88,7 +85,6 @@ import {
 } from '../utils/cameraCapture';
 import { AssistantSettings, CredentialVaultActions } from './AssistantSettings';
 import { ConfirmDialog } from './ConfirmDialog';
-import { VisemeType } from '../types';
 import {
   createLocalDemoReply,
   describeBrowserRecognitionError,
@@ -131,7 +127,7 @@ function loadExternalCredentialVaults(): Record<ExternalCredentialProviderId, Pr
   ])) as Record<ExternalCredentialProviderId, ProviderCredentialVault>;
 }
 
-interface VoiceChatProps {
+interface VoiceChatProps extends SpeechEvents {
   fullscreenVoiceTarget?: HTMLDivElement | null;
   groqCredentials: GroqCredential[];
   onGroqCredentialStateChange?: (state: GroqCredentialAttemptState) => void;
@@ -147,10 +143,6 @@ interface VoiceChatProps {
   volume: number;
   onOpenStudio: (provider?: 'groq' | 'azure' | 'elevenlabs') => void;
   onStageChange?: (stage: ConversationStage) => void;
-  onSpeechStart?: (text: string, words: string[]) => void;
-  onSpeechWord?: (word: string, index: number) => void;
-  onSpeechFrame?: (level: number, viseme: VisemeType, progress: number) => void;
-  onSpeechEnd?: () => void;
   onToolActivityChange?: (activity: ConversationToolActivity) => void;
   onPhotoCaptured?: (photo: CapturedCameraPhoto) => void;
   onVisualReset?: () => void;
@@ -182,12 +174,6 @@ const CONTINUOUS_KEY = 'robovoice_continuous_listening';
 const REPLY_RESTART_DELAY_MS = 600;
 const SILENCE_RETRY_DELAY_MS = 1_000;
 
-class InterruptedVoiceError extends Error {
-  constructor(cause: unknown) {
-    super('A reprodução foi interrompida. A resposta continua disponível no histórico da conversa.', { cause });
-  }
-}
-
 function loadSavedConversation(): GroqChatMessage[] {
   if (typeof localStorage === 'undefined') return [];
   try {
@@ -217,9 +203,9 @@ function MessageForm({ inputRef, stage, send }: {
         maxLength={GROQ_MAX_MESSAGE_CHARS}
         placeholder="Digite sua mensagem"
         aria-label="Mensagem de texto para a assistente"
-        className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 text-sm text-white outline-hidden focus:border-cyan-500"
+        className="rv-message-input"
       />
-      <button type="submit" aria-label="Enviar mensagem" disabled={!draft.trim() || stage !== 'idle'} className="min-h-11 min-w-11 rounded-xl bg-cyan-500 px-4 text-black hover:bg-cyan-400 disabled:opacity-40">
+      <button type="submit" aria-label="Enviar mensagem" disabled={!draft.trim() || stage !== 'idle'} className="rv-message-send">
         <Send className="h-4 w-4" />
       </button>
     </form>
@@ -311,11 +297,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   const continuousRef = useRef(continuous);
   const mountedRef = useRef(true);
   const captureRef = useRef<VoiceCapture | null>(null);
-  const generatedAudioControllerRef = useRef(new AIAudioController());
-  const speechUtterancesRef = useRef<SpeechSynthesisUtterance[]>([]);
-  const speechStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const speechCancelRef = useRef<(() => void) | null>(null);
-  const faceFrameRef = useRef<number | null>(null);
+  const [audioPlayer] = useState(() => new AIAudioController());
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const operationSequenceRef = useRef(0);
   const operationAbortRef = useRef<AbortController | null>(null);
@@ -385,12 +367,6 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     onToolActivityChange?.(activity);
   }, [onToolActivityChange]);
 
-  const clearFaceAnimation = useCallback(() => {
-    if (faceFrameRef.current !== null) cancelAnimationFrame(faceFrameRef.current);
-    faceFrameRef.current = null;
-  }, []);
-
-
   const cancelActiveOperation = useCallback(() => {
     operationSequenceRef.current += 1;
     operationAbortRef.current?.abort();
@@ -440,27 +416,15 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     if (!enabled) clearListeningRestart();
   }, [clearListeningRestart]);
 
-  const stopSpokenOutput = useCallback(() => {
-    if (speechStartTimerRef.current) clearTimeout(speechStartTimerRef.current);
-    speechStartTimerRef.current = null;
-    const cancelSpeech = speechCancelRef.current;
-    speechCancelRef.current = null;
-    cancelSpeech?.();
-    window.speechSynthesis?.cancel();
-    speechUtterancesRef.current = [];
-    generatedAudioControllerRef.current.stop();
-    clearFaceAnimation();
-  }, [clearFaceAnimation]);
-
   const unlockVoiceOutput = useCallback((deviceOnly = false) => {
     if (deviceOnly || (voiceOutput === 'browser-ptbr' && !hasCloudVoiceFallback)) void loadBrowserAudioCore();
-    else void generatedAudioControllerRef.current.unlock();
+    else void audioPlayer.unlock();
     try {
       window.speechSynthesis?.resume();
     } catch {
       // Alguns navegadores não implementam resume; a tentativa de fala exibirá o diagnóstico real.
     }
-  }, [hasCloudVoiceFallback, voiceOutput]);
+  }, [audioPlayer, hasCloudVoiceFallback, voiceOutput]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -648,168 +612,15 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   ), [assistantPreferences.provider, createVaultActions]);
   const braveVaultActions = useMemo(() => createVaultActions('brave'), [createVaultActions]);
 
+  const playback = useMemo(() => ({
+    onSpeechStart, onSpeechWord, onSpeechFrame, onSpeechEnd, volume,
+  }), [onSpeechStart, onSpeechWord, onSpeechFrame, onSpeechEnd, volume]);
+
   const speakWithBrowserAttempt = useCallback((
-    text: string,
-    signal: AbortSignal,
-    selectedBrowserVoice: SpeechSynthesisVoice | null,
-  ): Promise<void> => {
-    return new Promise((resolve, reject) => {
-      const synth = window.speechSynthesis;
-      if (!synth || typeof SpeechSynthesisUtterance !== 'function') {
-        reject(new Error('Este navegador não oferece síntese de voz em português.'));
-        return;
-      }
-
-      clearFaceAnimation();
-      const spokenText = text;
-      const chunks = segmentSpeechText(spokenText, 280);
-      const plan = createSpeechPlan(spokenText, voicePace, 'conversation');
-      let completedChunks = 0;
-      let settled = false;
-      let started = false;
-      let lastWordIndex = -1;
-      let lastProgress = 0;
-      let lastBoundaryAt = 0;
-      let lastPaintAt = 0;
-      let wordStartedAt = 0;
-      let activeChunk: { start: number; length: number; startedAt: number; duration: number } | null = null;
-      let drawnViseme: VisemeType | undefined;
-      let drawnProgress = -1;
-      let abortListener: (() => void) | null = null;
-      let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
-      let startWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
-      const estimatedPlaybackDuration = estimateSpeechDurationMs(spokenText, voicePace);
-
-      const finish = (playbackError?: Error) => {
-        if (settled) return;
-        settled = true;
-        if (speechStartTimerRef.current) clearTimeout(speechStartTimerRef.current);
-        speechStartTimerRef.current = null;
-        if (watchdogTimer) clearTimeout(watchdogTimer);
-        watchdogTimer = null;
-        if (startWatchdogTimer) clearTimeout(startWatchdogTimer);
-        startWatchdogTimer = null;
-        clearFaceAnimation();
-        speechUtterancesRef.current = [];
-        if (speechCancelRef.current === cancelPlayback) speechCancelRef.current = null;
-        if (abortListener) signal.removeEventListener('abort', abortListener);
-        if (started) onSpeechEnd?.();
-        if (playbackError) reject(started ? new InterruptedVoiceError(playbackError) : playbackError);
-        else resolve();
-      };
-      const cancelPlayback = () => {
-        finish();
-        if (synth.speaking || synth.pending) synth.cancel();
-      };
-      const failPlayback = (error: Error) => {
-        if (settled) return;
-        finish(error);
-        if (synth.speaking || synth.pending) synth.cancel();
-      };
-      speechCancelRef.current = cancelPlayback;
-      abortListener = cancelPlayback;
-      signal.addEventListener('abort', abortListener, { once: true });
-      watchdogTimer = setTimeout(() => {
-        failPlayback(new Error('A voz do navegador parou de responder. Selecione outra voz ou use o Azure Speech.'));
-      }, Math.min(120_000, Math.max(12_000, estimatedPlaybackDuration * 2 + 5_000)));
-
-      const animateWordAt = (globalCharIndex: number, now: number) => {
-        const wordIndex = plan.indexAt(globalCharIndex);
-        const word = plan.words[wordIndex];
-        if (!word || wordIndex <= lastWordIndex) return;
-        lastWordIndex = wordIndex;
-        lastProgress = plan.starts[wordIndex] / spokenText.length;
-        wordStartedAt = now;
-        onSpeechWord?.(word, wordIndex);
-      };
-
-      const drawFace = (now: number) => {
-        if (settled) return;
-        faceFrameRef.current = requestAnimationFrame(drawFace);
-        if (now - lastPaintAt < 33) return;
-        lastPaintAt = now;
-
-        if (activeChunk && now - lastBoundaryAt >= 340) {
-          const fraction = Math.min(0.999, Math.max(0, (now - activeChunk.startedAt) / activeChunk.duration));
-          animateWordAt(activeChunk.start + fraction * activeChunk.length, now);
-        }
-
-        const viseme = activeChunk ? plan.visemeAt(lastWordIndex, now - wordStartedAt) : 'REST';
-        if (viseme === drawnViseme && lastProgress === drawnProgress) return;
-        drawnViseme = viseme;
-        drawnProgress = lastProgress;
-        const level = viseme === 'REST' ? 0.04 : Math.min(0.86, 0.22 + VISEME_TARGETS[viseme].openY * 0.62);
-        onSpeechFrame?.(level, viseme, lastProgress);
-      };
-
-      const utterances = chunks.map((chunk, chunkIndex) => {
-        const utterance = new SpeechSynthesisUtterance(chunk.text);
-        utterance.lang = selectedBrowserVoice?.lang.replace(/_/g, '-') || 'pt-BR';
-        utterance.voice = selectedBrowserVoice;
-        utterance.rate = voicePace;
-        utterance.pitch = 1;
-        utterance.volume = volume;
-        utterance.onstart = () => {
-          if (settled) return;
-          const now = performance.now();
-          activeChunk = { start: chunk.start, length: chunk.text.length, startedAt: now, duration: estimateSpeechDurationMs(chunk.text, voicePace) };
-          lastBoundaryAt = now;
-          if (!started) {
-            started = true;
-            if (startWatchdogTimer) clearTimeout(startWatchdogTimer);
-            startWatchdogTimer = null;
-            onSpeechStart?.(spokenText, plan.words);
-            faceFrameRef.current = requestAnimationFrame(drawFace);
-          }
-          animateWordAt(chunk.start, now);
-        };
-        utterance.onboundary = (event) => {
-          if (settled || (event.name && event.name !== 'word')) return;
-          lastBoundaryAt = performance.now();
-          animateWordAt(chunk.start + event.charIndex, lastBoundaryAt);
-        };
-        utterance.onend = () => {
-          if (settled) return;
-          activeChunk = null;
-          completedChunks += 1;
-          if (completedChunks === chunks.length) finish();
-        };
-        utterance.onerror = (event) => {
-          if ((event.error === 'canceled' || event.error === 'interrupted') && signal.aborted) finish();
-          else failPlayback(new Error(`A voz falhou no trecho ${chunkIndex + 1}. Escolha outra voz e tente novamente.`));
-        };
-        return utterance;
-      });
-
-      if (utterances.length === 0) {
-        finish();
-        return;
-      }
-      speechUtterancesRef.current = utterances;
-      const enqueueSpeech = () => {
-        speechStartTimerRef.current = null;
-        if (!mountedRef.current || settled || signal.aborted) return finish();
-        try {
-          for (const utterance of utterances) {
-            if (settled || signal.aborted) break;
-            synth.speak(utterance);
-          }
-        } catch {
-          failPlayback(new Error('A voz do dispositivo não iniciou.'));
-        }
-      };
-      startWatchdogTimer = setTimeout(() => {
-        if (started || settled) return;
-        failPlayback(new Error('A voz selecionada não iniciou no navegador.'));
-      }, 4_000);
-      if (synth.speaking || synth.pending) {
-        synth.cancel();
-        speechStartTimerRef.current = setTimeout(enqueueSpeech, 70);
-      } else {
-        enqueueSpeech();
-      }
-    });
-  }, [clearFaceAnimation, onSpeechEnd, onSpeechFrame, onSpeechStart, onSpeechWord, voicePace, volume]);
+    text: string, signal: AbortSignal, voice: SpeechSynthesisVoice | null,
+  ) => playSystemVoice({
+    ...playback, mode: 'conversation', pitch: 1, rate: voicePace, text, signal, voice,
+  }), [playback, voicePace]);
 
   const speakWithBrowser = useCallback(async (text: string, signal: AbortSignal): Promise<void> => {
     try {
@@ -825,65 +636,10 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   }, [portugueseVoices, ptBrVoice, speakWithBrowserAttempt]);
 
   const playGeneratedAudio = useCallback(async (
-    audioBlob: Blob,
-    text: string,
-    signal: AbortSignal,
-    providerName: string,
-    playbackRate = 1,
-  ): Promise<void> => {
-    if (signal.aborted) return;
-    const audioUrl = URL.createObjectURL(audioBlob);
-    const words = text.split(/\s+/u).filter(Boolean);
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      let started = false;
-      let lastWordIndex = -1;
-      let abortListener: (() => void) | null = null;
-      const finish = (playbackError?: unknown) => {
-        if (settled) return;
-        settled = true;
-        if (speechCancelRef.current === cancelPlayback) speechCancelRef.current = null;
-        if (abortListener) signal.removeEventListener('abort', abortListener);
-        onSpeechEnd?.();
-        if (playbackError) {
-          const error = playbackError instanceof Error ? playbackError : new Error(`O áudio gerado pela ${providerName} não pôde ser reproduzido.`);
-          reject(started ? new InterruptedVoiceError(error) : error);
-        } else resolve();
-      };
-      const cancelPlayback = () => {
-        generatedAudioControllerRef.current.stop();
-        finish();
-      };
-      speechCancelRef.current = cancelPlayback;
-      abortListener = cancelPlayback;
-      signal.addEventListener('abort', abortListener, { once: true });
-      if (signal.aborted) {
-        URL.revokeObjectURL(audioUrl);
-        finish();
-        return;
-      }
-      void generatedAudioControllerRef.current.play({
-        audioUrl,
-        volume,
-        playbackRate,
-        onPlay: () => {
-          started = true;
-          onSpeechStart?.(text, words);
-        },
-        onFrame: (level, viseme, progress) => {
-          onSpeechFrame?.(level, viseme, progress);
-          const wordIndex = Math.min(words.length - 1, Math.max(0, Math.floor(progress * words.length)));
-          if (wordIndex !== lastWordIndex && words[wordIndex]) {
-            lastWordIndex = wordIndex;
-            onSpeechWord?.(words[wordIndex], wordIndex);
-          }
-        },
-        onEnded: () => finish(),
-        onStopped: () => finish(),
-        onError: (playbackError) => finish(playbackError),
-      }).catch((playbackError) => finish(playbackError));
-    });
-  }, [onSpeechEnd, onSpeechFrame, onSpeechStart, onSpeechWord, volume]);
+    audio: Blob, text: string, signal: AbortSignal, provider: string, playbackRate = 1,
+  ) => {
+    await playSpeechAudio(audioPlayer, audio, { ...playback, text, signal, provider, playbackRate });
+  }, [audioPlayer, playback]);
 
   const speakWithGroq = useCallback(async (text: string, signal: AbortSignal): Promise<void> => {
     const audioBlob = await synthesizeGroqAudio({
@@ -1269,10 +1025,9 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     captureRef.current?.cancel();
     captureRef.current = null;
     clearListeningRestart();
-    stopSpokenOutput();
     updateToolActivity({ kind: 'idle' });
     updateStage('idle');
-  }, [cancelActiveOperation, clearListeningRestart, stopSpokenOutput, updateStage, updateToolActivity]);
+  }, [cancelActiveOperation, clearListeningRestart, updateStage, updateToolActivity]);
 
   const stopIfActive = useCallback(() => {
     if (stageRef.current !== 'idle' || restartTimerRef.current) stopConversationActivity();
@@ -1332,13 +1087,14 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     return true;
   };
 
-  const replayMessage = useCallback((text: string, deviceOnly = false) => {
+  const replayMessage = useCallback((text: string, mode: 'message' | 'device' | 'preview' = 'message') => {
+    const deviceOnly = mode === 'device';
     if (!mountedRef.current || document.hidden || stageRef.current !== 'idle' || captureRef.current) return;
     clearListeningRestart();
     unlockVoiceOutput(deviceOnly);
     const operation = beginOperation();
     setError('');
-    setVoiceNotice('');
+    if (mode !== 'preview') setVoiceNotice('');
     updateStage('speaking');
     // Uma repetição pelo rosto não deve cair no TTS pago se a síntese do sistema falhar.
     const playback = deviceOnly
@@ -1355,13 +1111,14 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
       .catch((replayError) => {
         if (!operationIsCurrent(operation.id) || operation.controller.signal.aborted) return;
         updateStage('idle');
-        setError(replayError instanceof Error ? replayError.message : 'Não foi possível reproduzir a resposta.');
+        setError(replayError instanceof Error ? replayError.message
+          : mode === 'preview' ? 'Não foi possível testar esta voz.' : 'Não foi possível reproduzir a resposta.');
       });
   }, [beginOperation, browserVoiceURI, clearListeningRestart, operationIsCurrent, portugueseVoices,
     speakResponse, speakWithBrowserAttempt, unlockVoiceOutput, updateStage]);
 
   const repeatAnswer = useCallback(() => {
-    replayMessage(sessionReply || SOUND_CHECK_GREETING, true);
+    replayMessage(sessionReply || SOUND_CHECK_GREETING, 'device');
   }, [replayMessage, sessionReply]);
 
   useEffect(() => {
@@ -1377,10 +1134,10 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   const renderedMessages = useMemo(() => messages.map((message, index) => (
     <div key={`${message.role}-${index}`} className={`flex items-start gap-2 ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
       {message.role === 'assistant' && <div className="mt-1 rounded-lg bg-violet-500/15 p-2 text-violet-300"><Bot className="h-4 w-4" /></div>}
-      <div className={`min-w-0 max-w-[82%] [overflow-wrap:anywhere] rounded-2xl px-4 py-3 text-sm leading-relaxed ${message.role === 'user' ? 'bg-cyan-500 text-black' : 'border border-white/10 bg-white/5 text-slate-200'}`}>
+      <div className={`rv-message-bubble ${message.role === 'user' ? 'bg-cyan-500 text-black' : 'border border-white/10 bg-white/5 text-slate-200'}`}>
         <p>{message.content}</p>
         {message.role === 'assistant' && (
-          <button type="button" onClick={() => replayMessage(message.content)} disabled={!canReplayMessages} className="mt-2 flex min-h-11 items-center gap-1 text-sm text-violet-300 hover:text-white disabled:opacity-40">
+          <button type="button" onClick={() => replayMessage(message.content)} disabled={!canReplayMessages} className="rv-message-replay">
             <Volume2 className="h-3 w-3" /> Ouvir novamente
           </button>
         )}
@@ -1390,24 +1147,9 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   )), [canReplayMessages, messages, replayMessage]);
 
   const previewBrowserVoice = () => {
-    if (stageRef.current !== 'idle' || (!window.speechSynthesis && !hasCloudVoiceFallback)) return;
-    clearListeningRestart();
-    unlockVoiceOutput();
-    const operation = beginOperation();
-    setError('');
-    updateStage('speaking');
-    void speakResponse(
-      'Olá! Agora minha voz está mais fluida, natural e pronta para conversar com você.',
-      operation.controller.signal,
-    )
-      .then(() => {
-        if (operationIsCurrent(operation.id)) updateStage('idle');
-      })
-      .catch((previewError) => {
-        if (!operationIsCurrent(operation.id) || operation.controller.signal.aborted) return;
-        updateStage('idle');
-        setError(previewError instanceof Error ? previewError.message : 'Não foi possível testar esta voz.');
-      });
+    if (window.speechSynthesis || hasCloudVoiceFallback) {
+      replayMessage('Olá! Agora minha voz está mais fluida, natural e pronta para conversar com você.', 'preview');
+    }
   };
 
   useEffect(() => {
@@ -1418,11 +1160,10 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
       captureRef.current?.cancel();
       captureRef.current = null;
       if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
-      stopSpokenOutput();
-      generatedAudioControllerRef.current.destroy();
+      audioPlayer.destroy();
       onToolActivityChange?.({ kind: 'idle' });
     };
-  }, [cancelActiveOperation, onToolActivityChange, stopSpokenOutput]);
+  }, [audioPlayer, cancelActiveOperation, onToolActivityChange]);
 
   const canSend = stage === 'listening' || stage === 'ready';
   const isIdle = stage === 'idle' && !waitingToListen;
@@ -1442,7 +1183,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
               ? 'Experimente o microfone com a voz do dispositivo ou conecte um provedor de IA.'
               : `${hasGroqKey ? 'O Groq' : 'O navegador'} transcreve o áudio. ${effectiveProvider.shortName} usa a personalidade, o conhecimento e as ferramentas configuradas.`}
           />
-          <div className={`flex max-w-full shrink-0 items-center gap-2 rounded-full border px-3 py-2 ${stage === 'idle' && !hasEffectiveProviderKey ? 'border-amber-300/20 bg-amber-300/[0.06]' : 'border-white/10 bg-black/30'}`}>
+          <div className={`rv-chat-stage ${stage === 'idle' && !hasEffectiveProviderKey ? 'border-amber-300/20 bg-amber-300/[0.06]' : 'border-white/10 bg-black/30'}`}>
             <span className={`h-2.5 w-2.5 rounded-full ${stage === 'idle' ? (!hasEffectiveProviderKey ? 'bg-amber-300' : 'bg-emerald-400') : 'animate-pulse bg-cyan-400'}`} />
             <span className="text-xs font-mono uppercase tracking-wider text-slate-300">
               {stage === 'ready' ? 'Fala pronta' : stage === 'idle' && localDemoMode ? 'Demonstração local' : STAGE_LABELS[stage]}
@@ -1472,7 +1213,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
         </details>
 
         {(!hasSelectedProviderKey || !canStartVoiceTurn) && (
-          <div className="flex flex-col gap-3 rounded-2xl border border-amber-400/25 bg-amber-400/[0.07] p-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="rv-chat-notice">
             <div className="flex min-w-0 items-start gap-3">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
               <div>
@@ -1486,17 +1227,17 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
             </div>
             <div className="flex flex-wrap gap-2 lg:justify-end">
               {!hasGroqKey && (
-                <button type="button" onClick={() => onOpenStudio('groq')} className="min-h-11 whitespace-nowrap rounded-xl bg-amber-300 px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-200">
+                <button type="button" onClick={() => onOpenStudio('groq')} className="rv-connect-groq">
                   Configurar Groq
                 </button>
               )}
               {!hasSelectedProviderKey && hasGroqKey && assistantPreferences.provider !== 'groq' && (
-                <button type="button" onClick={() => setAssistantPreferences((current) => ({ ...current, provider: 'groq' }))} className="rounded-xl border border-violet-300/25 bg-violet-300/10 px-3 py-2 text-xs font-bold text-violet-100 hover:bg-violet-300/20">
+                <button type="button" onClick={() => setAssistantPreferences((current) => ({ ...current, provider: 'groq' }))} className="rv-use-groq">
                   Usar Groq nas respostas
                 </button>
               )}
               {!hasSelectedProviderKey && assistantPreferences.provider !== 'groq' && (
-                <a href={selectedProvider.apiKeyUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-xs font-semibold text-slate-100 hover:bg-white/10">
+                <a href={selectedProvider.apiKeyUrl} target="_blank" rel="noreferrer" className="rv-provider-key">
                   Chave {selectedProvider.shortName} <ExternalLink className="h-3 w-3" />
                 </a>
               )}
@@ -1517,8 +1258,8 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
           disabled={stage !== 'idle'}
         />
 
-        <div className="grid gap-4 items-start md:grid-cols-[minmax(0,1fr)_minmax(17rem,19rem)]">
-          <div className="order-last flex h-[clamp(20rem,60dvh,29rem)] min-h-80 min-w-0 flex-col rounded-2xl border border-white/10 bg-[#08080A] md:order-first">
+        <div className="rv-chat-columns">
+          <div className="rv-transcript">
             <div
               ref={messagesViewportRef}
               onScroll={(event) => {
@@ -1531,9 +1272,9 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
             >
               {toolActivity.kind !== 'idle' && (
                 <div role="status" className={`relative overflow-hidden rounded-2xl border p-4 ${toolActivity.kind === 'searching' || toolActivity.kind === 'search-complete' ? 'border-sky-400/25 bg-sky-500/[0.07]' : toolActivity.kind === 'tool-error' ? 'border-rose-400/25 bg-rose-500/[0.07]' : 'border-fuchsia-400/25 bg-fuchsia-500/[0.07]'}`}>
-                  <div className="pointer-events-none absolute inset-0 opacity-40 [background-image:linear-gradient(90deg,transparent,rgba(255,255,255,.08),transparent)] [background-size:220%_100%] animate-[shimmer_1.8s_linear_infinite]" />
+                  <div className="rv-tool-shimmer" />
                   <div className="relative flex items-center gap-3">
-                    <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border ${toolActivity.kind === 'searching' || toolActivity.kind === 'search-complete' ? 'border-sky-300/30 bg-sky-400/10 text-sky-200' : toolActivity.kind === 'tool-error' ? 'border-rose-300/30 bg-rose-400/10 text-rose-200' : 'border-fuchsia-300/30 bg-fuchsia-400/10 text-fuchsia-200'}`}>
+                    <div className={`rv-tool-icon ${toolActivity.kind === 'searching' || toolActivity.kind === 'search-complete' ? 'border-sky-300/30 bg-sky-400/10 text-sky-200' : toolActivity.kind === 'tool-error' ? 'border-rose-300/30 bg-rose-400/10 text-rose-200' : 'border-fuchsia-300/30 bg-fuchsia-400/10 text-fuchsia-200'}`}>
                       {toolActivity.kind === 'searching' && <span className="absolute inset-0 animate-ping rounded-full border border-sky-300/35" />}
                       {toolActivity.kind === 'searching' ? <Search className="h-5 w-5 animate-pulse" />
                         : toolActivity.kind === 'search-complete' ? <CheckCircle2 className="h-5 w-5" />
@@ -1558,8 +1299,8 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
               )}
 
               {messages.length === 0 && toolActivity.kind === 'idle' ? (
-                <div className="flex h-full min-h-[250px] flex-col items-center justify-center text-center">
-                  <div className="mb-4 rounded-full border border-cyan-500/20 bg-cyan-500/10 p-5 text-cyan-400">
+                <div className="rv-empty-transcript">
+                  <div className="rv-empty-mic">
                     <Mic className="h-8 w-8" />
                   </div>
                   <p className="font-semibold text-slate-200">Fale naturalmente ou digite uma mensagem</p>
@@ -1567,11 +1308,11 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                 </div>
               ) : renderedMessages}
               {capturedPhotos.map((photo) => (
-                <figure key={photo.id} className="ml-auto max-w-sm overflow-hidden rounded-2xl border border-fuchsia-400/20 bg-fuchsia-500/5 p-2">
+                <figure key={photo.id} className="rv-chat-photo">
                   <img src={photo.dataUrl} alt="Foto capturada pela assistente" className="max-h-64 w-full rounded-xl object-contain" />
-                  <figcaption className="mt-1.5 flex items-center justify-between gap-3 px-1 text-xs text-fuchsia-200">
+                  <figcaption className="rv-chat-caption">
                     <span className="flex items-center gap-1.5"><Camera className="h-3 w-3" /> Foto capturada · {photo.width}×{photo.height}</span>
-                    <button type="button" onClick={() => downloadCameraPhoto(photo)} className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-300/15 px-2 py-1 font-semibold text-fuchsia-200 hover:border-fuchsia-300/35 hover:text-white" aria-label="Salvar esta foto em JPG"><Download className="h-3 w-3" /> Salvar</button>
+                    <button type="button" onClick={() => downloadCameraPhoto(photo)} className="rv-save-photo" aria-label="Salvar esta foto em JPG"><Download className="h-3 w-3" /> Salvar</button>
                   </figcaption>
                 </figure>
               ))}
@@ -1580,7 +1321,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                   <p className="text-xs font-semibold uppercase tracking-wider text-sky-300">Fontes da pesquisa: {search.query}</p>
                   <div className="mt-2 space-y-1.5">
                     {search.results.length === 0 ? <p className="text-xs text-slate-400">Nenhum resultado encontrado.</p> : search.results.map((result) => (
-                      <a key={result.url} href={result.url} target="_blank" rel="noreferrer" className="block rounded-lg border border-white/8 bg-black/20 px-2.5 py-2 hover:border-sky-400/30">
+                      <a key={result.url} href={result.url} target="_blank" rel="noreferrer" className="rv-web-source">
                         <span className="flex items-center gap-1 text-xs font-semibold text-sky-200">{result.title} <ExternalLink className="h-3 w-3 shrink-0" /></span>
                         {result.description && <span className="mt-0.5 block line-clamp-2 text-xs leading-relaxed text-slate-400">{result.description}</span>}
                       </a>
@@ -1591,13 +1332,13 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
             </div>
 
             {error && (
-              <div role="alert" className="mx-4 mb-3 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+              <div role="alert" className="rv-chat-error">
                 <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
                 <span>{error}</span>
               </div>
             )}
             {!error && voiceNotice && (
-              <div role="status" className="mx-4 mb-3 flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.08] p-3 text-xs leading-relaxed text-amber-100">
+              <div role="status" className="rv-voice-notice">
                 <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
                 <span>{voiceNotice}</span>
               </div>
@@ -1606,14 +1347,14 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
             <MessageForm stage={stage} inputRef={textInputRef} send={sendText}/>
           </div>
 
-          <aside className="order-first flex min-w-0 flex-col gap-3 rounded-2xl border border-white/10 bg-black/20 p-3 md:order-last" aria-label="Controles da conversa por voz">
+          <aside className="rv-chat-controls" aria-label="Controles da conversa por voz">
             <div className="flex flex-col items-center gap-2 py-1">
               {canSend ? (
-                <button type="button" onClick={finishRecording} className="flex h-24 w-24 flex-col items-center justify-center gap-1 rounded-full border-4 border-emerald-400/30 bg-emerald-300 font-semibold text-slate-950 hover:bg-emerald-200" aria-label="Enviar fala para responder">
+                <button type="button" onClick={finishRecording} className="rv-send-recording" aria-label="Enviar fala para responder">
                   <Send className="h-6 w-6" aria-hidden="true" /> Enviar
                 </button>
               ) : (
-                <button type="button" onClick={() => void startRecording()} disabled={stage !== 'idle'} className={`flex h-24 w-24 items-center justify-center rounded-full border-4 text-black transition disabled:opacity-40 ${canStartVoiceTurn ? 'border-cyan-400/30 bg-cyan-500 shadow-[0_0_30px_rgba(6,182,212,0.35)] hover:bg-cyan-400' : 'border-amber-300/30 bg-amber-400 shadow-[0_0_30px_rgba(251,191,36,0.2)] hover:bg-amber-300'}`} aria-label={canStartVoiceTurn ? 'Começar a falar' : 'Usar a alternativa por texto'}>
+                <button type="button" onClick={() => void startRecording()} disabled={stage !== 'idle'} className={`rv-listen ${canStartVoiceTurn ? 'border-cyan-400/30 bg-cyan-500 shadow-[0_0_30px_rgba(6,182,212,0.35)] hover:bg-cyan-400' : 'border-amber-300/30 bg-amber-400 shadow-[0_0_30px_rgba(251,191,36,0.2)] hover:bg-amber-300'}`} aria-label={canStartVoiceTurn ? 'Começar a falar' : 'Usar a alternativa por texto'}>
                   {stage === 'idle' ? <Mic className="h-9 w-9" /> : stage === 'speaking'
                     ? <Volume2 className="h-9 w-9" /> : <LoaderCircle className="h-9 w-9 animate-spin motion-reduce:animate-none" />}
                 </button>
@@ -1625,14 +1366,14 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={stopConversationActivity} disabled={stage === 'idle' && !waitingToListen} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/5 disabled:opacity-40">
+              <button type="button" onClick={stopConversationActivity} disabled={stage === 'idle' && !waitingToListen} className="rv-stop-chat">
                 <Radio className="h-3.5 w-3.5" /> Encerrar
               </button>
-              <button type="button" onClick={() => setShowClearConfirmation(true)} disabled={messages.length === 0 && capturedPhotos.length === 0 && webSearches.length === 0} className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-300 hover:text-rose-300 disabled:opacity-40">
+              <button type="button" onClick={() => setShowClearConfirmation(true)} disabled={messages.length === 0 && capturedPhotos.length === 0 && webSearches.length === 0} className="rv-clear-chat">
                 <Trash2 className="h-3.5 w-3.5" /> Limpar
               </button>
             </div>
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
+            <label className="rv-continuous">
               <span>
                 <b className="block text-sm text-slate-200">Conversa contínua</b>
                 <span className="text-sm text-slate-400">{continuous ? 'Volta a ouvir após responder' : 'Por toque, ideal para locais com barulho'}</span>
@@ -1656,7 +1397,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                     value={transcriptionModel}
                     onChange={(event) => setTranscriptionModel(event.target.value)}
                     disabled={stage !== 'idle' || !hasGroqKey}
-                    className="min-h-11 w-full min-w-0 rounded-xl border border-white/10 bg-[#09090B] px-2 py-2 text-sm text-white outline-hidden focus:border-cyan-500"
+                    className="rv-transcription"
                   >
                     {!hasGroqKey && <option value={transcriptionModel}>{browserRecognitionAvailable ? 'Microfone do navegador' : 'Entrada por texto'}</option>}
                     {hasGroqKey && GROQ_TRANSCRIPTION_MODELS.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
@@ -1671,7 +1412,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
 
                 <div>
                   <label htmlFor="voice-chat-output" className="mb-1.5 block text-xs font-semibold text-slate-400">Voz da resposta</label>
-                  <select id="voice-chat-output" value={voiceOutput} onChange={(event) => setVoiceOutput(event.target.value as VoiceOutput)} disabled={stage !== 'idle'} className="min-h-11 w-full min-w-0 rounded-xl border border-white/10 bg-[#09090B] px-2 py-2 text-sm text-white outline-hidden focus:border-amber-500">
+                  <select id="voice-chat-output" value={voiceOutput} onChange={(event) => setVoiceOutput(event.target.value as VoiceOutput)} disabled={stage !== 'idle'} className="rv-voice-output">
                     <option value="browser-ptbr">Voz do sistema</option>
                     <option value="azure-ptbr">Azure Neural PT-BR</option>
                     <option value="elevenlabs-flash">ElevenLabs</option>
@@ -1687,7 +1428,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                           : `Orpheus ${chatTtsVoice} é indicado para texto em inglês. Para português, escolha uma das outras vozes.`}
                   </p>
                   {voiceOutput !== 'browser-ptbr' && !voiceOutputReady && (
-                    <button type="button" disabled={stage !== 'idle'} onClick={() => onOpenStudio(voiceOutput === 'azure-ptbr' ? 'azure' : voiceOutput === 'groq-orpheus' ? 'groq' : 'elevenlabs')} className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-amber-400/20 text-sm font-medium text-amber-300 hover:text-white disabled:opacity-50">
+                    <button type="button" disabled={stage !== 'idle'} onClick={() => onOpenStudio(voiceOutput === 'azure-ptbr' ? 'azure' : voiceOutput === 'groq-orpheus' ? 'groq' : 'elevenlabs')} className="rv-configure-voice">
                       Configurar no Estúdio
                     </button>
                   )}
@@ -1701,7 +1442,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                         type="button"
                         onClick={previewBrowserVoice}
                         disabled={stage !== 'idle' || (!window.speechSynthesis && !hasCloudVoiceFallback)}
-                        className="flex min-h-11 items-center gap-1 rounded-lg border border-cyan-400/20 px-2 py-1 text-xs font-semibold text-cyan-300 transition hover:border-cyan-300/50 hover:text-white disabled:opacity-40"
+                        className="rv-preview-voice"
                       >
                         <Volume2 className="h-3 w-3" /> Testar
                       </button>
@@ -1711,7 +1452,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                       value={ptBrVoice?.voiceURI || ''}
                       onChange={(event) => setBrowserVoiceURI(event.target.value)}
                       disabled={stage !== 'idle' || portugueseVoices.length === 0}
-                      className="mt-2 min-h-11 w-full min-w-0 rounded-xl border border-white/10 bg-[#09090B] px-2 py-2 text-sm text-white outline-hidden focus:border-cyan-500"
+                      className="rv-device-voice"
                     >
                       {portugueseVoices.length === 0 && <option value="">Nenhuma voz em português encontrada</option>}
                       {portugueseVoices.map((voice, index) => (
@@ -1758,7 +1499,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                     onClick={repeatAnswer}
                     disabled={stage !== 'idle'}
                     aria-describedby="voice-repeat-tip"
-                    className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-cyan-400/30 px-3 text-cyan-200 hover:bg-cyan-400/10 disabled:opacity-50"
+                    className="rv-repeat-answer"
                   >
                     <Volume2 size={18} aria-hidden="true" /> {sessionReply ? 'Repetir última resposta' : 'Ouvir saudação'}
                   </button>
@@ -1783,16 +1524,16 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
       {fullscreenVoiceTarget && createPortal(
         <>
           {error && (
-            <p role="alert" className="pointer-events-auto mb-2 max-h-[25dvh] max-w-lg overflow-auto rounded-xl border border-rose-300/30 bg-slate-950/95 px-3 py-2 text-center text-sm text-rose-100">
+            <p role="alert" className="rv-fullscreen-error">
               {error}
             </p>
           )}
-          <div className="pointer-events-auto relative flex w-full max-w-[18rem] items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/95 p-1.5 text-slate-100">
+          <div className="rv-fullscreen-controls">
             <button
               type="button"
               onClick={isIdle ? startRecording : canSend ? finishRecording : stopConversationActivity}
               aria-label={canSend ? 'Enviar fala e responder' : actionLabel}
-              className={`inline-flex min-h-12 min-w-0 flex-1 touch-manipulation items-center justify-center gap-2 rounded-full px-2 py-1 font-semibold text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 ${canSend
+              className={`rv-fullscreen-mic ${canSend
                 ? 'bg-emerald-300 hover:bg-emerald-200' : isIdle ? 'bg-cyan-200 hover:bg-cyan-100' : 'bg-amber-200 hover:bg-amber-100'}`}
             >
               {isIdle ? <Mic size={21} aria-hidden="true" /> : canSend ? <Send size={19} aria-hidden="true" />
@@ -1807,7 +1548,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                 type="button"
                 onClick={stopConversationActivity}
                 aria-label="Descartar fala e cancelar turno"
-                className="inline-flex min-h-12 w-[6.75rem] items-center justify-center gap-1 rounded-full text-sm text-slate-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300"
+                className="rv-discard-recording"
               >
                 <X size={17} aria-hidden="true" /> Descartar
               </button>
@@ -1819,7 +1560,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                 disabled={stage === 'acquiring' || stage === 'transcribing'}
                 title={continuous ? 'Ativar o envio por toque' : 'Ativar a conversa contínua'}
                 onClick={() => setContinuousMode(!continuousRef.current)}
-                className={`inline-flex min-h-12 w-[6.75rem] items-center justify-center gap-1 rounded-full text-sm hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-60 ${continuous ? 'text-emerald-200' : 'text-slate-200'}`}
+                className={`rv-fullscreen-continuous ${continuous ? 'text-emerald-200' : 'text-slate-200'}`}
               >
                 <Repeat2 size={17} aria-hidden="true" /> {continuous ? 'Contínua' : 'Por toque'}
               </button>

@@ -1,8 +1,11 @@
 #![no_std]
 
+mod avatar;
+mod face;
 mod intent;
 mod segments;
 mod synth;
+mod voice;
 mod wav;
 
 use core::{panic::PanicInfo, slice};

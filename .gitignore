@@ -17,6 +17,7 @@ hosted/public/manifest.webmanifest
 hosted/public/robovoice-icon*
 hosted/*.tsbuildinfo
 audio-core/target/
+server/core/target/
 desktop/target/
 desktop/out/
 desktop/native/target/

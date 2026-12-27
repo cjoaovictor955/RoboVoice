@@ -8,6 +8,9 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[dependencies]
+libm = "=0.2.16"
+
 [profile.release]
 opt-level = 3
 lto = true

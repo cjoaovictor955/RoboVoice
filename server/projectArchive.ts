@@ -48,6 +48,7 @@ const SOURCE_ROOT_FILES = [
   'server.ts',
   'tsconfig.json',
   'vite.config.ts',
+  'audio-core/build.rs',
   'audio-core/Cargo.toml',
   'audio-core/Cargo.lock',
   'audio-core/audio-core.wasm',

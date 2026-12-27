@@ -1,5 +1,17 @@
 # Histórico do RoboVoice Studio
 
+## [5.1.0-experimental.2](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.2)
+
+**Prévia experimental.** A [5.0.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1) continua estável.
+
+- O Estúdio, a conversa e o histórico compartilham o controle de reprodução e cancelamento. O Rust calcula a amplitude, a duração dos movimentos da boca e o progresso entre eventos de voz.
+- As prévias e o rosto usam Rust para calcular os olhos, a boca, os LEDs e o equalizador. O navegador mantém um caminho local quando o WebAssembly está indisponível.
+- Na exportação offline, o C++ organiza até 131.072 amostras por chamada e o Rust sintetiza cada pulso.
+- O servidor local usa `server/core/request.wasm` para preparar pedidos de voz. Os parâmetros de síntese seguem o catálogo compartilhado em `src/utils/voices.json`. A autenticação e a conexão HTTP ficam no Node.
+- O lockfile do npm volta a registrar corretamente a dependência `event-target-shim` 5.0.1. O Android experimental usa o código de versão 511.
+- Nos ajustes rápidos, o indicador acompanha o controle durante o arraste. A miniatura é atualizada no máximo uma vez a cada 120 ms e recebe o valor final ao soltar.
+- O TypeScript da aplicação caiu 7,85% em bytes. A [comparação](README.md#linguagens-antes-e-depois) também mostra os testes e o código nativo.
+
 ## [5.1.0-experimental.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.1)
 
 **Prévia experimental.** A [versão 5.0.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1) continua disponível como estável.

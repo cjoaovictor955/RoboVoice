@@ -20,24 +20,27 @@ export interface ProviderCredentialAttemptState {
   rejectedIds: string[];
 }
 
-interface StorageLike {
+type VaultProvider = ExternalCredentialProviderId | 'groq';
+
+export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
 
-const PROVIDER_NAMES: Record<ExternalCredentialProviderId, string> = {
+const PROVIDER_NAMES: Record<VaultProvider, string> = {
+  groq: 'Groq',
   cerebras: 'Cerebras',
   openrouter: 'OpenRouter',
   gemini: 'Gemini',
   brave: 'Brave Search',
 };
 
-function vaultKey(provider: ExternalCredentialProviderId): string {
+function vaultKey(provider: VaultProvider): string {
   return `robovoice_${provider}_credentials_v1`;
 }
 
-function activeKey(provider: ExternalCredentialProviderId): string {
+function activeKey(provider: VaultProvider): string {
   return `robovoice_${provider}_active_credential_v1`;
 }
 
@@ -57,8 +60,13 @@ export function normalizeProviderApiKey(value: string): string {
   return value.trim();
 }
 
-export function validateProviderApiKey(provider: ExternalCredentialProviderId, value: string): string | null {
+export function validateProviderApiKey(provider: VaultProvider, value: string): string | null {
   const key = normalizeProviderApiKey(value);
+  if (provider === 'groq') {
+    if (!key) return 'Digite uma chave do Groq.';
+    return /^gsk_[A-Za-z0-9_-]{20,240}$/u.test(key) ? null
+      : 'A chave deve começar com gsk_ e conter somente caracteres válidos.';
+  }
   const providerName = PROVIDER_NAMES[provider];
   if (!key) return `Digite uma chave da ${providerName}.`;
   if (key.length < 12 || key.length > 512 || /\s/u.test(key)) {
@@ -81,7 +89,7 @@ export function maskProviderApiKey(value: string): string {
 }
 
 export function createProviderCredential(
-  provider: ExternalCredentialProviderId,
+  provider: VaultProvider,
   apiKey: string,
   label: string,
   position: number,
@@ -97,7 +105,7 @@ export function createProviderCredential(
   };
 }
 
-function isStoredCredential(provider: ExternalCredentialProviderId, value: unknown): value is ProviderCredential {
+function isStoredCredential(provider: VaultProvider, value: unknown): value is ProviderCredential {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Record<string, unknown>;
   return typeof candidate.id === 'string'
@@ -111,7 +119,7 @@ function isStoredCredential(provider: ExternalCredentialProviderId, value: unkno
 
 export function loadProviderCredentialVault(
   storage: StorageLike,
-  provider: ExternalCredentialProviderId,
+  provider: VaultProvider,
 ): ProviderCredentialVault {
   try {
     const parsed = JSON.parse(storage.getItem(vaultKey(provider)) || '[]') as unknown;
@@ -130,7 +138,7 @@ export function loadProviderCredentialVault(
 
 export function saveProviderCredentialVault(
   storage: StorageLike,
-  provider: ExternalCredentialProviderId,
+  provider: VaultProvider,
   vault: ProviderCredentialVault,
 ): void {
   const credentials = vault.credentials
@@ -162,20 +170,22 @@ function retryDescription(retryAfter: string): string {
   return `${Math.ceil(seconds / 60)} minutos`;
 }
 
-export async function readAIProxyError(response: Response, fallback: string): Promise<AIProxyError> {
+export async function readAIProxyError(response: Response, fallback: string,
+  ProxyError = AIProxyError, defaultCode = 'ai_proxy_error'): Promise<AIProxyError> {
   const payload = await response.json().catch(() => null) as { error?: string; code?: string } | null;
   const retryAfter = response.headers.get('retry-after') || undefined;
   let message = payload?.error || fallback;
   if (response.status === 429 && retryAfter) {
     message = `${message} Tente novamente em aproximadamente ${retryDescription(retryAfter)}.`;
   }
-  return new AIProxyError(message, response.status, payload?.code || 'ai_proxy_error', retryAfter);
+  return new ProxyError(message, response.status, payload?.code || defaultCode, retryAfter);
 }
 
 export async function runWithProviderCredentialFailover<T>(
   credentials: ProviderCredential[],
   operation: (credential?: ProviderCredential) => Promise<T>,
   onStateChange?: (state: ProviderCredentialAttemptState) => void,
+  isInvalid = (error: unknown) => error instanceof AIProxyError && error.status === 401,
 ): Promise<T> {
   if (credentials.length === 0) return await operation(undefined);
 
@@ -187,8 +197,7 @@ export async function runWithProviderCredentialFailover<T>(
       onStateChange?.({ activeId: credential.id, rejectedIds });
       return result;
     } catch (error) {
-      const invalidCredential = error instanceof AIProxyError && error.status === 401;
-      if (!invalidCredential) {
+      if (!isInvalid(error)) {
         onStateChange?.({ activeId: credential.id, rejectedIds });
         throw error;
       }

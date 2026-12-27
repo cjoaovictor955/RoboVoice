@@ -53,3 +53,13 @@ test('a ponte rejeita parâmetros incompletos ou um pulso maior que o bloco', ()
   assert.throws(() => core.synthPulse(new Float32Array(128), new Float64Array(7)), RangeError);
   assert.throws(() => core.synthPulse(new Float32Array(SYNTH_BLOCK + 1), new Float64Array(8)), RangeError);
 });
+
+test('o núcleo em lote recusa um índice fora do roteiro e durações não finitas', () => {
+  const settings = { syllables: 2, period: 1800, frames: 3600, baseHz: 90 };
+  for (const bad of [NaN, Infinity, -1, 1.5, 3]) {
+    assert.throws(() => renderPulses(core, settings, new Float32Array(3600), bad), RangeError);
+  }
+  for (const period of [0, NaN, Infinity, 1024, SYNTH_BLOCK + 1]) {
+    assert.throws(() => renderPulses(core, { ...settings, period }, new Float32Array(3600), 0), RangeError);
+  }
+});

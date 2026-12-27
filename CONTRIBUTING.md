@@ -15,6 +15,7 @@ npm.cmd run build
 
 Use `npm.cmd run dev` para testar o servidor local. Confira a abertura, a apresentação por toque, o cancelamento e a volta ao Estúdio em uma tela pequena. Use dados fictícios. Não inclua chaves, históricos, gravações ou arquivos de assinatura no envio.
 
+- Para mudar o Rust ou o C++ da web ou do servidor, [recompile os módulos WebAssembly](GUIA.md#migração-gradual-para-rust-e-c) antes de testar. Confira também o binário correspondente ao alterar o catálogo de vozes.
 - Para Windows, siga a [compilação e a verificação do pacote](desktop/README.md).
 - Para Android, consulte o [guia do APK](android/BUILD.md).
 - Para o site, edite os fontes. A pasta `docs` contém a saída publicada do GitHub Pages. Preserve `.nojekyll` ao atualizar os arquivos gerados.

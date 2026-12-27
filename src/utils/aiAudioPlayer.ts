@@ -28,10 +28,6 @@ export class AIAudioController {
   private isDestroyed = false;
   private stopCallback: (() => void) | null = null;
   private lastFrameTimestamp = 0;
-  private smoothedLevel = 0;
-  private currentViseme: VisemeType = 'REST';
-  private lastVisemeChangeAt = 0;
-
   private getAudioContext(): AudioContext | null {
     if (this.audioCtx && this.audioCtx.state !== 'closed') return this.audioCtx;
     const browserWindow = window as BrowserWindowWithLegacyAudio;
@@ -71,9 +67,7 @@ export class AIAudioController {
     this.stop();
     this.isDestroyed = false;
     this.lastFrameTimestamp = 0;
-    this.smoothedLevel = 0;
-    this.currentViseme = 'REST';
-    this.lastVisemeChangeAt = 0;
+    const motion = new Float64Array(6);
 
     const audio = new Audio(options.audioUrl);
     audio.preload = 'auto';
@@ -141,17 +135,9 @@ export class AIAudioController {
           this.analyser.getByteFrequencyData(frequencyData);
           this.analyser.getByteTimeDomainData(timeData);
 
-          const analysis = analyseVoiceFrame(timeData, frequencyData, this.smoothedLevel, getBrowserAudioCore());
-          this.smoothedLevel = analysis.level;
+          const analysis = analyseVoiceFrame(timeData, frequencyData, motion[3], getBrowserAudioCore(), motion, timestamp);
           level = analysis.level;
-          const { candidate } = analysis;
-
-          const minimumHoldMs = candidate === 'REST' ? 55 : 90;
-          if (candidate !== this.currentViseme && timestamp - this.lastVisemeChangeAt >= minimumHoldMs) {
-            this.currentViseme = candidate;
-            this.lastVisemeChangeAt = timestamp;
-          }
-          dynamicViseme = this.currentViseme;
+          dynamicViseme = analysis.candidate;
         } else {
           // Fallback simulation when Analyser node is unavailable
           level = 0.3 + Math.random() * 0.5;

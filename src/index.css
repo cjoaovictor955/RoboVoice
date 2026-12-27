@@ -1,4 +1,7 @@
 @import "tailwindcss" source(none);
+@import "./components/avatar.css";
+@import "./components/face.css";
+@import "./components/speech.css";
 @source "./**/*.{ts,tsx}";
 
 @layer base {

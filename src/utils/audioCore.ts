@@ -1,6 +1,7 @@
 interface AudioCoreExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   scratch_base(): number;
+  synth_block(out: number, capacity: number, frames: number, count: number, index: number, period: number, hz: number): number;
   synth_pulse(params: number, output: number, length: number): void;
   speech_context(input: number, length: number): number;
   speech_segments(input: number, length: number, limit: number, output: number, capacity: number): number;
@@ -41,6 +42,20 @@ export class AudioCore {
     return memory.buffer as ArrayBuffer;
   }
 
+  // O bloco compartilhado só existe durante a chamada síncrona. Crescer a memória
+  // invalida visões anteriores. Uma ABI antiga preserva a implementação local.
+  runKernel(name: 'face' | 'avatar' | 'voice', data: Float64Array): boolean {
+    const kernel = this.engine[name];
+    if (typeof kernel !== 'function' || !data.length || data.length > 4096) return false;
+    const memory = this.optionalMemory(data.byteLength);
+    if (!memory) return false;
+    const view = new Float64Array(memory, this.base, data.length);
+    view.set(data);
+    if (kernel(this.base, data.length) !== 1) return false;
+    data.set(view);
+    return true;
+  }
+
   wavStep(state: Uint32Array, bytes: Uint8Array, op: number): number {
     if (state.length !== 20 || bytes.length > 28) throw new RangeError('Estado de WAV inválido.');
     const memory = this.scratch(state.byteLength + bytes.length);
@@ -52,6 +67,18 @@ export class AudioCore {
     state.set(shared);
     if (op === 4) bytes.set(data);
     return status;
+  }
+
+  synthBlock(block: Float32Array, frames: number, count: number, index: number, period: number, hz: number) {
+    if (!block.length || block.length > 131_072 || ![frames, count, index].every(n => n === (n >>> 0))) {
+      throw new RangeError('Bloco de voz inválido.');
+    }
+    const memory = this.scratch(block.byteLength);
+    const packed = this.engine.synth_block(this.base, block.length, frames, count, index, period, hz);
+    const written = packed & 0x3ffff;
+    if (!written || written > block.length) throw new RangeError('Duração de pulso inválida.');
+    block.set(new Float32Array(memory, this.base, written));
+    return { index: index + (packed >>> 18), written };
   }
 
   synthPulse(output: Float32Array, params: Float64Array): void {

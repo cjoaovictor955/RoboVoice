@@ -1,0 +1,282 @@
+import type { VisemeType } from '../types';
+import type { AIAudioController } from './aiAudioPlayer';
+import { getBrowserAudioCore } from './browserAudioCore';
+import { estimateSpeechDurationMs, segmentSpeechText, type SpeechSegment } from './browserSpeech';
+import { VISEME_TARGETS } from './phonemeEngine';
+import { createSpeechPlan } from './speechPlan';
+
+export interface SpeechEvents {
+  onSpeechStart?: (text: string, words: string[]) => void;
+  onSpeechWord?: (word: string, index: number) => void;
+  onSpeechFrame?: (level: number, viseme: VisemeType, progress: number) => void;
+  onSpeechEnd?: () => void;
+}
+
+interface Playback extends SpeechEvents {
+  text: string;
+  volume: number;
+  signal: AbortSignal;
+}
+
+// Once sound has started we must not repeat the answer on another provider.
+export class InterruptedVoiceError extends Error {
+  constructor(cause: unknown) {
+    super('A reprodução foi interrompida. A resposta continua disponível no histórico da conversa.', { cause });
+  }
+}
+
+export function playSpeechAudio(
+  player: AIAudioController,
+  blob: Blob,
+  options: Playback & { provider: string; playbackRate?: number },
+): Promise<number | undefined> {
+  const { signal, text, volume, playbackRate, provider } = options;
+  if (signal.aborted) return Promise.resolve(undefined);
+  const words = text.split(/\s+/u).filter(Boolean);
+  return new Promise((resolve, reject) => {
+    let started = false;
+    let settled = false;
+    let lastWord = -1;
+    const cancel = () => player.stop();
+    const finish = (duration?: number, error?: Error) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', cancel);
+      options.onSpeechEnd?.();
+      if (error) reject(started ? new InterruptedVoiceError(error) : error);
+      else resolve(duration);
+    };
+    const fail = (error: unknown) => finish(undefined, error instanceof Error
+      ? error : new Error(`O áudio gerado pela ${provider} não pôde ser reproduzido.`));
+    const audioUrl = URL.createObjectURL(blob);
+    signal.addEventListener('abort', cancel, { once: true });
+    void player.play({
+      audioUrl, volume, playbackRate,
+      onPlay: () => {
+        if (settled) return;
+        started = true;
+        options.onSpeechStart?.(text, words);
+      },
+      onFrame: (level, pose, progress) => {
+        if (settled) return;
+        options.onSpeechFrame?.(level, pose, progress);
+        const index = Math.min(words.length - 1, Math.max(0, Math.floor(progress * words.length)));
+        if (index !== lastWord && words[index]) {
+          lastWord = index;
+          options.onSpeechWord?.(words[index], index);
+        }
+      },
+      onEnded: finish,
+      onStopped: finish,
+      onError: fail,
+    }).catch((error) => {
+      // A falha ao construir o elemento pode preceder a posse da URL pelo player.
+      if (!settled) URL.revokeObjectURL(audioUrl);
+      fail(error);
+    });
+  });
+}
+
+type BrowserPlayback = Playback & {
+  mode: 'conversation' | 'studio';
+  voice: SpeechSynthesisVoice | null;
+  pitch: number;
+  rate: number;
+};
+
+function conversationMotion(options: BrowserPlayback, plan: ReturnType<typeof createSpeechPlan>) {
+  // [now/offset, last paint, last boundary, chunk start time, duration, offset, length]
+  const clock = new Float64Array(7);
+  let word = -1;
+  let wordAt = 0;
+  let drawnWord = -1;
+  let drawn: VisemeType | undefined;
+  let frame: number | undefined;
+  function advance(offset: number, now: number) {
+    const index = plan.indexAt(offset);
+    if (index <= word || !plan.words[index]) return;
+    word = index;
+    wordAt = now;
+    options.onSpeechWord?.(plan.words[word], word);
+  }
+  function draw(now: number) {
+    frame = requestAnimationFrame(draw);
+    clock[0] = now;
+    if (!getBrowserAudioCore()?.runKernel('voice', clock)) {
+      if (now - clock[1] < 33) return;
+      clock[1] = now;
+      clock[0] = clock[4] && now - clock[2] >= 340
+        ? clock[5] + Math.min(0.999, Math.max(0, (now - clock[3]) / clock[4])) * clock[6] : -1;
+    }
+    if (clock[0] === -2) return;
+    if (clock[0] >= 0) advance(clock[0], now);
+    const pose = clock[4] ? plan.visemeAt(word, now - wordAt) : 'REST';
+    if (pose === drawn && drawnWord === word) return;
+    drawn = pose;
+    drawnWord = word;
+    const level = pose === 'REST' ? 0.04 : Math.min(0.86, 0.22 + VISEME_TARGETS[pose].openY * 0.62);
+    options.onSpeechFrame?.(level, pose, (plan.starts[word] || 0) / options.text.length);
+  }
+  return {
+    start(chunk: SpeechSegment) {
+      const now = performance.now();
+      clock.set([now, now, estimateSpeechDurationMs(chunk.text, options.rate), chunk.start, chunk.text.length], 2);
+      if (frame === undefined) frame = requestAnimationFrame(draw);
+      advance(chunk.start, now);
+    },
+    boundary(offset: number) {
+      clock[2] = performance.now();
+      advance(offset, clock[2]);
+    },
+    end() { clock[4] = 0; },
+    dispose() { if (frame !== undefined) cancelAnimationFrame(frame); },
+  };
+}
+
+function studioMotion(options: BrowserPlayback, plan: ReturnType<typeof createSpeechPlan>) {
+  const synth = window.speechSynthesis;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let fallback: ReturnType<typeof setInterval> | undefined;
+  let quietUntil = 0;
+  let pose: VisemeType = 'REST';
+  const poses: VisemeType[] = ['AA', 'EE', 'OO', 'TH_SZ', 'FV', 'MBP'];
+  return {
+    start() {
+      fallback = setInterval(() => {
+        if (!synth.speaking) return clearInterval(fallback);
+        if (synth.paused || Date.now() < quietUntil) return;
+        const choices = poses.filter(value => value !== pose);
+        pose = choices[Math.floor(Math.random() * choices.length)];
+        options.onSpeechFrame?.(0.3 + Math.random() * 0.6, pose, 0);
+      }, 120);
+    },
+    boundary(offset: number) {
+      const index = Math.max(0, plan.indexAt(offset));
+      options.onSpeechWord?.(plan.words[index], index);
+      clearTimeout(timer);
+      quietUntil = Date.now() + plan.duration(index);
+      const sequence = plan.visemes(index);
+      let next = 0;
+      let due = performance.now();
+      // Skip expired movements after a long frame without queuing extra timers.
+      function advance() {
+        if (synth.paused || options.signal.aborted) return;
+        const now = performance.now();
+        do {
+          const item = sequence[next++];
+          pose = item.viseme;
+          due += item.durationMs;
+        } while (next < sequence.length && due <= now);
+        options.onSpeechFrame?.(pose === 'REST' ? 0.1 : 0.4 + Math.random() * 0.5, pose, 0);
+        if (next < sequence.length) timer = setTimeout(advance, due - now);
+      }
+      advance();
+    },
+    end() { clearTimeout(timer); },
+    dispose() { clearTimeout(timer); clearInterval(fallback); },
+  };
+}
+
+export function playSystemVoice(options: BrowserPlayback): Promise<void> {
+  const { text, voice, volume, pitch, rate, signal, mode } = options;
+  const studio = mode === 'studio';
+  return new Promise((resolve, reject) => {
+    if (signal.aborted || !text) return resolve();
+    const synth = window.speechSynthesis;
+    if (!synth || typeof SpeechSynthesisUtterance !== 'function') {
+      return reject(new Error('Este navegador não oferece síntese de voz em português.'));
+    }
+    const chunks = studio ? [{ text, start: 0 }] : segmentSpeechText(text, 280);
+    if (!chunks.length) return resolve();
+    const timeout = Math.min(120_000, Math.max(12_000, estimateSpeechDurationMs(text, rate) * 2 + 5_000));
+    let queued: ReturnType<typeof setTimeout> | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let started = false;
+    let settled = false;
+    let remaining = chunks.length;
+    // The studio can still be loading WASM when the user presses Speak.
+    let plan: ReturnType<typeof createSpeechPlan> | undefined;
+    const timeline = () => plan ??= createSpeechPlan(text, rate, mode);
+    let motion: ReturnType<typeof conversationMotion | typeof studioMotion> | undefined;
+    const animation = () => motion ??= (studio ? studioMotion : conversationMotion)(options, timeline());
+
+    const cancel = () => finish();
+    function finish(error?: Error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(queued);
+      clearTimeout(startGuard);
+      clearTimeout(deadline);
+      motion?.dispose();
+      signal.removeEventListener('abort', cancel);
+      // Retain queued utterances until settlement. Late browser events are
+      // still callable and ignored, including events already in the task queue.
+      parts.length = 0;
+      if (error || signal.aborted) synth.cancel();
+      if (started) options.onSpeechEnd?.();
+      if (error) reject(started ? new InterruptedVoiceError(error) : error);
+      else resolve();
+    }
+    function guardEnd() {
+      deadline = setTimeout(() => finish(new Error(studio
+        ? 'A voz do navegador parou de responder. Escolha outra voz brasileira ou tente novamente.'
+        : 'A voz do navegador parou de responder. Selecione outra voz ou use o Azure Speech.')), timeout);
+    }
+    const parts = chunks.map((chunk, index) => {
+      const part = new SpeechSynthesisUtterance(chunk.text);
+      part.lang = voice?.lang.replace(/_/g, '-') || 'pt-BR';
+      part.voice = voice;
+      part.rate = rate;
+      part.pitch = pitch;
+      part.volume = volume;
+      part.onstart = () => {
+        if (settled) return;
+        if (!started) {
+          started = true;
+          clearTimeout(startGuard);
+          if (studio) guardEnd();
+          options.onSpeechStart?.(text, timeline().words);
+        }
+        if (!settled) animation().start(chunk);
+      };
+      part.onboundary = (event) => {
+        if (settled || (event.name !== 'word' && (studio || event.name))) return;
+        animation().boundary(chunk.start + event.charIndex);
+      };
+      if (studio) part.onpause = () => motion?.end();
+      part.onend = () => {
+        if (settled) return;
+        motion?.end();
+        if (--remaining === 0) finish();
+      };
+      part.onerror = () => finish(new Error(studio
+        ? 'A voz do navegador foi interrompida. Selecione outra voz brasileira e tente novamente.'
+        : `A voz falhou no trecho ${index + 1}. Escolha outra voz e tente novamente.`));
+      return part;
+    });
+
+    function enqueue() {
+      try {
+        for (const part of parts) {
+          if (settled) break;
+          synth.speak(part);
+        }
+      } catch {
+        finish(new Error('A voz do dispositivo não iniciou.'));
+      }
+    }
+    signal.addEventListener('abort', cancel, { once: true });
+    const startGuard = setTimeout(() => finish(new Error(studio
+      ? 'A voz selecionada não iniciou. Escolha outra voz brasileira e toque em falar novamente.'
+      : 'A voz selecionada não iniciou no navegador.')), 4_000);
+    if (!studio) guardEnd();
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+      if (!studio) {
+        queued = setTimeout(enqueue, 70);
+        return;
+      }
+    }
+    enqueue();
+  });
+}

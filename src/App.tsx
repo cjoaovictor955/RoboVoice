@@ -16,8 +16,8 @@ import {
   AppTab,
 } from './types';
 import { PRESET_AVATARS, SAMPLE_TEXTS } from './utils/presets';
-import { VISEME_TARGETS, blendVisemes } from './utils/phonemeEngine';
-import { createSpeechPlan } from './utils/speechPlan';
+import { VISEME_TARGETS, advanceVisemes } from './utils/phonemeEngine';
+import { InterruptedVoiceError, playSpeechAudio, playSystemVoice } from './utils/speechPlayback';
 import {
   playRobotBeep,
   generateRoboticAudioBuffer,
@@ -38,7 +38,7 @@ import {
 import { getServerCapabilities } from './utils/serverCapabilities';
 import type { ServerCapabilities } from './utils/serverCapabilities';
 import { AIAudioController } from './utils/aiAudioPlayer';
-import { estimateSpeechDurationMs, listPortugueseVoices } from './utils/browserSpeech';
+import { listPortugueseVoices } from './utils/browserSpeech';
 import {
   canSaveProjectToLocalDownloads,
   createProjectDownloadRequest,
@@ -589,36 +589,27 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     }
   }, [groqModel, groqVoice]);
 
-  // Dedicated AI Audio Controller instance with Web Audio Analyser
-  const aiAudioControllerRef = useRef<AIAudioController>(new AIAudioController());
-  const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fallbackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const webSpeechStartGuardRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const webSpeechEndGuardRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const speechStartRef = useRef<number>(0);
-  const ttsOperationSequenceRef = useRef(0);
+  const [audioPlayer] = useState(() => new AIAudioController());
+  const playingSystemVoice = useRef(false);
   const ttsAbortControllerRef = useRef<AbortController | null>(null);
   const handleSpeakRef = useRef<((script: string) => Promise<void>) | null>(null);
   const manualVisemeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const clearTimeline = useCallback(() => {
-    if (speechTimerRef.current !== null) clearTimeout(speechTimerRef.current);
-    speechTimerRef.current = null;
+  const cancelStudio = useCallback(() => {
+    ttsAbortControllerRef.current?.abort();
+    ttsAbortControllerRef.current = null;
+    if (manualVisemeTimerRef.current !== null) clearTimeout(manualVisemeTimerRef.current);
+    manualVisemeTimerRef.current = null;
   }, []);
 
-  const clearFallbackTimer = useCallback(() => {
-    if (fallbackTimerRef.current !== null) {
-      clearInterval(fallbackTimerRef.current);
-      fallbackTimerRef.current = null;
-    }
-  }, []);
-
-  const clearWebSpeechGuards = useCallback(() => {
-    if (webSpeechStartGuardRef.current !== null) clearTimeout(webSpeechStartGuardRef.current);
-    if (webSpeechEndGuardRef.current !== null) clearTimeout(webSpeechEndGuardRef.current);
-    webSpeechStartGuardRef.current = null;
-    webSpeechEndGuardRef.current = null;
+  const resetPlayback = useCallback(() => {
+    setIsSpeaking(false);
+    setIsSynthesizing(false);
+    setIsPaused(false);
+    setActiveViseme('REST');
+    setAudioLevel(0);
+    setActiveWord('');
+    setActiveWordIndex(-1);
   }, []);
 
   const prependHistoryItem = useCallback((historyItem: SpeechHistoryItem) => {
@@ -631,55 +622,33 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     });
   }, []);
 
+  const handleConversationSpeechEnd = useCallback(() => {
+    setConversationUtterance('');
+    resetPlayback();
+    setExpression(activeProfile.defaultExpression);
+  }, [activeProfile.defaultExpression, resetPlayback]);
+
   const handleConversationStageChange = useCallback((stage: ConversationStage) => {
     setConversationStage(stage);
-    if (stage === 'acquiring') {
-      setConversationUtterance('');
-      setIsSynthesizing(true);
-      setIsSpeaking(false);
-      setExpression('focused');
-      setActiveWord('Abrindo microfone...');
-      setActiveViseme('REST');
-      setAudioLevel(0.05);
-    } else if (stage === 'listening') {
-      setConversationUtterance('');
-      setIsSynthesizing(false);
-      setIsSpeaking(false);
-      setExpression('focused');
-      setActiveWord('Ouvindo...');
-      setActiveViseme('REST');
-      setAudioLevel(0.12);
-    } else if (stage === 'ready') {
-      setIsSynthesizing(false);
-      setIsSpeaking(false);
-      setExpression('focused');
-      setActiveWord('Fala pronta');
-      setActiveViseme('REST');
-      setAudioLevel(0);
-    } else if (stage === 'transcribing') {
-      setIsSynthesizing(true);
-      setExpression('thinking');
-      setActiveWord('Transcrevendo...');
-      setActiveViseme('REST');
-      setAudioLevel(0.08);
-    } else if (stage === 'thinking') {
-      setIsSynthesizing(true);
-      setExpression('thinking');
-      setActiveWord('Pensando...');
-      setActiveViseme('REST');
-      setAudioLevel(0.08);
-    } else if (stage === 'idle') {
-      setConversationUtterance('');
-      setIsSynthesizing(false);
-      setIsSpeaking(false);
-      setIsPaused(false);
-      setActiveWord('');
-      setActiveWordIndex(-1);
-      setActiveViseme('REST');
-      setAudioLevel(0);
-      setExpression(activeProfile.defaultExpression);
-    }
-  }, [activeProfile.defaultExpression]);
+    if (stage === 'speaking') return;
+    if (stage === 'idle') return handleConversationSpeechEnd();
+    if (stage === 'acquiring' || stage === 'listening') setConversationUtterance('');
+    const thinking = stage === 'thinking' || stage === 'transcribing';
+    if (!thinking) setIsSpeaking(false);
+    setIsSynthesizing(thinking || stage === 'acquiring');
+    setExpression(thinking ? 'thinking' : 'focused');
+    setActiveViseme('REST');
+    const display = {
+      acquiring: ['Abrindo microfone...', 0.05],
+      listening: ['Ouvindo...', 0.12],
+      ready: ['Fala pronta', 0],
+      transcribing: ['Transcrevendo...', 0.08],
+      thinking: ['Pensando...', 0.08],
+    } as const satisfies Record<typeof stage, readonly [string, number]>;
+    const [label, level] = display[stage];
+    setActiveWord(label);
+    setAudioLevel(level);
+  }, [handleConversationSpeechEnd]);
 
   const handleConversationSpeechStart = useCallback((spokenText: string, words: string[]) => {
     setConversationUtterance(spokenText);
@@ -706,33 +675,13 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     setActiveViseme(viseme);
   }, []);
 
-  const handleConversationSpeechEnd = useCallback(() => {
-    setConversationUtterance('');
-    setIsSpeaking(false);
-    setIsSynthesizing(false);
-    setIsPaused(false);
-    setActiveViseme('REST');
-    setAudioLevel(0);
-    setActiveWord('');
-    setActiveWordIndex(-1);
-    setExpression(activeProfile.defaultExpression);
-  }, [activeProfile.defaultExpression]);
-
-  useEffect(() => {
-    return () => {
-      ttsOperationSequenceRef.current += 1;
-      ttsAbortControllerRef.current?.abort();
-      clearTimeline();
-      if (fallbackTimerRef.current !== null) clearInterval(fallbackTimerRef.current);
-      clearWebSpeechGuards();
-      if (manualVisemeTimerRef.current !== null) clearTimeout(manualVisemeTimerRef.current);
-      aiAudioControllerRef.current.destroy();
-      window.speechSynthesis?.cancel();
-    };
-  }, [clearTimeline, clearWebSpeechGuards]);
+  useEffect(() => () => {
+    cancelStudio();
+    audioPlayer.destroy();
+  }, [audioPlayer, cancelStudio]);
 
   // Sync profile settings when changing active profile
-  const handleSelectProfile = useCallback((profile: AvatarProfile) => {
+  const applyProfile = useCallback((profile: AvatarProfile) => {
     setActiveProfileId(profile.id);
     setPitch(profile.pitch);
     setRate(profile.rate);
@@ -740,8 +689,12 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     setAudioFilter(profile.audioFilter);
     setExpression(profile.defaultExpression);
     setSelectedVoiceURI(profile.voiceURI || '');
+  }, []);
+
+  const handleSelectProfile = useCallback((profile: AvatarProfile) => {
+    applyProfile(profile);
     if (soundEffectsEnabled) playRobotBeep('power_on');
-  }, [soundEffectsEnabled]);
+  }, [applyProfile, soundEffectsEnabled]);
 
   // Load available system voices
   useEffect(() => {
@@ -788,15 +741,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       const baseLerpSpeed = isSpeaking ? 0.28 : 0.18;
       const deltaMs = lastFrameAt === 0 ? 16.67 : Math.min(50, frameAt - lastFrameAt);
       const lerpSpeed = 1 - Math.pow(1 - baseLerpSpeed, deltaMs / 16.67);
-      const nextMorph = blendVisemes(from, to, lerpSpeed);
-      const remainingDifference = Math.max(
-        Math.abs(to.openY - nextMorph.openY),
-        Math.abs(to.scaleX - nextMorph.scaleX),
-        Math.abs(to.roundness - nextMorph.roundness),
-        Math.abs(to.curve - nextMorph.curve),
-        Math.abs(to.teeth - nextMorph.teeth),
-        Math.abs(to.glowBoost - nextMorph.glowBoost),
-      );
+      const { morph: nextMorph, remainingDifference } = advanceVisemes(from, to, lerpSpeed);
 
       lastFrameAt = frameAt;
       if (remainingDifference < 0.002) {
@@ -818,415 +763,178 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     return () => cancelAnimationFrame(animFrameId);
   }, [activeViseme, isSpeaking, economy]);
 
-  // Unified Speak Handler: Groq Orpheus / OpenAI / ElevenLabs / WebSpeech API
+  const studioFrame = useCallback((level: number, pose: VisemeType) => {
+    setAudioLevel(level);
+    setActiveViseme(pose);
+  }, []);
+
+  const playStudioAudio = useCallback(async (
+    blob: Blob, text: string, volume: number, signal: AbortSignal, historyExpression?: Expression,
+  ) => {
+    playingSystemVoice.current = false;
+    try {
+      return await playSpeechAudio(audioPlayer, blob, {
+        text, signal, volume, provider: 'IA',
+        onSpeechStart: () => {
+          setIsSynthesizing(false);
+          setIsSpeaking(true);
+          setIsPaused(false);
+          if (historyExpression) setExpression('talking');
+        },
+        onSpeechWord: handleConversationSpeechWord,
+        onSpeechFrame: historyExpression ? studioFrame : handleConversationSpeechFrame,
+      });
+    } catch (error) {
+      if (signal.aborted) return;
+      console.error('Audio playback error', error);
+      setTtsError(historyExpression ? 'O áudio original do histórico não pôde ser reproduzido.'
+        : 'O áudio foi gerado, mas o navegador não conseguiu reproduzi-lo. Tente novamente.');
+    } finally {
+      if (!signal.aborted) {
+        resetPlayback();
+        if (historyExpression) setExpression(historyExpression);
+      }
+    }
+  }, [audioPlayer, handleConversationSpeechFrame, handleConversationSpeechWord, resetPlayback, studioFrame]);
+
   const handleSpeak = useCallback(async (script: string) => {
-    const cleanText = script.trim();
-    if (!cleanText) return;
-    // A liberação precisa começar no mesmo gesto do usuário. Aguardar aqui pode
-    // fazer Safari/Chrome perderem a ativação e silenciarem o áudio depois.
-    void aiAudioControllerRef.current.unlock();
+    const text = script.trim();
+    if (!text) return;
+    // O desbloqueio deve começar no mesmo gesto, antes de qualquer await.
+    void audioPlayer.unlock();
     try {
       window.speechSynthesis?.resume();
     } catch {
-      // A tentativa de síntese abaixo exibirá um diagnóstico específico.
+      // A tentativa de síntese exibirá um diagnóstico específico.
     }
-    ttsOperationSequenceRef.current += 1;
-    const operationId = ttsOperationSequenceRef.current;
-    ttsAbortControllerRef.current?.abort();
-    const abortController = new AbortController();
-    ttsAbortControllerRef.current = abortController;
-    const operationIsCurrent = () => (
-      operationId === ttsOperationSequenceRef.current && !abortController.signal.aborted
-    );
-
-    aiAudioControllerRef.current.stop();
-    if (window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {
-      window.speechSynthesis.cancel();
-    }
+    cancelStudio();
+    const controller = new AbortController();
+    ttsAbortControllerRef.current = controller;
+    const { signal } = controller;
+    const startedAt = Date.now();
+    resetPlayback();
+    setStudioUtterance(text);
     setTtsError('');
-
     if (soundEffectsEnabled) playRobotBeep('beep');
 
-    clearTimeline();
-    clearFallbackTimer();
-    clearWebSpeechGuards();
-    if (manualVisemeTimerRef.current !== null) {
-      clearTimeout(manualVisemeTimerRef.current);
-      manualVisemeTimerRef.current = null;
-    }
-    setStudioUtterance(cleanText);
-    setActiveWordIndex(-1);
-    setActiveWord('');
-    setIsPaused(false);
-    speechStartRef.current = Date.now();
-
-    let cloudFallbackScheduled = false;
-    const retryWithConfiguredCloudVoice = (reason: string): boolean => {
-      if (cloudFallbackScheduled || !operationIsCurrent()) return cloudFallbackScheduled;
-      const fallbackEngine: TTSEngineType | null = (azureApiKey.trim() || ttsServerStatus?.azure)
-        ? 'azure'
-        : (elevenlabsApiKey.trim() || ttsServerStatus?.elevenlabs)
-          ? 'elevenlabs'
-          : (openaiApiKey.trim() || ttsServerStatus?.openai)
-            ? 'openai'
-            : null;
-      if (!fallbackEngine) return false;
-
-      cloudFallbackScheduled = true;
-      clearWebSpeechGuards();
-      clearFallbackTimer();
-      clearTimeline();
-      setIsSpeaking(false);
-      setActiveViseme('REST');
-      setAudioLevel(0);
-      setTtsEngine(fallbackEngine);
-      setTtsError(`${reason} Tentando automaticamente a voz ${fallbackEngine === 'azure' ? 'Azure' : fallbackEngine === 'elevenlabs' ? 'ElevenLabs' : 'OpenAI'}…`);
-      window.setTimeout(() => {
-        if (operationIsCurrent()) void handleSpeakRef.current?.(cleanText);
-      }, 120);
-      return true;
+    const remember = (
+      metadata: Pick<SpeechHistoryItem, 'voiceName' | 'lang' | 'voiceId' | 'modelId'>,
+      duration = (Date.now() - startedAt) / 1000,
+      audio?: Blob,
+    ) => {
+      const timestamp = Date.now();
+      const id = `hist-${timestamp}`;
+      prependHistoryItem({
+        id, timestamp, text, pitch, rate, volume, audioFilter, ttsEngine, ...metadata,
+        profileId: activeProfile.id, profileName: activeProfile.name,
+        durationSec: Math.max(0.5, Number(duration.toFixed(1))), hasStoredAudio: false,
+      });
+      if (!audio) return;
+      void saveHistoryAudio(id, audio).then(() => {
+        setHistory(previous => previous.map(item => item.id === id ? { ...item, hasStoredAudio: true } : item));
+      }).catch(error => console.warn('Não foi possível preservar o áudio original no histórico.', error));
     };
 
-    // 1. External AI Engine (Groq / Azure / OpenAI / ElevenLabs)
-    if (ttsEngine !== 'webspeech') {
-      const parsedWords = cleanText.split(/\s+/).filter(Boolean);
-      setWordsList(parsedWords);
-      setIsSynthesizing(true);
+    if (ttsEngine === 'webspeech') {
+      playingSystemVoice.current = true;
+      const voice = availableVoices.find(v => selectedVoiceURI && v.voiceURI === selectedVoiceURI) ?? null;
       try {
-        let audioBlob: Blob;
-        let voiceLabel = '';
-        let langLabel = 'pt-BR';
-
-        if (ttsEngine === 'groq') {
-          audioBlob = await synthesizeGroqAudio({
-            credentials: orderedGroqCredentials,
-            onCredentialStateChange: handleGroqCredentialStateChange,
-            model: groqModel,
-            voice: groqVoice,
-            input: cleanText,
-            speed: rate,
-            signal: abortController.signal,
-          });
-          voiceLabel = `Groq Orpheus: ${groqVoice}`;
-          langLabel = groqModel.includes('arabic') ? 'ar-SA' : 'en-US';
-        } else if (ttsEngine === 'azure') {
-          audioBlob = await synthesizeAzureAudio({
-            apiKey: azureApiKey,
-            region: azureRegion,
-            voice: azureVoice,
-            input: cleanText,
-            speed: rate,
-            signal: abortController.signal,
-          });
-          voiceLabel = `Azure Neural: ${azureVoice.replace(/^pt-BR-|Neural$/gu, '')}`;
-          langLabel = 'pt-BR';
-        } else if (ttsEngine === 'openai') {
-          audioBlob = await synthesizeOpenAIAudio({
-            apiKey: openaiApiKey,
-            model: openaiModel,
-            voice: openaiVoice,
-            input: cleanText,
-            speed: rate,
-            signal: abortController.signal,
-          });
-          voiceLabel = `OpenAI: ${openaiVoice} (PT-BR)`;
-          langLabel = 'pt-BR';
-        } else {
-          // ElevenLabs
-          audioBlob = await synthesizeElevenLabsAudio({
-            apiKey: elevenlabsApiKey,
-            voiceId: elevenlabsVoiceId,
-            text: cleanText,
-            modelId: elevenlabsModelId,
-            signal: abortController.signal,
-          });
-          voiceLabel = `ElevenLabs: ${elevenlabsModelId}`;
-          langLabel = 'pt-BR';
-        }
-
-        if (!operationIsCurrent()) return;
-
-        if (audioFilter !== 'natural') {
-          const decodedAudio = await audioBlobToBuffer(audioBlob);
-          if (!operationIsCurrent()) return;
-          const filteredAudio = await applyAudioFilter(decodedAudio, audioFilter);
-          if (!operationIsCurrent()) return;
-          audioBlob = await audioBufferToWavBlob(filteredAudio);
-        }
-
-        const audioUrl = URL.createObjectURL(audioBlob);
-        let lastWordIndex = -1;
-
-        await aiAudioControllerRef.current.play({
-          audioUrl,
-          volume,
-          onPlay: () => {
-            if (!operationIsCurrent()) return;
-            setIsSynthesizing(false);
+        await playSystemVoice({
+          mode: 'studio', text, voice, pitch, rate, volume, signal,
+          onSpeechStart: (_, words) => {
+            setWordsList(words);
             setIsSpeaking(true);
-            setIsPaused(false);
           },
-          onFrame: (level, viseme, progress) => {
-            if (!operationIsCurrent()) return;
-            const now = performance.now();
-            if (viseme !== lastVisualVisemeRef.current || now - lastVisualFrameAtRef.current >= 45) {
-              lastVisualFrameAtRef.current = now;
-              lastVisualVisemeRef.current = viseme;
-              setAudioLevel(level);
-              setActiveViseme(viseme);
-            }
-            if (parsedWords.length > 0 && Number.isFinite(progress)) {
-              const nextWordIndex = Math.min(parsedWords.length - 1, Math.floor(Math.max(0, progress) * parsedWords.length));
-              if (nextWordIndex !== lastWordIndex) {
-                lastWordIndex = nextWordIndex;
-                setActiveWordIndex(nextWordIndex);
-                setActiveWord(parsedWords[nextWordIndex] || '');
-              }
-            }
-          },
-          onEnded: (audioDurationSec) => {
-            if (!operationIsCurrent()) return;
-            setIsSynthesizing(false);
-            setIsSpeaking(false);
-            setIsPaused(false);
-            setActiveViseme('REST');
-            setAudioLevel(0);
-            setActiveWord('');
-            setActiveWordIndex(-1);
-
-            const durationSec = Number.isFinite(audioDurationSec)
-              ? Number(audioDurationSec.toFixed(1))
-              : Number(((Date.now() - speechStartRef.current) / 1000).toFixed(1));
-            const historyItem: SpeechHistoryItem = {
-              id: `hist-${Date.now()}`,
-              text: cleanText,
-              timestamp: Date.now(),
-              durationSec: Math.max(0.5, durationSec),
-              profileId: activeProfile.id,
-              profileName: activeProfile.name,
-              voiceName: voiceLabel,
-              lang: langLabel,
-              pitch,
-              rate,
-              volume,
-              audioFilter,
-              ttsEngine,
-              voiceId: ttsEngine === 'groq'
-                ? groqVoice
-                : ttsEngine === 'azure'
-                  ? azureVoice
-                : ttsEngine === 'openai'
-                  ? openaiVoice
-                  : elevenlabsVoiceId,
-              modelId: ttsEngine === 'groq'
-                ? groqModel
-                : ttsEngine === 'azure'
-                  ? azureRegion
-                : ttsEngine === 'openai'
-                  ? openaiModel
-                  : elevenlabsModelId,
-              hasStoredAudio: false,
-            };
-            prependHistoryItem(historyItem);
-            void saveHistoryAudio(historyItem.id, audioBlob)
-              .then(() => {
-                setHistory((previous) => previous.map((item) => (
-                  item.id === historyItem.id ? { ...item, hasStoredAudio: true } : item
-                )));
-              })
-              .catch((storageError) => {
-                console.warn('Não foi possível preservar o áudio original no histórico.', storageError);
-              });
-          },
-          onError: (err) => {
-            if (!operationIsCurrent()) return;
-            console.error('Audio playback error', err);
-            setTtsError('O áudio foi gerado, mas o navegador não conseguiu reproduzi-lo. Tente novamente.');
-            setIsSynthesizing(false);
-            setIsSpeaking(false);
-            setIsPaused(false);
-            setActiveViseme('REST');
-            setAudioLevel(0);
-            setActiveWord('');
-            setActiveWordIndex(-1);
-          },
+          onSpeechWord: handleConversationSpeechWord,
+          onSpeechFrame: studioFrame,
         });
-
-      } catch (err: unknown) {
-        if (!operationIsCurrent()) return;
-        console.error('TTS Synthesis error', err);
-        setTtsError(err instanceof Error ? err.message : 'Falha na conexão com o serviço de voz.');
-        setIsSynthesizing(false);
-        setIsSpeaking(false);
-        setIsPaused(false);
-        setActiveViseme('REST');
-        setAudioLevel(0);
-        setActiveWord('');
-        setActiveWordIndex(-1);
+        if (signal.aborted) return;
+        resetPlayback();
+        remember({
+          voiceName: voice?.name || 'Voz Padrão', lang: voice?.lang || 'pt-BR',
+          voiceId: voice?.voiceURI || selectedVoiceURI,
+        });
+      } catch (error) {
+        if (signal.aborted) return;
+        resetPlayback();
+        if (error instanceof InterruptedVoiceError) {
+          setTtsError(error.cause instanceof Error ? error.cause.message : error.message);
+          return;
+        }
+        const unavailable = !window.speechSynthesis || typeof SpeechSynthesisUtterance !== 'function';
+        const fallback = azureApiKey.trim() || ttsServerStatus?.azure ? 'azure'
+          : elevenlabsApiKey.trim() || ttsServerStatus?.elevenlabs ? 'elevenlabs'
+          : openaiApiKey.trim() || ttsServerStatus?.openai ? 'openai' : null;
+        if (!fallback) {
+          setTtsError(unavailable ? 'Este navegador não oferece voz do sistema e nenhuma voz em nuvem está configurada.'
+            : error instanceof Error ? error.message : 'A voz selecionada não iniciou.');
+          return;
+        }
+        const reason = unavailable ? 'Este navegador não oferece voz do sistema.' : 'A voz selecionada não iniciou.';
+        const name = { azure: 'Azure', elevenlabs: 'ElevenLabs', openai: 'OpenAI' }[fallback];
+        setTtsEngine(fallback);
+        setTtsError(`${reason} Tentando automaticamente a voz ${name}…`);
+        window.setTimeout(() => {
+          if (!signal.aborted) void handleSpeakRef.current?.(text);
+        }, 120);
       }
       return;
     }
 
-    // 2. Web Speech API (Navegador nativo)
-    if (typeof window === 'undefined' || !window.speechSynthesis) {
-      if (retryWithConfiguredCloudVoice('Este navegador não oferece voz do sistema.')) return;
-      setTtsError('Este navegador não oferece voz do sistema e nenhuma voz em nuvem está configurada.');
-      setIsSpeaking(false);
-      return;
-    }
-
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    utterance.lang = 'pt-BR';
-    currentUtteranceRef.current = utterance;
-
-    if (selectedVoiceURI) {
-      const selectedVoice = availableVoices.find((v) => v.voiceURI === selectedVoiceURI);
-      if (selectedVoice) {
-        utterance.voice = selectedVoice;
-        utterance.lang = selectedVoice.lang.replace(/_/g, '-');
-      }
-    }
-
-    utterance.pitch = pitch;
-    utterance.rate = rate;
-    utterance.volume = volume;
-
-    // A inicialização do WASM ocorre em paralelo com o início da voz.
-    let plan: ReturnType<typeof createSpeechPlan> | undefined;
-    const speechPlan = () => (plan ??= createSpeechPlan(cleanText, rate, 'studio'));
-    let fallbackSuppressedUntil = 0;
-    let webSpeechStarted = false;
-    utterance.onboundary = (e: SpeechSynthesisEvent) => {
-      if (!operationIsCurrent()) return;
-      if (e.name === 'word') {
-        const timeline = speechPlan();
-        const currentIdx = Math.max(0, timeline.indexAt(e.charIndex));
-        setActiveWordIndex(currentIdx);
-        setActiveWord(timeline.words[currentIdx]);
-
-        clearTimeline();
-        fallbackSuppressedUntil = Date.now() + timeline.duration(currentIdx);
-        const sequence = timeline.visemes(currentIdx);
-        let next = 0;
-        let dueAt = performance.now();
-        // Um temporizador por vez. Após uma pausa da CPU, pule movimentos vencidos.
-        const advance = () => {
-          speechTimerRef.current = null;
-          if (!operationIsCurrent() || window.speechSynthesis.paused) return;
-          const now = performance.now();
-          let item;
-          do {
-            item = sequence[next++];
-            dueAt += item.durationMs;
-          } while (next < sequence.length && dueAt <= now);
-          setActiveViseme(item.viseme);
-          setAudioLevel(item.viseme === 'REST' ? 0.1 : 0.4 + Math.random() * 0.5);
-          if (next < sequence.length) speechTimerRef.current = setTimeout(advance, dueAt - now);
-        };
-        advance();
-      }
-    };
-
-    utterance.onstart = () => {
-      if (!operationIsCurrent()) return;
-      webSpeechStarted = true;
-      setWordsList(speechPlan().words);
-      if (webSpeechStartGuardRef.current !== null) clearTimeout(webSpeechStartGuardRef.current);
-      webSpeechStartGuardRef.current = null;
-      webSpeechEndGuardRef.current = setTimeout(() => {
-        if (!operationIsCurrent()) return;
-        clearTimeline();
-        clearFallbackTimer();
-        window.speechSynthesis.cancel();
-        setTtsError('A voz do navegador parou de responder. Escolha outra voz brasileira ou tente novamente.');
-        setIsSpeaking(false);
-        setActiveViseme('REST');
-        setAudioLevel(0);
-      }, Math.min(120_000, Math.max(12_000, estimateSpeechDurationMs(cleanText, rate) * 2 + 5_000)));
-      setIsSpeaking(true);
-      setIsPaused(false);
-      fallbackTimerRef.current = setInterval(() => {
-        if (!operationIsCurrent()) {
-          clearFallbackTimer();
-          return;
-        }
-        if (!window.speechSynthesis.speaking) {
-          clearFallbackTimer();
-          return;
-        }
-        if (window.speechSynthesis.paused || Date.now() < fallbackSuppressedUntil) return;
-
-        const dynamicVisemes: VisemeType[] = ['AA', 'EE', 'OO', 'TH_SZ', 'FV', 'MBP'];
-        setActiveViseme((previous) => {
-          const alternatives = dynamicVisemes.filter((viseme) => viseme !== previous);
-          return alternatives[Math.floor(Math.random() * alternatives.length)] || 'AA';
+    setWordsList(text.split(/\s+/u));
+    setIsSynthesizing(true);
+    try {
+      const request = { input: text, speed: rate, signal };
+      let audio: Blob;
+      let voiceId: string;
+      let modelId: string;
+      let voiceName: string;
+      let lang = 'pt-BR';
+      if (ttsEngine === 'groq') {
+        voiceId = groqVoice;
+        modelId = groqModel;
+        voiceName = `Groq Orpheus: ${voiceId}`;
+        lang = modelId.includes('arabic') ? 'ar-SA' : 'en-US';
+        audio = await synthesizeGroqAudio({
+          ...request, credentials: orderedGroqCredentials, onCredentialStateChange: handleGroqCredentialStateChange,
+          model: modelId, voice: voiceId,
         });
-        setAudioLevel(0.3 + Math.random() * 0.6);
-      }, 120);
-    };
-
-    utterance.onend = () => {
-      if (!operationIsCurrent()) return;
-      clearWebSpeechGuards();
-      clearFallbackTimer();
-      clearTimeline();
-      setIsSpeaking(false);
-      setIsPaused(false);
-      setActiveViseme('REST');
-      setAudioLevel(0);
-      setActiveWord('');
-      setActiveWordIndex(-1);
-
-      const durationSec = Number(((Date.now() - speechStartRef.current) / 1000).toFixed(1));
-      const historyItem: SpeechHistoryItem = {
-        id: `hist-${Date.now()}`,
-        text: cleanText,
-        timestamp: Date.now(),
-        durationSec: Math.max(0.5, durationSec),
-        profileId: activeProfile.id,
-        profileName: activeProfile.name,
-        voiceName: utterance.voice?.name || 'Voz Padrão',
-        lang: utterance.voice?.lang || 'pt-BR',
-        pitch,
-        rate,
-        volume,
-        audioFilter,
-        ttsEngine: 'webspeech',
-        voiceId: utterance.voice?.voiceURI || selectedVoiceURI,
-        hasStoredAudio: false,
-      };
-
-      prependHistoryItem(historyItem);
-    };
-
-    utterance.onerror = (e) => {
-      if (!operationIsCurrent()) return;
-      console.warn('Speech synthesis error', e);
-      clearFallbackTimer();
-      clearTimeline();
-      clearWebSpeechGuards();
-      setIsSpeaking(false);
-      setIsPaused(false);
-      setActiveViseme('REST');
-      setAudioLevel(0);
-      setActiveWord('');
-      setActiveWordIndex(-1);
-      if (webSpeechStarted || !retryWithConfiguredCloudVoice('A voz selecionada não iniciou.')) {
-        setTtsError('A voz do navegador foi interrompida. Selecione outra voz brasileira e tente novamente.');
+      } else if (ttsEngine === 'azure') {
+        voiceId = azureVoice;
+        modelId = azureRegion;
+        voiceName = `Azure Neural: ${voiceId.replace(/^pt-BR-|Neural$/gu, '')}`;
+        audio = await synthesizeAzureAudio({ ...request, apiKey: azureApiKey, region: modelId, voice: voiceId });
+      } else if (ttsEngine === 'openai') {
+        voiceId = openaiVoice;
+        modelId = openaiModel;
+        voiceName = `OpenAI: ${voiceId} (PT-BR)`;
+        audio = await synthesizeOpenAIAudio({ ...request, apiKey: openaiApiKey, model: modelId, voice: voiceId });
+      } else {
+        voiceId = elevenlabsVoiceId;
+        modelId = elevenlabsModelId;
+        voiceName = `ElevenLabs: ${modelId}`;
+        audio = await synthesizeElevenLabsAudio({ apiKey: elevenlabsApiKey, voiceId, modelId, text, signal });
       }
-    };
-
-    webSpeechStartGuardRef.current = setTimeout(() => {
-      if (!operationIsCurrent() || webSpeechStarted) return;
-      const recovered = retryWithConfiguredCloudVoice('A voz selecionada não iniciou.');
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
-      setActiveViseme('REST');
-      setAudioLevel(0);
-      if (!recovered) setTtsError('A voz selecionada não iniciou. Escolha outra voz brasileira e toque em falar novamente.');
-    }, 4_000);
-    if (operationIsCurrent()) window.speechSynthesis.speak(utterance);
+      if (signal.aborted) return;
+      if (audioFilter !== 'natural') {
+        const decoded = await audioBlobToBuffer(audio);
+        if (signal.aborted) return;
+        const filtered = await applyAudioFilter(decoded, audioFilter);
+        if (signal.aborted) return;
+        audio = await audioBufferToWavBlob(filtered);
+        if (signal.aborted) return;
+      }
+      const duration = await playStudioAudio(audio, text, volume, signal);
+      if (signal.aborted || duration === undefined) return;
+      remember({ voiceId, modelId, voiceName, lang }, duration, audio);
+    } catch (error) {
+      if (signal.aborted) return;
+      console.error('TTS Synthesis error', error);
+      setTtsError(error instanceof Error ? error.message : 'Falha na conexão com o serviço de voz.');
+      resetPlayback();
+    }
   }, [
+    audioPlayer, cancelStudio, handleConversationSpeechWord, playStudioAudio, resetPlayback, studioFrame,
     pitch,
     rate,
     volume,
@@ -1259,63 +967,30 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const dismissTtsError = useCallback(() => setTtsError(''), []);
 
   const handlePause = useCallback(() => {
-    if (ttsEngine !== 'webspeech') {
-      aiAudioControllerRef.current.pause();
-      setIsPaused(true);
-      setActiveViseme('REST');
-      setAudioLevel(0);
-      return;
-    }
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      clearTimeline();
-      window.speechSynthesis.pause();
-      setIsPaused(true);
-      setActiveViseme('REST');
-      setAudioLevel(0);
-    }
-  }, [clearTimeline, ttsEngine]);
+    if (playingSystemVoice.current) window.speechSynthesis?.pause();
+    else audioPlayer.pause();
+    setIsPaused(true);
+    studioFrame(0, 'REST');
+  }, [audioPlayer, studioFrame]);
 
   const handleResume = useCallback(async () => {
-    if (ttsEngine !== 'webspeech') {
-      try {
-        await aiAudioControllerRef.current.resume();
-        setIsPaused(false);
-      } catch (error) {
-        console.error('Não foi possível retomar o áudio.', error);
-        setTtsError('O navegador bloqueou a retomada do áudio. Toque em falar para tentar novamente.');
-      }
-      return;
+    const operation = ttsAbortControllerRef.current;
+    try {
+      if (playingSystemVoice.current) window.speechSynthesis?.resume();
+      else await audioPlayer.resume();
+      if (!operation?.signal.aborted) setIsPaused(false);
+    } catch (error) {
+      if (operation?.signal.aborted) return;
+      console.error('Não foi possível retomar o áudio.', error);
+      setTtsError('O navegador bloqueou a retomada do áudio. Toque em falar para tentar novamente.');
     }
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.resume();
-      setIsPaused(false);
-    }
-  }, [ttsEngine]);
+  }, [audioPlayer]);
 
   const handleStop = useCallback(() => {
-    ttsOperationSequenceRef.current += 1;
-    ttsAbortControllerRef.current?.abort();
-    ttsAbortControllerRef.current = null;
-    aiAudioControllerRef.current.stop();
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-    clearTimeline();
-    clearFallbackTimer();
-    clearWebSpeechGuards();
-    if (manualVisemeTimerRef.current !== null) {
-      clearTimeout(manualVisemeTimerRef.current);
-      manualVisemeTimerRef.current = null;
-    }
-    setIsSynthesizing(false);
-    setIsSpeaking(false);
-    setIsPaused(false);
-    setActiveViseme('REST');
-    setAudioLevel(0);
-    setActiveWord('');
-    setActiveWordIndex(-1);
+    cancelStudio();
+    resetPlayback();
     setExpression(activeProfile.defaultExpression);
-  }, [activeProfile.defaultExpression, clearTimeline, clearFallbackTimer, clearWebSpeechGuards]);
+  }, [activeProfile.defaultExpression, cancelStudio, resetPlayback]);
 
   const pendingKeyField = useRef<string | null>(null);
   const focusProviderKey = useCallback((input: HTMLInputElement | null) => {
@@ -1449,7 +1124,11 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   // Reproduz o arquivo original quando ele foi preservado no IndexedDB.
   const handlePlayHistoryItem = async (item: SpeechHistoryItem) => {
     handleStop();
-    await aiAudioControllerRef.current.unlock();
+    const controller = new AbortController();
+    ttsAbortControllerRef.current = controller;
+    const { signal } = controller;
+    await audioPlayer.unlock();
+    if (signal.aborted) return;
     const matchedProfile = profiles.find((profile) => profile.id === item.profileId);
     studioDraft.setText(item.text);
     setStudioUtterance(item.text);
@@ -1464,56 +1143,16 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
 
     try {
       const storedAudio = item.hasStoredAudio ? await loadHistoryAudio(item.id) : null;
+      if (signal.aborted) return;
       if (storedAudio) {
-        const operationId = ttsOperationSequenceRef.current + 1;
-        ttsOperationSequenceRef.current = operationId;
-        const parsedWords = item.text.split(/\s+/u).filter(Boolean);
-        setWordsList(parsedWords);
-        setIsSynthesizing(false);
+        setWordsList(item.text.split(/\s+/u).filter(Boolean));
         setIsSpeaking(true);
-        speechStartRef.current = Date.now();
-        let lastWordIndex = -1;
-        await aiAudioControllerRef.current.play({
-          audioUrl: URL.createObjectURL(storedAudio),
-          volume: item.volume ?? matchedProfile?.volume ?? volume,
-          onPlay: () => {
-            if (operationId !== ttsOperationSequenceRef.current) return;
-            setIsSpeaking(true);
-            setExpression('talking');
-          },
-          onFrame: (level, viseme, progress) => {
-            if (operationId !== ttsOperationSequenceRef.current) return;
-            setAudioLevel(level);
-            setActiveViseme(viseme);
-            const wordIndex = Math.min(parsedWords.length - 1, Math.max(0, Math.floor(progress * parsedWords.length)));
-            if (wordIndex !== lastWordIndex && parsedWords[wordIndex]) {
-              lastWordIndex = wordIndex;
-              setActiveWordIndex(wordIndex);
-              setActiveWord(parsedWords[wordIndex]);
-            }
-          },
-          onEnded: () => {
-            if (operationId !== ttsOperationSequenceRef.current) return;
-            setIsSpeaking(false);
-            setActiveViseme('REST');
-            setAudioLevel(0);
-            setActiveWord('');
-            setActiveWordIndex(-1);
-            setExpression(matchedProfile?.defaultExpression || activeProfile.defaultExpression);
-          },
-          onError: () => {
-            if (operationId !== ttsOperationSequenceRef.current) return;
-            setIsSpeaking(false);
-            setActiveViseme('REST');
-            setAudioLevel(0);
-            setActiveWord('');
-            setActiveWordIndex(-1);
-            setTtsError('O áudio original do histórico não pôde ser reproduzido.');
-          },
-        });
+        await playStudioAudio(storedAudio, item.text, item.volume ?? matchedProfile?.volume ?? volume,
+          signal, matchedProfile?.defaultExpression || activeProfile.defaultExpression);
         return;
       }
     } catch (storageError) {
+      if (signal.aborted) return;
       console.warn('Não foi possível recuperar o áudio original.', storageError);
     }
 
@@ -1534,7 +1173,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       setSelectedVoiceURI(item.voiceId);
     }
     setTimeout(() => {
-      void handleSpeakRef.current?.(item.text);
+      if (!signal.aborted) void handleSpeakRef.current?.(item.text);
     }, 100);
   };
 
@@ -1580,13 +1219,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       }
       return [...prev, savedProfile];
     });
-    setActiveProfileId(savedProfile.id);
-    setPitch(savedProfile.pitch);
-    setRate(savedProfile.rate);
-    setVolume(savedProfile.volume);
-    setAudioFilter(savedProfile.audioFilter);
-    setExpression(savedProfile.defaultExpression);
-    setSelectedVoiceURI(savedProfile.voiceURI || '');
+    applyProfile(savedProfile);
     if (soundEffectsEnabled) playRobotBeep('success');
   };
 
@@ -1594,30 +1227,13 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     const remainingProfiles = profiles.filter((profile) => profile.id !== profileId);
     const safeProfiles = remainingProfiles.length > 0 ? remainingProfiles : PRESET_AVATARS;
     setProfiles(safeProfiles);
-    if (activeProfileId === profileId) {
-      const fallbackProfile = safeProfiles[0];
-      setActiveProfileId(fallbackProfile.id);
-      setPitch(fallbackProfile.pitch);
-      setRate(fallbackProfile.rate);
-      setVolume(fallbackProfile.volume);
-      setAudioFilter(fallbackProfile.audioFilter);
-      setExpression(fallbackProfile.defaultExpression);
-      setSelectedVoiceURI(fallbackProfile.voiceURI || '');
-    }
+    if (activeProfileId === profileId) applyProfile(safeProfiles[0]);
     if (soundEffectsEnabled) playRobotBeep('click');
   };
 
   const handleResetPresets = () => {
     setProfiles(PRESET_AVATARS);
-    const fallbackProfile = PRESET_AVATARS[0];
-    setActiveProfileId(fallbackProfile.id);
-    setPitch(fallbackProfile.pitch);
-    setRate(fallbackProfile.rate);
-    setVolume(fallbackProfile.volume);
-    setAudioFilter(fallbackProfile.audioFilter);
-    setExpression(fallbackProfile.defaultExpression);
-    setSelectedVoiceURI(fallbackProfile.voiceURI || '');
-    if (soundEffectsEnabled) playRobotBeep('power_on');
+    handleSelectProfile(PRESET_AVATARS[0]);
   };
 
   // Direct Viseme Trigger in Phoneme Lab
@@ -1639,8 +1255,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   return (
     <Economy.Provider value={economy}>
     <div inert={presentRobot} className="relative min-h-screen text-slate-100 flex flex-col font-sans">
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 opacity-70 [background-image:linear-gradient(rgba(255,255,255,.018)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.018)_1px,transparent_1px)] [background-size:48px_48px] [mask-image:linear-gradient(to_bottom,black,transparent_78%)]" />
-      <a href="#main-content" className="sr-only z-[10000] rounded-lg bg-cyan-400 px-4 py-2 font-bold text-black focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
+      <div aria-hidden="true" className="rv-workspace-grid-backdrop" />
+      <a href="#main-content" className="rv-skip-link">
         Pular para o conteúdo principal
       </a>
       <h1 className="sr-only">RoboVoice Studio — síntese e conversa por voz</h1>
@@ -1669,7 +1285,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         />
         {/* Tab Views */}
         {activeTab === 'studio' && (
-          <div className="rv-studio-layout grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(340px,0.72fr)_minmax(0,1.28fr)] 2xl:gap-7">
+          <div className="rv-studio-layout">
             <ConversationFace
               profile={activeProfile}
               currentMorph={currentMorph}
@@ -1753,7 +1369,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         )}
 
         {activeTab === 'chat' && (
-          <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(300px,0.64fr)_minmax(0,1.36fr)] 2xl:gap-7">
+          <div className="rv-chat-layout">
             <ConversationFace
               profile={activeProfile}
               currentMorph={currentMorph}
@@ -1851,7 +1467,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         )}
 
         {activeTab === 'lab' && (
-          <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(380px,0.86fr)_minmax(0,1.14fr)] 2xl:gap-7">
+          <div className="rv-lab-layout">
             <Suspense fallback={<div className="py-16 text-center text-sm text-slate-400">Carregando rosto...</div>}>
               <RobotFace
                 profile={activeProfile}
@@ -1913,7 +1529,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         <div
           role={projectDownloadFailed ? 'alert' : 'status'}
           aria-live={projectDownloadFailed ? 'assertive' : 'polite'}
-          className={`fixed bottom-4 left-1/2 z-[900] flex w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 flex-col gap-3 rounded-2xl border bg-[#101418]/98 px-4 py-3 text-xs shadow-2xl backdrop-blur-xl sm:flex-row sm:items-center ${projectDownloadFailed ? 'border-rose-500/30 text-rose-200' : 'border-emerald-500/25 text-emerald-100'}`}
+          className={`rv-download-status backdrop-blur-xl ${projectDownloadFailed ? 'border-rose-500/30 text-rose-200' : 'border-emerald-500/25 text-emerald-100'}`}
         >
           <span className="min-w-0 flex-1 break-all leading-relaxed sm:break-words">{projectDownloadMessage}</span>
           <div className="flex shrink-0 items-center gap-2">
@@ -1921,7 +1537,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
               <a
                 href={projectDownloadRetryUrl}
                 download
-                className="rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 font-bold text-emerald-200 transition hover:bg-emerald-400/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
+                className="rv-download-retry"
               >
                 Download direto
               </a>
@@ -1932,7 +1548,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
                 setProjectDownloadMessage('');
                 setProjectDownloadRetryUrl('');
               }}
-              className="h-9 w-9 rounded-lg border border-white/10 text-base text-slate-400 transition hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+              className="rv-download-dismiss"
               aria-label="Fechar aviso do download"
             >
               ×
@@ -1943,7 +1559,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       {!projectDownloadMessage && appNotice && (
         <div
           role={appNotice.kind === 'error' ? 'alert' : 'status'}
-          className={`fixed bottom-4 left-1/2 z-[900] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border bg-[#101418] px-4 py-3 text-xs shadow-2xl ${appNotice.kind === 'error' ? 'border-rose-500/30 text-rose-200' : 'border-emerald-500/25 text-emerald-200'}`}
+          className={`rv-toast ${appNotice.kind === 'error' ? 'border-rose-500/30 text-rose-200' : 'border-emerald-500/25 text-emerald-200'}`}
         >
           {appNotice.message}
         </div>

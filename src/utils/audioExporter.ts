@@ -20,54 +20,25 @@ async function encodePcm16(channels: readonly Float32Array[], output: Uint8Array
  * Creates a valid RIFF WAV Blob from an AudioBuffer or Float32Array samples
  */
 export async function audioBufferToWavBlob(buffer: AudioBuffer): Promise<Blob> {
-  const numChannels = buffer.numberOfChannels;
-  const sampleRate = buffer.sampleRate;
-  const format = 1; // PCM
-  const bitDepth = 16;
-
-  const dataByteLength = buffer.length * numChannels * 2;
-  const bufferLength = 44 + dataByteLength;
-  const arrayBuffer = new ArrayBuffer(bufferLength);
-  const view = new DataView(arrayBuffer);
-
-  // RIFF identifier
-  writeString(view, 0, 'RIFF');
-  // RIFF chunk length
-  view.setUint32(4, 36 + dataByteLength, true);
-  // RIFF type
-  writeString(view, 8, 'WAVE');
-  // format chunk identifier
-  writeString(view, 12, 'fmt ');
-  // format chunk length
-  view.setUint32(16, 16, true);
-  // sample format (raw)
-  view.setUint16(20, format, true);
-  // channel count
-  view.setUint16(22, numChannels, true);
-  // sample rate
-  view.setUint32(24, sampleRate, true);
-  // byte rate (sample rate * block align)
-  view.setUint32(28, sampleRate * numChannels * (bitDepth / 8), true);
-  // block align (channel count * bytes per sample)
-  view.setUint16(32, numChannels * (bitDepth / 8), true);
-  // bits per sample
-  view.setUint16(34, bitDepth, true);
-  // data chunk identifier
-  writeString(view, 36, 'data');
-  // data chunk length
-  view.setUint32(40, dataByteLength, true);
-
-  // Write PCM samples (16-bit signed int)
-  const channels = Array.from({ length: numChannels }, (_, channel) => buffer.getChannelData(channel));
-  await encodePcm16(channels, new Uint8Array(arrayBuffer, 44), true);
-
-  return new Blob([view], { type: 'audio/wav' });
-}
-
-function writeString(view: DataView, offset: number, string: string) {
-  for (let i = 0; i < string.length; i++) {
-    view.setUint8(offset + i, string.charCodeAt(i));
-  }
+  const { numberOfChannels: count, sampleRate, length } = buffer;
+  const size = length * count * 2;
+  const bytes = new Uint8Array(44 + size);
+  const header = new DataView(bytes.buffer);
+  bytes.set([82, 73, 70, 70]); // RIFF
+  header.setUint32(4, 36 + size, true);
+  bytes.set([87, 65, 86, 69, 102, 109, 116, 32], 8); // WAVEfmt
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, count, true);
+  header.setUint32(24, sampleRate, true);
+  header.setUint32(28, sampleRate * count * 2, true);
+  header.setUint16(32, count * 2, true);
+  header.setUint16(34, 16, true);
+  bytes.set([100, 97, 116, 97], 36); // data
+  header.setUint32(40, size, true);
+  const channels = Array.from({ length: count }, (_, i) => buffer.getChannelData(i));
+  await encodePcm16(channels, bytes.subarray(44), true);
+  return new Blob([bytes], { type: 'audio/wav' });
 }
 
 /** O LAME em C/WASM só é carregado no pedido de MP3. */
@@ -355,69 +326,34 @@ export function playRobotBeep(type: 'beep' | 'power_on' | 'glitch' | 'click' | '
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
 
-    if (type === 'beep') {
+    function tone(wave: OscillatorType, frequency: number, volume: number,
+      duration: number, delay = 0, glide?: [number, number]) {
+      const start = ctx.currentTime + delay;
+      const end = start + duration;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(1760, ctx.currentTime + 0.1);
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
+      osc.type = wave;
+      osc.frequency.setValueAtTime(frequency, start);
+      if (glide) osc.frequency.exponentialRampToValueAtTime(glide[0], start + glide[1]);
+      if (type === 'glitch') {
+        osc.frequency.setValueAtTime(1200, start + 0.04);
+        osc.frequency.setValueAtTime(340, start + 0.08);
+      }
+      gain.gain.setValueAtTime(volume, start);
+      if (type === 'power_on' || type === 'glitch') gain.gain.linearRampToValueAtTime(0.001, end);
+      else gain.gain.exponentialRampToValueAtTime(0.001, end);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.12);
-    } else if (type === 'power_on') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(220, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.25);
-      gain.gain.setValueAtTime(0.15, ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.3);
-    } else if (type === 'glitch') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(120, ctx.currentTime);
-      osc.frequency.setValueAtTime(1200, ctx.currentTime + 0.04);
-      osc.frequency.setValueAtTime(340, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.1, ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(0.001, ctx.currentTime + 0.14);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.14);
-    } else if (type === 'click') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1200, ctx.currentTime);
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.03);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.03);
-    } else if (type === 'success') {
-      [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.06);
-        gain.gain.setValueAtTime(0.1, ctx.currentTime + i * 0.06);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.06 + 0.2);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + i * 0.06);
-        osc.stop(ctx.currentTime + i * 0.06 + 0.2);
-      });
+      osc.start(start);
+      osc.stop(end);
     }
-
+    switch (type) {
+      case 'beep': tone('sine', 880, 0.12, 0.12, 0, [1760, 0.1]); break;
+      case 'power_on': tone('triangle', 220, 0.15, 0.3, 0, [880, 0.25]); break;
+      case 'glitch': tone('square', 120, 0.1, 0.14); break;
+      case 'click': tone('sine', 1200, 0.08, 0.03); break;
+      case 'success': [523.25, 659.25, 783.99, 1046.5].forEach((hz, i) => tone('sine', hz, 0.1, 0.2, i * 0.06)); break;
+    }
     const closeDelayMs = type === 'success' ? 700 : 450;
     window.setTimeout(() => {
       ctx.close().catch(() => undefined);

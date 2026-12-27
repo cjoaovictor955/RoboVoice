@@ -20,7 +20,7 @@ O ensaio adicional `node scripts/stressTablet.cjs` usa a mesma prévia e executa
 
 **Medição da versão web** — após `npm.cmd run build`, inicie a prévia com `npm.cmd run preview -- --host 127.0.0.1 --port 48763 --strictPort`. Em outro terminal, com Chrome instalado e `playwright-core` disponível (ou `PLAYWRIGHT_CORE` apontando para sua pasta), execute `node scripts/measureStudio.cjs 12`, `node scripts/measureFace.cjs 6` e `node scripts/measureFace.cjs 6 --advanced`. Os scripts medem tempos de tela, trabalho da thread principal, DOM e memória JavaScript. O limite de heap não reproduz a RAM total, o microfone ou a GPU do Android. Para medir o aplicativo Windows, use **Modo teste → Simular tablet → Medir editor**.
 
-No tablet Android 6 ou superior, use [Baixar APK Android experimental](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk?v=5.1.0-experimental.1). Se o aparelho pertence à instituição, siga as regras dela para instalar aplicativos. O mesmo APK assinado está em `public/robovoice-android.apk`. A interface abre diretamente no rosto e funciona sem o navegador. A compilação, os testes e a chave para futuras atualizações estão descritos em [android/BUILD.md](android/BUILD.md).
+No tablet Android 6 ou superior, use [Baixar APK Android experimental](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk?v=5.1.0-experimental.2). Se o aparelho pertence à instituição, siga as regras dela para instalar aplicativos. O mesmo APK assinado está em `public/robovoice-android.apk`. A interface abre diretamente no rosto e funciona sem o navegador. A compilação, os testes e a chave para futuras atualizações estão descritos em [android/BUILD.md](android/BUILD.md).
 
 O rosto leve usa íris com anéis segmentados, sobrancelhas discretas e um sorriso curto. Durante a escuta, as íris pulsam. Na fala, a abertura da boca acompanha a voz. Com a Aura em repouso, toque no rosto para ela olhar na direção do toque e piscar. O gesto usa só a posição do dedo. Segure para ouvir a última resposta desta sessão pela voz do aparelho. Antes da primeira pergunta, a Aura se apresenta para testar o som. A repetição não faz nova consulta ao modelo nem abre o microfone. Para repetir em modo contínuo, encerre a escuta primeiro. O recurso está no aplicativo e na apresentação web com o rosto leve.
 
@@ -206,7 +206,7 @@ A exportação de MP3 usa [LAME](https://lame.sourceforge.io/) em C compilado pa
 
 Para comparar a busca e os tempos de movimento com Chrome e `playwright-core`, rode `node scripts/measureSpeech.cjs 32`. São quatro ciclos de aquecimento e vinte amostras alternadas por tamanho. A medição soma o processamento de eventos em um roteiro sintético, sem esperar a reprodução, sem voz externa e sem desenhar a interface. Para testar a exportação, compile com `npm.cmd run build` e rode `node scripts/testSpeechBrowser.cjs`. As duas verificações aceitam a variável `PLAYWRIGHT_CORE` apontando para a instalação local.
 
-Após alterar o código Rust, use Rust 1.91.1, instale o alvo com `rustup target add wasm32v1-none` e execute `npm run build:audio-core` para atualizar o arquivo único `audio-core/audio-core.wasm`. O Vite incorpora o mesmo binário na web e no HTML portátil. Inicie o servidor na raiz do projeto. Rode `npm test` para conferir a equivalência das saídas.
+Os dois arquivos WebAssembly já vêm compilados. Inicie o servidor na raiz do projeto e mantenha `audio-core/audio-core.wasm` e `server/core/request.wasm` nos caminhos originais. O Vite incorpora o primeiro na web e no HTML portátil. O segundo só é usado pelo servidor local.
 
 ```powershell
 npm.cmd test
@@ -217,7 +217,32 @@ npm.cmd start
 
 ### Migração gradual para Rust e C++
 
-**O que experimentar na 5.1.0-experimental.1**
+**Experimental 2 · mudanças e testes**
+
+- O Rust calcula as expressões, a posição dos olhos, a geometria da boca e os LEDs. A interface continua renderizando enquanto o WebAssembly é carregado. Sem ele, o navegador mantém os cálculos de compatibilidade.
+- Os comandos de falar, pausar, continuar e parar do Estúdio compartilham o controle de reprodução com a conversa e o histórico. A estimativa de progresso entre eventos e a suavização do áudio usam Rust.
+- A síntese de uma frase longa usa um bloco de até 512 KiB por chamada. O C++ calcula as fronteiras dos pulsos, a entonação e os coeficientes. O Rust gera as amostras. Em 264 blocos, as versões produziram as mesmas 32.168.334 posições de áudio. A maior diferença absoluta de amplitude observada foi de 4,44 × 10⁻¹⁶.
+- O planejador Rust do servidor valida os parâmetros, separa o texto do Orpheus e gera as solicitações de síntese. O Node anexa a chave de API, faz a chamada HTTP e controla tempo e tamanho. O servidor precisa do módulo Rust até para gerar uma fala em nuvem. Em caso de arquivo ausente, restaure o pacote ou escolha a voz do dispositivo.
+- A migração da segunda prévia afeta a web e o servidor. Os aplicativos Windows e Android foram recompilados com a nova versão. O APK instala sobre a prévia anterior, separado da versão estável.
+
+**Ajustes rápidos no Chrome 159** — O teste `node scripts/measureFace.cjs 32 --tablet` mediu 80 mudanças na escala dos olhos por rodada, em 480 × 320, com CPU limitada a 32× e heap do JavaScript de 24 MiB. Antes da otimização do controle, nesta mesma prévia, as três rodadas deram 4,2, 4,3 e 3,8 FPS. Depois, deram 38,0, 53,4 e 49,6 FPS. O indicador recebe cada valor. Durante o arraste, a miniatura de 84 px é atualizada no máximo uma vez a cada 120 ms. Ao soltar, o perfil recebe o valor final. Os FPS medem os quadros da página. A emulação não reproduz toda a memória nem a GPU de um tablet físico.
+
+**Recompilação para desenvolvedores**
+
+Para o áudio e o rosto, use Rust 1.91.1 com o alvo `wasm32v1-none`. Disponibilize o Zig 0.14.1 no PATH ou defina `ROBOVOICE_ZIG` como o caminho do executável. Ele fornece o compilador C++ do projeto. Para reproduzir o planejador local desta prévia, use Rust 1.99.1 com `wasm32-unknown-unknown`. Recompile o planejador também após editar `src/utils/voices.json`. Na raiz, selecione com rustup as versões instaladas. Os testes nativos do planejador no Windows usaram Rust 1.100.1 com MSVC.
+
+```powershell
+rustup run 1.91.1-x86_64-pc-windows-msvc npm.cmd run build:audio-core
+rustup run 1.99.1-x86_64-pc-windows-gnu npm.cmd run build:request-core
+cargo +1.100.1-x86_64-pc-windows-msvc test --manifest-path server/core/Cargo.toml --release --locked
+npm.cmd run lint
+npm.cmd test
+npm.cmd run build
+```
+
+A primeira etapa atualiza `audio-core/audio-core.wasm` e a segunda atualiza `server/core/request.wasm`. A abertura do app Windows e do APK dispensa esses compiladores.
+
+**Roteiro de uso**
 
 No navegador, abra **Conversa**, digite “Oi, há vagas no CEP?” e confira se o robô encaminha a pergunta à equipe. Teste também “Como usar o microfone?”. Em **Estúdio**, exporte uma frase de pelo menos 100 caracteres e confirme a reprodução em MP3. Em **Perfis**, edite os olhos, a boca, a carcaça e a voz, salve e reabra o perfil. Para comparar com a estável, baixe o [pacote da 5.0.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1).
 
@@ -234,18 +259,18 @@ Os testes locais do Android rodaram na JVM do Windows. Em 9.680 perguntas, as re
 
 No Windows, a mediana de CPU para rolar seis perfis padrão e 50 personalizados passou de 1,19 para 0,43 ms por quadro em 800 × 480. O teste compara a preparação da grade e a conversão das formas em triângulos. A etapa de exibição na GPU fica fora da medição.
 
-A comparação do README usa os bytes dos objetos Git em `1c350fe` e `2580b11`. Apliquei o mesmo critério aos dois commits, conferido com a contagem da API do GitHub para a versão estável. A coluna da primeira prévia local é estimada. Os totais incluem os testes. O GitHub pode levar algum tempo para atualizar o gráfico.
+A comparação do README usa os tamanhos dos objetos Git nas três versões publicadas. O gráfico do GitHub pode levar algum tempo para atualizar.
 
-| Código | 5.0.1 | Experimental 1 |
-| --- | ---: | ---: |
-| Rust, C e C++ | 378.230 bytes | 423.034 bytes |
-| TypeScript classificado | 1.006.295 bytes | 1.019.568 bytes |
-| TypeScript em `src/`, `server/` e `server.ts`, incluindo declarações | 904.777 bytes | 901.242 bytes |
-| Todas as linguagens classificadas | 1.730.019 bytes | 1.802.089 bytes |
+| Código | 5.0.1 | Experimental 1 | Experimental 2 |
+| --- | ---: | ---: | ---: |
+| Rust, C e C++ | 378.230 bytes | 423.034 bytes | 450.467 bytes |
+| TypeScript classificado | 1.006.295 bytes | 1.019.568 bytes | 962.476 bytes |
+| TypeScript em `src/`, `server/` e `server.ts`, incluindo declarações | 904.777 bytes | 901.242 bytes | 830.502 bytes |
+| Todas as linguagens classificadas | 1.730.019 bytes | 1.802.089 bytes | 1.797.159 bytes |
 
-Para reproduzir, liste os tamanhos com `git ls-tree -rl 1c350fe` e `git ls-tree -rl 2580b11`. Exclua a saída publicada em `docs/`. Some os arquivos `.ts` e `.tsx`, exceto `.d.ts`, para o TypeScript classificado. Some `.rs` para Rust, `.cpp` e os cabeçalhos `voice_fx.h` e `voice_media.h` para C++ e `rvdsp.h` para C. O denominador inclui ainda `.js`, `.mjs`, `.cjs`, `.java`, `.ps1`, `.css`, `.html`, `.cmd` e `.sh`. Divida os bytes de cada grupo pelo total da coluna e multiplique por 100 antes de arredondar.
+Entre as duas prévias, o código nativo aumentou 27.433 bytes. A redução de 70.740 bytes de TypeScript na aplicação inclui a eliminação de lógica repetida, o agrupamento de estilos em CSS e o catálogo compartilhado de vozes em JSON. O CSS cresceu 23.204 bytes. O catálogo ocupa 7.771 bytes. A redução líquida do TypeScript classificado, contando também os testes, foi de 57.092 bytes.
 
-Na nota original da prévia, a contagem de TypeScript experimental incluía 189 bytes de `src/vite-env.d.ts`. A correção mantém o mesmo arredondamento na tabela do README. A mudança no código de produção inclui a retirada da cópia em Base64 do binário de áudio. O peso das linguagens não mede a velocidade da aplicação.
+Para reproduzir, use `git ls-tree -rl` com `1c350fe`, `v5.1.0-experimental.1` e `v5.1.0-experimental.2`. Exclua a saída publicada em `docs/`. Some os arquivos `.ts` e `.tsx`, exceto `.d.ts`, para o TypeScript classificado. Some `.rs` para Rust, `.cpp` e os cabeçalhos `voice_fx.h` e `voice_media.h` para C++ e `rvdsp.h` para C. O denominador inclui ainda `.js`, `.mjs`, `.cjs`, `.java`, `.ps1`, `.css`, `.html`, `.cmd` e `.sh`. Divida os bytes de cada grupo pelo total da coluna e multiplique por 100 antes de arredondar.
 
 As interfaces continuam no React para a web, no egui para o Windows e nas APIs de visualização do Android. O projeto troca os cálculos por trás das telas em etapas (Strangler Fig). O objetivo é reduzir trabalho e uso de memória no aparelho. A porcentagem de cada linguagem no repositório não mede esses custos.
 
