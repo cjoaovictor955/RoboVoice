@@ -100,9 +100,13 @@ export function wordToVisemes(
   const clean = word.trim();
   if (core && clean.length <= 4096 && totalDurationMs >= 0 && totalDurationMs < 0xFFFF_FFFF) {
     const { codes, durations } = core.phonemeTiming(clean, totalDurationMs);
-    return codes.length > 0
-      ? Array.from(codes, (code, index) => ({ ...PHONEMES[code], durationMs: durations[index] }))
-      : [{ ...PHONEMES[0], durationMs: totalDurationMs }];
+    if (!codes.length) return [{ ...PHONEMES[0], durationMs: totalDurationMs }];
+    const result = new Array<TimedViseme>(codes.length);
+    for (let i = 0; i < codes.length; i++) {
+      const { viseme, label } = PHONEMES[codes[i]];
+      result[i] = { viseme, label, durationMs: durations[i] };
+    }
+    return result;
   }
   const codes = phonemeCodesJs(clean);
   if (!codes.length) return [{ ...PHONEMES[0], durationMs: totalDurationMs }];
@@ -132,17 +136,28 @@ export function interpolateVisemes(
   return blendVisemes(from, to, t * t * (3 - 2 * t));
 }
 
-const morphFields = ['openY', 'scaleX', 'roundness', 'curve', 'teeth', 'glowBoost'] as const;
+// O resultado só contém números copiados. Uma chamada reentrante precisa
+// de um bloco próprio até a primeira terminar de calcular a pose.
+let blendScratch: Float64Array | undefined;
 
 export function advanceVisemes(
   from: VisemeMorphTarget, to: VisemeMorphTarget, speed: number, core: AudioCore | null = getBrowserAudioCore(),
 ) {
   // Dois vetores de seis canais e a velocidade. O último campo recebe o erro máximo.
-  const data = new Float64Array(13);
-  for (const [i, key] of morphFields.entries()) {
-    data[i] = from[key];
-    data[i + 6] = to[key];
-  }
+  const data = blendScratch ?? new Float64Array(13);
+  blendScratch = undefined;
+  data[0] = from.openY;
+  data[1] = from.scaleX;
+  data[2] = from.roundness;
+  data[3] = from.curve;
+  data[4] = from.teeth;
+  data[5] = from.glowBoost;
+  data[6] = to.openY;
+  data[7] = to.scaleX;
+  data[8] = to.roundness;
+  data[9] = to.curve;
+  data[10] = to.teeth;
+  data[11] = to.glowBoost;
   data[12] = speed;
   if (!core?.runKernel('avatar', data)) {
     data[12] = 0;
@@ -151,6 +166,7 @@ export function advanceVisemes(
       data[12] = Math.max(data[12], Math.abs(data[i + 6] - data[i]));
     }
   }
+  blendScratch = data;
   return { morph: mouth(data[0], data[1], data[2], data[3], data[4], data[5]), remainingDifference: data[12] };
 }
 

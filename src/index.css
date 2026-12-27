@@ -185,6 +185,30 @@
 [data-rv-card=profile] { contain-intrinsic-block-size:auto 320px; }
 html[data-rv-economy] { scroll-behavior:auto; text-rendering:auto; }
 html[data-rv-economy] body { background:#090e17; }
+@media (min-width: 680px) and (max-width: 940px) and (max-height: 600px) {
+  #main-content[data-view=chat] { gap:12px; padding:12px; }
+  .rv-robot-launch { padding:10px 12px; gap:8px; }
+  .rv-robot-launch > div:first-child { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 16px; }
+  .rv-robot-launch .rv-robot-actions { width:100%; justify-content:space-between; }
+}
+html[data-rv-economy] .rv-workspace-grid-backdrop { display:none; }
+html[data-rv-economy] :is(.rv-panel,.rv-shell-header) { background:#0b1320; }
+/* O campo de texto pode ser repintado sozinho, sem recompor os gradientes
+   e o rosto a cada alteração ou piscada do cursor. */
+html[data-rv-economy] .rv-studio-script:focus-within { background:#080f1a; }
+html[data-rv-economy] .rv-studio-input {
+  height:6.5rem;
+  contain:strict;
+  scrollbar-gutter:stable;
+}
+html[data-rv-economy] .rv-studio-input:focus {
+  background:#080f1a;
+  will-change:transform;
+}
+html[data-rv-economy] .rv-studio-voice-panel {
+  content-visibility:auto;
+  contain-intrinsic-block-size:auto 210px;
+}
 html[data-rv-economy] :is(.rv-shell-header,.rv-panel,[class*="backdrop-blur"]) {
   backdrop-filter:none; background-color:#0b1320;
 }
@@ -359,6 +383,29 @@ html[data-rv-economy] [inert].min-h-screen * { animation-play-state:paused !impo
   .rv-shell-grid { grid-template: "brand nav tools" auto / 10.75rem minmax(0, 1fr) auto; min-height: 4.55rem; }
   .rv-shell-nav { width: min(100%, 40rem); justify-self: center; }
   .rv-shell-tools { gap: 0.45rem; }
+}
+
+/* Os controles mantêm os mesmos alvos de toque. O painel superior
+   também permanece estável quando o teclado do tablet aparece. */
+html[data-rv-economy] .rv-shell-header {
+  isolation:isolate;
+  background:#0b1320;
+}
+html[data-rv-economy] .rv-shell-grid { padding-block:6px; row-gap:6px; }
+html[data-rv-economy] .rv-nav-item { font-size:clamp(10px,2.7vw,13px); }
+html[data-rv-economy] .rv-robot-launch { background:#0d1b2a; }
+html[data-rv-economy] .rv-robot-actions > * { min-height:44px; }
+@media (max-width: 1279px) {
+  html[data-rv-economy] :is(.rv-chat-layout,.rv-studio-layout) {
+    display:flex;
+    flex-direction:column;
+    align-items:stretch;
+    gap:12px;
+  }
+  html[data-rv-economy] .rv-studio-face { order:1; }
+}
+@media (min-width: 940px) and (max-width: 1279px) {
+  html[data-rv-economy] .rv-studio-layout { display:grid; }
 }
 
 /* Scrollbars */

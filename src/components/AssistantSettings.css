@@ -16,11 +16,6 @@
   .rv-assistant-reveal { @apply absolute inset-y-0 right-0 grid w-11 place-items-center text-slate-400 hover:text-white; }
   .rv-assistant-add { @apply inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-bold text-black hover:bg-cyan-400 disabled:opacity-40; }
   .rv-assistant-note { @apply mt-2 flex flex-wrap justify-between gap-2 text-xs text-slate-400 [overflow-wrap:anywhere]; }
-  .rv-assistant-panel { @apply overflow-hidden rounded-2xl border border-violet-500/25 bg-violet-500/[0.045] shadow-[0_18px_50px_rgba(0,0,0,0.2)]; }
-  .rv-assistant-summary { @apply flex cursor-pointer list-none flex-col gap-3 px-4 py-4 marker:hidden sm:flex-row sm:items-center sm:justify-between; }
-  .rv-assistant-title { @apply flex items-center gap-2 text-sm font-semibold text-violet-100; }
-  .rv-assistant-current { @apply flex shrink-0 items-center gap-2 self-start sm:self-auto; }
-  .rv-assistant-arrow { @apply h-4 w-4 text-violet-300 transition-transform group-open:rotate-180; }
   .rv-assistant-description { @apply mt-1 hidden text-xs leading-4 sm:block text-slate-400; }
   .rv-assistant-choices { @apply grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-white/8 bg-black/20 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]; }
   .rv-assistant-model { @apply min-h-11 w-full min-w-0 rounded-xl border border-white/10 bg-[#09090B] px-2 py-2 text-sm text-white outline-hidden focus:border-violet-500 disabled:opacity-50; }

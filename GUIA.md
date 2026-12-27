@@ -8,6 +8,8 @@ Aplicação local para síntese e conversa por voz, com foco em português brasi
 
 ## Robô do CEP Bairro da Juventude
 
+Para escrever uma fala, [abra o Estúdio diretamente](https://cjoaovictor955.github.io/RoboVoice/?estudio=1). O site e o HTML portátil estão na **Experimental 4**. Os aplicativos nativos para [Windows e Android](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.3) continuam na **Experimental 3**.
+
 Para um tablet antigo, experimente primeiro **Econômico**. Com o histórico cheio, o site exibe oito falas por vez nesse modo. A pesquisa e os favoritos incluem também os itens que ainda não apareceram na tela. Use **Mostrar mais** para expandir a lista.
 
 O ensaio adicional `node scripts/stressTablet.cjs` usa a mesma prévia e executa dois ciclos no Chrome com CPU 20× mais lenta, heap JavaScript limitado, 50 registros sintéticos e saída de voz simulada. Ele não altera o histórico do navegador pessoal.
@@ -20,7 +22,7 @@ O ensaio adicional `node scripts/stressTablet.cjs` usa a mesma prévia e executa
 
 **Medição da versão web** — após `npm.cmd run build`, inicie a prévia com `npm.cmd run preview -- --host 127.0.0.1 --port 48763 --strictPort`. Em outro terminal, com Chrome instalado e `playwright-core` disponível (ou `PLAYWRIGHT_CORE` apontando para sua pasta), execute `node scripts/measureStudio.cjs 12`, `node scripts/measureFace.cjs 6` e `node scripts/measureFace.cjs 6 --advanced`. Os scripts medem tempos de tela, trabalho da thread principal, DOM e memória JavaScript. O limite de heap não reproduz a RAM total, o microfone ou a GPU do Android. Para medir o aplicativo Windows, use **Modo teste → Simular tablet → Medir editor**.
 
-No tablet Android 6 ou superior, use [Baixar APK Android experimental](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk?v=5.1.0-experimental.2). Se o aparelho pertence à instituição, siga as regras dela para instalar aplicativos. O mesmo APK assinado está em `public/robovoice-android.apk`. A interface abre diretamente no rosto e funciona sem o navegador. A compilação, os testes e a chave para futuras atualizações estão descritos em [android/BUILD.md](android/BUILD.md).
+No tablet Android 6 ou superior, use [Baixar APK Android experimental](https://cjoaovictor955.github.io/RoboVoice/robovoice-android.apk?v=5.1.0-experimental.3). Se o aparelho pertence à instituição, siga as regras dela para instalar aplicativos. O mesmo APK assinado está em `public/robovoice-android.apk`. A interface abre diretamente no rosto e funciona sem o navegador. A compilação, os testes e a chave para futuras atualizações estão descritos em [android/BUILD.md](android/BUILD.md).
 
 O rosto leve usa íris com anéis segmentados, sobrancelhas discretas e um sorriso curto. Durante a escuta, as íris pulsam. Na fala, a abertura da boca acompanha a voz. Com a Aura em repouso, toque no rosto para ela olhar na direção do toque e piscar. O gesto usa só a posição do dedo. Segure para ouvir a última resposta desta sessão pela voz do aparelho. Antes da primeira pergunta, a Aura se apresenta para testar o som. A repetição não faz nova consulta ao modelo nem abre o microfone. Para repetir em modo contínuo, encerre a escuta primeiro. O recurso está no aplicativo e na apresentação web com o rosto leve.
 
@@ -310,14 +312,16 @@ Os testes locais do Android rodaram na JVM do Windows. Em 9.680 perguntas, as re
 
 No Windows, a mediana de CPU para rolar seis perfis padrão e 50 personalizados passou de 1,19 para 0,43 ms por quadro em 800 × 480. O teste compara a preparação da grade e a conversão das formas em triângulos. A etapa de exibição na GPU fica fora da medição.
 
-A comparação do README usa os tamanhos dos objetos Git nas quatro versões publicadas. O gráfico do GitHub pode levar algum tempo para atualizar.
+A comparação do README usa os tamanhos dos objetos Git nas cinco versões da tabela. O gráfico do GitHub pode levar algum tempo para atualizar.
 
-| Código | 5.0.1 | Experimental 1 | Experimental 2 | Experimental 3 |
-| --- | ---: | ---: | ---: | ---: |
-| Rust, C e C++ | 378.230 bytes | 423.034 bytes | 450.467 bytes | 497.169 bytes |
-| TypeScript classificado | 1.006.295 bytes | 1.019.568 bytes | 962.476 bytes | 927.742 bytes |
-| TypeScript em `src/`, `server/` e `server.ts`, incluindo declarações | 904.777 bytes | 901.242 bytes | 830.502 bytes | 782.739 bytes |
-| Todas as linguagens classificadas | 1.730.019 bytes | 1.802.089 bytes | 1.797.159 bytes | 1.842.586 bytes |
+| Código | 5.0.1 | Experimental 1 | Experimental 2 | Experimental 3 | Experimental 4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rust, C e C++ | 378.230 bytes | 423.034 bytes | 450.467 bytes | 497.169 bytes | 515.607 bytes |
+| TypeScript classificado | 1.006.295 bytes | 1.019.568 bytes | 962.476 bytes | 927.742 bytes | 954.416 bytes |
+| TypeScript em `src/`, `server/` e `server.ts`, incluindo declarações | 904.777 bytes | 901.242 bytes | 830.502 bytes | 782.739 bytes | 802.669 bytes |
+| Todas as linguagens classificadas | 1.730.019 bytes | 1.802.089 bytes | 1.797.159 bytes | 1.842.586 bytes | 1.916.788 bytes |
+
+Na quarta prévia, o núcleo Rust aumentou 18.438 bytes e o WebAssembly passou de 55.687 para 62.409 bytes. O TypeScript classificado aumentou 26.674 bytes, dos quais 19.930 na aplicação. Os percentuais usam o tamanho dos arquivos do Git, incluindo testes e scripts, sem os artefatos do Pages em `docs/`. A integração com o navegador e as alternativas para funcionar sem WebAssembly permanecem em TypeScript.
 
 Entre a primeira e a segunda prévias, o código nativo aumentou 27.433 bytes. A redução de 70.740 bytes de TypeScript na aplicação inclui a eliminação de lógica repetida, o agrupamento de estilos em CSS e o catálogo compartilhado de vozes em JSON. O CSS cresceu 23.204 bytes. O catálogo ocupa 7.771 bytes. A redução líquida do TypeScript classificado, contando também os testes, foi de 57.092 bytes.
 
@@ -346,6 +350,61 @@ As interfaces continuam no React para a web, no egui para o Windows e nas APIs d
 **Próximos gargalos** — No ajuste horizontal do olho a 32×, a mediana entre quadros passou de 108–110 ms para 66–68 ms. A meta de 30 FPS pede cerca de 33 ms. Antes de trocar o renderizador, meça separadamente o tratamento do gesto, o recálculo de estilo e a pintura. No tablet, compare o mesmo áudio em Java e JNI, incluindo o tempo de cópia e o consumo de memória. Avalie Slint ou Compose em uma tela isolada somente depois de medir abertura, memória e resposta ao toque na interface atual.
 
 Para migrar o próximo módulo, preserve uma entrada comum, compare saídas para os mesmos dados e teste falha ou indisponibilidade do código nativo. Confira a compilação e os testes de cada plataforma afetada antes de retirar a rota anterior. A voz do sistema, as permissões e o armazenamento continuam sob responsabilidade de cada plataforma.
+
+### Medição da abertura e da digitação na web
+
+O tablet abre a conversa por padrão. Para começar a digitar diretamente, use **Abrir Estúdio** nos atalhos do aplicativo web instalado ou acrescente `?estudio=1` ao endereço. Esse acesso dispensa o carregamento da conversa. Para reabrir sem rede, abra o atalho online depois da instalação e deixe o editor carregar para preencher o cache. A limpeza do cache remove os arquivos locais. Em uma tela estreita com abertura padrão, o navegador mostra primeiro a navegação e o rosto. A conversa carrega em seguida e o Estúdio pode ser preparado durante o tempo ocioso. A apresentação direta com `?robo=1` mantém prioridade para os controles de voz. A troca entre Conversa e Estúdio reaproveita o rosto.
+
+Em conexões lentas, o campo inicial aceita o roteiro antes da montagem da interface. Ao tocar ou escrever nele, a aba aguarda **Continuar no Estúdio** ou **Ctrl + Enter**. O texto e a seleção passam ao editor. O desfazer recomeça no novo campo. Se houver uma atualização automática com roteiro editado, o site aguarda a próxima abertura. Copie o texto antes de fechar ou reiniciar a aba. O rascunho permanece na memória.
+
+No Estúdio, o campo conserva a seleção e o histórico de desfazer do teclado. Cada edição atualiza o rascunho. O React redesenha os controles quando uma mudança afeta as ações disponíveis, o limite ou a direção vocal. Textos comuns usam o comprimento da própria string. Para textos longos com pares substitutos, o contador usa o núcleo Rust quando disponível. Esse núcleo também prepara as palavras, os movimentos da boca e os tempos de síntese. O navegador tem uma alternativa para a ausência de WebAssembly.
+
+Para testar os algoritmos de texto, fonemas, intenções e transcrição no computador, rode `cargo test --manifest-path audio-core/Cargo.toml --locked --test host`. Esse alvo não precisa do Zig. Para testar a integração com o navegador depois de alterar Rust ou C++, recompile o WebAssembly com `npm run build:audio-core` antes do build web.
+
+Para reproduzir a comparação, use o Chrome e disponibilize o pacote `playwright-core` localmente ou aponte `PLAYWRIGHT_CORE` para ele. Guarde o conteúdo de `dist/client` da versão anterior em uma pasta separada, por exemplo `build/anterior`. Na versão em teste, execute os comandos abaixo.
+
+```sh
+npm run build
+node scripts/testStudioInput.cjs
+node scripts/measureStudio.cjs 12 --compare build/anterior dist/client
+node scripts/measureTyping.cjs build/anterior dist/client
+node scripts/measureInput.cjs build/anterior dist/client 32 3
+node scripts/measureInput.cjs build/anterior dist/client 32 3 --direto
+```
+
+O ensaio de abertura alterna quatro execuções por versão em 800 × 480, sem cache HTTP nem service worker. Os valores de `ready` usam dois callbacks de quadro após a montagem de cada elemento. `rosto` e `conversa` contam desde o início da navegação. `troca` conta do clique em Estúdio até o campo do roteiro. `typing` é o percentil 95 dos intervalos entre quadros em 40 edições simuladas. A opção 12 indica a desaceleração de CPU. O campo `limit` mede o limite do heap JavaScript em MiB.
+
+O segundo ensaio compara dez pares após dois aquecimentos. Ele mede o processamento de 160 eventos e suas microtarefas, sem desaceleração, pintura ou teclado físico. Nenhum dos dois ensaios mede a latência de um provedor de voz.
+
+### Resultados da Experimental 4 a 32×
+
+O `measureInput.cjs` usa o Chrome 159, janela de 800 × 480 com toque, serviço local, cache desativado e 46 MiB de limite do heap JavaScript. A CPU foi desacelerada 32 vezes. Cada medição reúne três pares em ordem alternada, com 55 teclas programadas a dez por segundo após 390 caracteres. O script verifica o texto final. Os quadros são oportunidades de desenho do navegador medidas com `requestAnimationFrame`. O limite de heap não simula toda a RAM nem a GPU de um tablet.
+
+| Mediana | Experimental 3 publicada | Experimental 4 |
+| --- | ---: | ---: |
+| Rosto na abertura padrão | 7.150 ms | 5.814 ms |
+| Conversa na abertura padrão | 9.947 ms | 8.671 ms |
+| Clique em Estúdio até o editor | 2.234 ms | 1.299 ms |
+| FPS médios ao digitar | 10,8 | 48,5 |
+| Menor número de quadros em uma janela de um segundo | 9 | 30 |
+| Intervalo entre quadros no P95 | 110 ms | 52 ms |
+| Evento de entrada até o próximo quadro no P95 | 27 ms | 23 ms |
+
+As três rodadas da Experimental 4 deram 48,5 / 48,5 / 42,4 FPS médios. A contagem no pior segundo de cada rodada foi 30 / 33 / 19. O intervalo P95 representa o tempo abaixo do qual ficam 95% dos intervalos entre quadros. O tempo de entrada começa no evento do campo e termina na próxima oportunidade de pintura. A tela física fica fora da medição.
+
+**Comparação com o protótipo local seguinte à Experimental 3.** Esse protótipo já tinha o atalho direto do Estúdio, mas ainda não tinha o campo inicial. A opção `--direto` exige dois builds com esse atalho. O teste insere “Olá!” após dois quadros, espera outros dois e confirma o roteiro no editor completo. São tempos até a primeira edição visível, sem contar a confirmação manual. O protótipo não foi publicado.
+
+| Mediana | Protótipo local | Experimental 4 |
+| --- | ---: | ---: |
+| Primeira edição pelo atalho | 9.712 ms | 5.770 ms |
+| Rosto na abertura padrão | 6.702 ms | 6.215 ms |
+| Conversa na abertura padrão | 9.277 ms | 8.773 ms |
+| Clique em Estúdio até o editor | 1.339 ms | 1.315 ms |
+| FPS médios ao digitar | 11,9 | 48,2 |
+| Intervalo entre quadros no P95 | 123 ms | 53 ms |
+| Evento de entrada até o próximo quadro no P95 | 29 ms | 24 ms |
+
+Neste segundo comparativo, a digitação chegou a 50, 37 e 48,2 FPS médios na Experimental 4. Em um ensaio separado com a página já aberta, substituímos o conteúdo inteiro 40 vezes, uma por quadro. A mediana do tempo médio por quadro passou de 58 para 51 ms, cerca de 19,6 FPS no final. O P95 piorou de 80 para 106 ms. Ainda há travamentos sob carga. Não há garantia de 30 FPS mínimos.
 
 ## Licença e distribuição
 

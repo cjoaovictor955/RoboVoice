@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import './index.css';
-import { registerRobovoicePwa } from './utils/pwa';
+import { hasScriptDraft, registerRobovoicePwa } from './utils/pwa';
 import { isDesktopApp } from './utils/runtimeMode';
 import App from './App';
 
@@ -16,7 +16,7 @@ const CHUNK_RECOVERY_KEY = 'robovoice_chunk_recovery';
 const currentRevision = `${__ROBOVOICE_VERSION__}-${__ROBOVOICE_BUILD_TIME__}`;
 
 window.addEventListener('vite:preloadError', (event) => {
-  if (!navigator.onLine) return;
+  if (!navigator.onLine || hasScriptDraft()) return;
   try {
     if (sessionStorage.getItem(CHUNK_RECOVERY_KEY) === currentRevision) return;
     sessionStorage.setItem(CHUNK_RECOVERY_KEY, currentRevision);
@@ -33,6 +33,7 @@ if (!rootElement) throw new Error('O contêiner principal do RoboVoice não foi 
 
 const root = createRoot(rootElement);
 if (diagnostic) {
+  document.getElementById('rv-start')?.dispatchEvent(new Event('rv:ready'));
   void import('./utils/editorBenchmark').then(({EditorBenchmark}) => root.render(
     <AppErrorBoundary><EditorBenchmark /></AppErrorBoundary>
   ));

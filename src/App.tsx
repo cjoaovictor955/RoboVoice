@@ -4,7 +4,7 @@
  * Modified for RoboVoice Studio 4.0.0.
  */
 
-import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { type ComponentType, lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import {
   AvatarProfile,
   AudioFilterType,
@@ -18,24 +18,12 @@ import {
 import { AUDIO_FILTER_OPTIONS, EYE_STYLE_OPTIONS, MOUTH_STYLE_OPTIONS, PRESET_AVATARS, SAMPLE_TEXTS } from './utils/presets';
 import { VISEME_TARGETS, advanceVisemes } from './utils/phonemeEngine';
 import { InterruptedVoiceError, playSpeechAudio, playSystemVoice } from './utils/speechPlayback';
-import {
-  playRobotBeep,
-  generateRoboticAudioBuffer,
-  audioBufferToMp3Blob,
-  audioBufferToWavBlob,
-  audioBlobToBuffer,
-  applyAudioFilter,
-} from './utils/audioExporter';
-import {
-  getGroqVoicesForModel,
-  synthesizeGroqAudio,
-  synthesizeOpenAIAudio,
-  synthesizeElevenLabsAudio,
-  synthesizeAzureAudio,
-  AZURE_DEFAULT_REGION,
-  AZURE_DEFAULT_VOICE,
-} from './utils/ttsService';
-import { getServerCapabilities } from './utils/serverCapabilities';
+import { markScriptEdited } from './utils/pwa';
+import { prepareAudioCore } from './utils/browserAudioCore';
+import { playRobotBeep } from './utils/robotBeep';
+import { getGroqVoicesForModel } from './utils/groqConfig';
+import { AZURE_DEFAULT_REGION, AZURE_DEFAULT_VOICE } from './utils/azureSpeech';
+import { getServerCapabilities, PAGES_CAPABILITIES } from './utils/serverCapabilities';
 import type { ServerCapabilities } from './utils/serverCapabilities';
 import { AIAudioController } from './utils/aiAudioPlayer';
 import { listPortugueseVoices } from './utils/browserSpeech';
@@ -86,21 +74,46 @@ const AudioExportModal = lazy(() =>
   import('./components/AudioExportModal').then((module) => ({ default: module.AudioExportModal }))
 );
 
-const loadChat = () => import('./components/VoiceChat').then(({ VoiceChat }) => ({ default: VoiceChat }));
-const loadStudio = () => import('./components/SpeechStudio').then(({ SpeechStudio }) => ({ default: SpeechStudio }));
-const VoiceChat = lazy(loadChat);
-const SpeechStudio = lazy(loadStudio);
-
-// Fetch the first tab while React prepares the shell. Avoid preloading other tabs in presentation mode.
-if (typeof window !== 'undefined') {
-  const presentation = new URLSearchParams(window.location.search).get('robo') === '1';
-  const chat = presentation || window.matchMedia('(pointer: coarse)').matches;
-  void (chat ? loadChat() : loadStudio()).catch(() => undefined);
-  if (chat && !presentation && 'requestIdleCallback' in window) {
-    window.setTimeout(() => window.requestIdleCallback(() => {
-      if (navigator.onLine && !document.hidden) void loadStudio().catch(() => undefined);
-    }), 900);
+// Um módulo já carregado pode montar no clique. Uma promessa nova por
+// navegação faria o Suspense exibir outra tela de espera mesmo com cache.
+function preparedTab<P extends object>(fetchView: () => Promise<ComponentType<P>>) {
+  let loaded: ComponentType<P> | undefined;
+  let pending: Promise<{ default: ComponentType<P> }> | undefined;
+  const load = () => pending ??= fetchView().then(component => {
+    loaded = component;
+    return { default: component };
+  }).catch(error => {
+    pending = undefined;
+    throw error;
+  });
+  const Deferred = lazy(load);
+  function Tab(props: P) {
+    const [View] = useState<ComponentType<P>>(() => loaded ?? Deferred);
+    return <View {...props} />;
   }
+  return { Tab, load };
+}
+
+const entry = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+const presentation = entry?.get('robo') === '1';
+const earlyWriting = () => typeof document !== 'undefined' && document.getElementById('rv-start')?.dataset.writing === '1';
+const tabletChat = entry?.get('estudio') !== '1' && !earlyWriting()
+  && typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+const stacked = tabletChat && !presentation && window.matchMedia('(max-width: 1279px)').matches;
+
+// No tablet, a conversa fica abaixo do rosto. Deixe o navegador pintar a
+// primeira tela antes de interpretar o painel. A apresentação abre direto.
+const { Tab: VoiceChat, load: loadChat } = preparedTab(async () => {
+  if (stacked && !document.hidden) {
+    await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  }
+  return (await import('./components/VoiceChat')).VoiceChat;
+});
+const { Tab: SpeechStudio, load: loadStudio } = preparedTab(() => import('./components/SpeechStudio').then(m => m.SpeechStudio));
+if (typeof window !== 'undefined') {
+  if (presentation || tabletChat) {
+    if (!stacked) void loadChat().catch(() => undefined);
+  } else void loadStudio().catch(() => undefined);
 }
 
 const ProfileManager = lazy(() =>
@@ -201,9 +214,13 @@ function useLocalState<T>(key: string, restore: (saved: string | null) => T, ser
       return restore(null);
     }
   });
+  // Ler os dados já persistidos não requer serializar de novo todo o histórico.
+  const restored = useRef(value);
   useEffect(() => {
+    if (Object.is(restored.current, value)) return;
     try {
       localStorage.setItem(key, serialize(value));
+      restored.current = value;
     } catch (error) {
       console.warn('Não foi possível salvar a preferência', key, error);
     }
@@ -213,7 +230,12 @@ function useLocalState<T>(key: string, restore: (saved: string | null) => T, ser
 
 function restoreList<T>(saved: string | null, valid: (value: unknown) => value is T, fallback: T[]) {
   const data: unknown = saved ? JSON.parse(saved) : null;
-  const entries = Array.isArray(data) ? data.filter(valid).slice(0, 50) : [];
+  if (!Array.isArray(data)) return fallback;
+  const entries: T[] = [];
+  for (const item of data) {
+    if (valid(item)) entries.push(item);
+    if (entries.length === 50) break;
+  }
   return entries.length ? entries : fallback;
 }
 
@@ -276,6 +298,7 @@ function createStudioDraft() {
     getText: () => text,
     setText(next: string) {
       if (next === text) return;
+      markScriptEdited();
       text = next;
       listeners.forEach((notify) => notify());
     },
@@ -294,9 +317,16 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const activeProfile = profiles.find(profile => profile.id === activeProfileId) || profiles[0] || PRESET_AVATARS[0];
 
   // Tab navigation: studio | chat | profiles | history | lab
-  const [presentRobot, setPresentRobot] = useState(() => new URLSearchParams(window.location.search).get('robo') === '1');
-  const [activeTab, setActiveTab] = useState<AppTab>(() =>
-    presentRobot || window.matchMedia('(pointer: coarse)').matches ? 'chat' : 'studio');
+  useEffect(prepareAudioCore, []);
+  const [presentRobot, setPresentRobot] = useState(presentation);
+  const [activeTab, setActiveTab] = useState<AppTab>(() => presentRobot || (tabletChat && !earlyWriting()) ? 'chat' : 'studio');
+  useEffect(() => {
+    if (!tabletChat || presentation || !('requestIdleCallback' in window)) return;
+    const id = window.requestIdleCallback(() => {
+      if (navigator.onLine && !document.hidden) void loadStudio().catch(() => undefined);
+    }, { timeout: 2000 });
+    return () => window.cancelIdleCallback(id);
+  }, []);
   const [conversationStage, setConversationStage] = useState<ConversationStage>('idle');
   const [fullscreenVoiceTarget, setFullscreenVoiceTarget] = useState<HTMLDivElement | null>(null);
   const [conversationUtterance, setConversationUtterance] = useState('');
@@ -376,6 +406,58 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
 
   // Audio Tuning State (bound to active profile initially)
   const [studioDraft] = useState(createStudioDraft);
+  const [opening, setOpening] = useState(true);
+  useLayoutEffect(() => {
+    if (!opening) return;
+    const launch = document.getElementById('rv-start');
+    const root = document.getElementById('root');
+    if (!launch || !root) return;
+    const close = () => launch.dispatchEvent(new Event('rv:ready'));
+    const field = launch.querySelector('textarea');
+    const button = launch.querySelector<HTMLButtonElement>('#rv-continue');
+    if (presentation || !earlyWriting() || !field || !button) {
+      close();
+      return;
+    }
+    // Mover o textarea durante a edição apaga o histórico de desfazer no
+    // Chromium. A transferência acontece quando o usuário confirma o roteiro.
+    setActiveTab('studio');
+    root.inert = true;
+    const showButton = () => {
+      if (!document.getElementById('speech-input')) return;
+      observer.disconnect();
+      button.hidden = false;
+      const status = launch.querySelector('small');
+      if (status) status.textContent = 'Estúdio pronto';
+    };
+    const observer = new MutationObserver(showButton);
+    observer.observe(root, { childList: true, subtree: true });
+    showButton();
+    const proceed = () => {
+      const input = document.getElementById('speech-input');
+      if (!(input instanceof HTMLTextAreaElement)) return;
+      studioDraft.setText(field.value);
+      root.inert = false;
+      close();
+      input.focus();
+      input.setSelectionRange(field.selectionStart, field.selectionEnd, field.selectionDirection);
+      setOpening(false);
+    };
+    const shortcut = (event: KeyboardEvent) => {
+      if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        proceed();
+      }
+    };
+    field.addEventListener('keydown', shortcut);
+    button.addEventListener('click', proceed);
+    return () => {
+      observer.disconnect();
+      root.inert = false;
+      field.removeEventListener('keydown', shortcut);
+      button.removeEventListener('click', proceed);
+    };
+  }, [opening, studioDraft]);
   const [studioUtterance, setStudioUtterance] = useState('');
   const [pitch, setPitch] = useState<number>(activeProfile.pitch);
   const [rate, setRate] = useState<number>(activeProfile.rate);
@@ -386,7 +468,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
 
   // Available Web Speech voices
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>(activeProfile.voiceURI || '');
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState(activeProfile.voiceURI || '');
 
   // Real-Time Lip-Sync & Viseme State
   const [activeViseme, setActiveViseme] = useState<VisemeType>('REST');
@@ -422,7 +504,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const [azureApiKey, setAzureApiKey] = useSessionSecret('robovoice_azure_key');
   const [azureRegion, setAzureRegion] = useState<string>(AZURE_DEFAULT_REGION);
   const [azureVoice, setAzureVoice] = useState<string>(AZURE_DEFAULT_VOICE);
-  const [serverCapabilities, setServerCapabilities] = useState<ServerCapabilities | null>(null);
+  const [serverCapabilities, setServerCapabilities] = useState<ServerCapabilities | null>(() => isGitHubPages() ? PAGES_CAPABILITIES : null);
   const ttsServerStatus = serverCapabilities?.tts ?? null;
   const groqServerConfigured = ttsServerStatus?.groq ?? null;
 
@@ -498,7 +580,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   }, [groqVault]);
 
   useEffect(() => {
-    if (isPortableFileRuntime()) return;
+    if (isPortableFileRuntime() || isGitHubPages()) return;
     let cancelled = false;
     getServerCapabilities()
       .then((status) => {
@@ -647,12 +729,14 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     };
 
     updateVoices();
+    window.addEventListener('focus', updateVoices);
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.addEventListener('voiceschanged', updateVoices);
     }
     const delayedRefresh = window.setTimeout(updateVoices, 500);
     return () => {
       window.clearTimeout(delayedRefresh);
+      window.removeEventListener('focus', updateVoices);
       window.speechSynthesis?.removeEventListener('voiceschanged', updateVoices);
     };
   }, []);
@@ -664,6 +748,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     let lastCommittedAt = 0;
     targetMorphRef.current = VISEME_TARGETS[activeViseme] || VISEME_TARGETS.REST;
 
+    if (currentMorphRef.current === targetMorphRef.current) return;
     const animateMorph = (frameAt: number) => {
       const from = currentMorphRef.current;
       const to = targetMorphRef.current;
@@ -705,7 +790,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     try {
       return await playSpeechAudio(audioPlayer, blob, {
         text, signal, volume, provider: 'IA',
-        onSpeechStart: () => {
+        onSpeechStart: (_, words) => {
+          setWordsList(words);
           setIsSynthesizing(false);
           setIsSpeaking(true);
           setIsPaused(false);
@@ -811,9 +897,11 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       return;
     }
 
-    setWordsList(text.split(/\s+/u));
     setIsSynthesizing(true);
     try {
+      const { synthesizeGroqAudio, synthesizeAzureAudio, synthesizeOpenAIAudio, synthesizeElevenLabsAudio } =
+        await import('./utils/ttsService');
+      if (signal.aborted) return;
       const request = { input: text, speed: rate, signal };
       let audio: Blob;
       let voiceId: string;
@@ -847,6 +935,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       }
       if (signal.aborted) return;
       if (audioFilter !== 'natural') {
+        const { audioBlobToBuffer, applyAudioFilter, audioBufferToWavBlob } = await import('./utils/audioExporter');
+        if (signal.aborted) return;
         const decoded = await audioBlobToBuffer(audio);
         if (signal.aborted) return;
         const filtered = await applyAudioFilter(decoded, audioFilter);
@@ -1031,7 +1121,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       const storedAudio = item.hasStoredAudio ? await loadHistoryAudio(item.id) : null;
       if (signal.aborted) return;
       if (storedAudio) {
-        setWordsList(item.text.split(/\s+/u).filter(Boolean));
         setIsSpeaking(true);
         await playStudioAudio(storedAudio, item.text, playbackVolume,
           signal, matchedProfile?.defaultExpression || activeProfile.defaultExpression);
@@ -1069,6 +1158,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       const storedAudio = item.hasStoredAudio ? await loadHistoryAudio(item.id) : null;
       let blob = storedAudio;
       if (!blob || !blob.type.includes(format === 'mp3' ? 'mpeg' : 'wav')) {
+        const { audioBlobToBuffer, generateRoboticAudioBuffer, audioBufferToMp3Blob, audioBufferToWavBlob } =
+          await import('./utils/audioExporter');
         const buffer = blob ? await audioBlobToBuffer(blob)
           : await generateRoboticAudioBuffer(item.text, item.pitch, item.rate, item.audioFilter);
         blob = format === 'mp3' ? await audioBufferToMp3Blob(buffer, 192) : await audioBufferToWavBlob(buffer);
@@ -1132,6 +1223,9 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     }
   };
 
+  const inStudio = activeTab === 'studio';
+  const studioStage = isSpeaking ? 'speaking' : isSynthesizing ? 'thinking' : 'idle';
+  const dismissPhoto = useCallback(() => setLatestConversationPhoto(null), []);
   const face = {
     profile: activeProfile, currentMorph, expression, isSpeaking, audioLevel, activeWord,
     faceOnly: faceOnlyMode, onFaceOnlyChange: setFaceOnlyMode,
@@ -1158,7 +1252,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       </a>
       <h1 className="sr-only">RoboVoice Studio — síntese e conversa por voz</h1>
       {/* Top Navbar */}
-      <Navbar
+      {!presentRobot && <Navbar
         liveUpdates={hosted || isGitHubPages()}
         activeTab={activeTab}
         setActiveTab={handleTabChange}
@@ -1171,110 +1265,105 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         onDownloadProject={handleDownloadProject}
         isDownloadingProject={isDownloadingProject}
         projectDownloadHref={saveZipLocally ? null : publishedZipHref ?? projectDownloadRequest.url}
-      />
+      />}
 
       {/* Main Content Body */}
       <main id="main-content" data-view={activeTab} tabIndex={-1} className="flex-1 max-w-[1500px] w-full mx-auto p-3.5 sm:p-6 lg:p-8 flex flex-col gap-5 sm:gap-7">
-        <DeviceModeBanner
+        {!presentRobot && <DeviceModeBanner
           power={power} onPowerChange={changePower}
           onOpenConversation={openConversation}
           onStartPresentation={startPresentation}
-        />
+        />}
         {/* Tab Views */}
-        {activeTab === 'studio' && (
-          <div className="rv-studio-layout">
+        {(activeTab === 'studio' || activeTab === 'chat') && (
+          <div className={inStudio ? 'rv-studio-layout' : 'rv-chat-layout'}>
             <ConversationFace
               {...conversationFace}
-              spokenText={isSpeaking ? studioUtterance : ''}
-              stage={isSpeaking ? 'speaking' : isSynthesizing ? 'thinking' : 'idle'}
-              className="rv-studio-face min-w-0 max-w-full xl:sticky xl:top-[5.5rem]"
-            />
-            <Suspense fallback={<p role="status">Carregando estúdio…</p>}>
-            <SpeechStudio
-            keyFieldRef={focusProviderKey}
-            draft={studioDraft}
-            isSpeaking={isSpeaking}
-            isSynthesizing={isSynthesizing}
-            isPaused={isPaused}
-            onSpeak={speakFromStudio}
-            onPause={handlePause}
-            onResume={handleResume}
-            onStop={handleStop}
-            onExportClick={openAudioExport}
-            {...studioVoice}
-            setPitch={setPitch}
-            setRate={setRate}
-            volume={volume}
-            setVolume={setVolume}
-            setAudioFilter={setAudioFilter}
-            expression={expression}
-            setExpression={setExpression}
-            availableVoices={availableVoices}
-            selectedVoiceURI={selectedVoiceURI}
-            setSelectedVoiceURI={setSelectedVoiceURI}
-            activeWordIndex={activeWordIndex}
-            wordsList={wordsList}
-            setTtsEngine={setTtsEngine}
-            groqCredentials={groqVault.credentials}
-            activeGroqCredentialId={groqVault.activeId}
-            invalidGroqCredentialIds={invalidGroqCredentialIds}
-            onAddGroqCredential={addGroqCredential}
-            onRemoveGroqCredential={removeGroqCredential}
-            onSelectGroqCredential={selectGroqCredential}
-            setGroqVoice={setGroqVoice}
-            setGroqModel={setGroqModel}
-            groqServerConfigured={groqServerConfigured}
-            ttsServerStatus={ttsServerStatus}
-            ttsError={ttsError}
-            onDismissTtsError={dismissTtsError}
-            setOpenaiApiKey={setOpenaiApiKey}
-            setOpenaiVoice={setOpenaiVoice}
-            setOpenaiModel={setOpenaiModel}
-            setAzureApiKey={setAzureApiKey}
-            setAzureRegion={setAzureRegion}
-            setAzureVoice={setAzureVoice}
-            setElevenlabsApiKey={setElevenlabsApiKey}
-            setElevenlabsVoiceId={setElevenlabsVoiceId}
-            setElevenlabsModelId={setElevenlabsModelId}
-            />
-            </Suspense>
-          </div>
-        )}
-
-        {activeTab === 'chat' && (
-          <div className="rv-chat-layout">
-            <ConversationFace
-              {...conversationFace}
-              spokenText={conversationUtterance}
-              stage={conversationStage}
+              spokenText={inStudio ? (isSpeaking ? studioUtterance : '') : conversationUtterance}
+              stage={inStudio ? studioStage : conversationStage}
               presenting={presentRobot}
-              onPresentingChange={setPresentRobot}
-              onFullscreenVoiceTarget={setFullscreenVoiceTarget}
-              toolActivity={conversationToolActivity}
-              latestPhoto={latestConversationPhoto}
-              onDismissPhoto={() => setLatestConversationPhoto(null)}
+              onPresentingChange={inStudio ? undefined : setPresentRobot}
+              onFullscreenVoiceTarget={inStudio ? undefined : setFullscreenVoiceTarget}
+              toolActivity={inStudio ? undefined : conversationToolActivity}
+              latestPhoto={inStudio ? undefined : latestConversationPhoto}
+              onDismissPhoto={dismissPhoto}
               onSavePhoto={downloadCameraPhoto}
-              className="order-first min-w-0 max-w-full xl:sticky xl:top-[5.75rem]"
+              className={inStudio ? 'rv-studio-face min-w-0 max-w-full xl:sticky xl:top-[5.5rem]'
+                : 'order-first min-w-0 max-w-full xl:sticky xl:top-[5.75rem]'}
             />
-            <Suspense fallback={<div role="status" className="py-16 text-center text-sm text-slate-400">Carregando conversa por voz…</div>}>
-              <VoiceChat
-                fullscreenVoiceTarget={fullscreenVoiceTarget}
-                groqCredentials={orderedGroqCredentials}
-                {...conversationVoice}
-                aiServerStatus={serverCapabilities?.ai}
-                ttsServerStatus={ttsServerStatus}
-                volume={volume}
-                onOpenStudio={openStudioFromChat}
-                onStageChange={handleConversationStageChange}
-                onSpeechStart={handleConversationSpeechStart}
-                onSpeechWord={handleConversationSpeechWord}
-                onSpeechFrame={handleConversationSpeechFrame}
-                onSpeechEnd={handleConversationSpeechEnd}
-                onToolActivityChange={setConversationToolActivity}
-                onPhotoCaptured={setLatestConversationPhoto}
-                onVisualReset={resetConversationVisuals}
-              />
-            </Suspense>
+            {inStudio ? (
+              <Suspense key="studio" fallback={<p role="status">Carregando estúdio…</p>}>
+                <SpeechStudio
+                  keyFieldRef={focusProviderKey}
+                  draft={studioDraft}
+                  isSpeaking={isSpeaking}
+                  isSynthesizing={isSynthesizing}
+                  isPaused={isPaused}
+                  onSpeak={speakFromStudio}
+                  onPause={handlePause}
+                  onResume={handleResume}
+                  onStop={handleStop}
+                  onExportClick={openAudioExport}
+                  {...studioVoice}
+                  setPitch={setPitch}
+                  setRate={setRate}
+                  volume={volume}
+                  setVolume={setVolume}
+                  setAudioFilter={setAudioFilter}
+                  expression={expression}
+                  setExpression={setExpression}
+                  availableVoices={availableVoices}
+                  selectedVoiceURI={selectedVoiceURI}
+                  setSelectedVoiceURI={setSelectedVoiceURI}
+                  activeWordIndex={activeWordIndex}
+                  wordsList={wordsList}
+                  setTtsEngine={setTtsEngine}
+                  groqCredentials={groqVault.credentials}
+                  activeGroqCredentialId={groqVault.activeId}
+                  invalidGroqCredentialIds={invalidGroqCredentialIds}
+                  onAddGroqCredential={addGroqCredential}
+                  onRemoveGroqCredential={removeGroqCredential}
+                  onSelectGroqCredential={selectGroqCredential}
+                  setGroqVoice={setGroqVoice}
+                  setGroqModel={setGroqModel}
+                  groqServerConfigured={groqServerConfigured}
+                  ttsServerStatus={ttsServerStatus}
+                  ttsError={ttsError}
+                  onDismissTtsError={dismissTtsError}
+                  setOpenaiApiKey={setOpenaiApiKey}
+                  setOpenaiVoice={setOpenaiVoice}
+                  setOpenaiModel={setOpenaiModel}
+                  setAzureApiKey={setAzureApiKey}
+                  setAzureRegion={setAzureRegion}
+                  setAzureVoice={setAzureVoice}
+                  setElevenlabsApiKey={setElevenlabsApiKey}
+                  setElevenlabsVoiceId={setElevenlabsVoiceId}
+                  setElevenlabsModelId={setElevenlabsModelId}
+                />
+              </Suspense>
+            ) : (
+              <Suspense key="chat" fallback={<div role="status" className="py-16 text-center text-sm text-slate-400">Carregando conversa por voz…</div>}>
+                <VoiceChat
+                  presenting={presentRobot}
+                  availableVoices={availableVoices}
+                  fullscreenVoiceTarget={fullscreenVoiceTarget}
+                  groqCredentials={orderedGroqCredentials}
+                  {...conversationVoice}
+                  aiServerStatus={serverCapabilities?.ai}
+                  ttsServerStatus={ttsServerStatus}
+                  volume={volume}
+                  onOpenStudio={openStudioFromChat}
+                  onStageChange={handleConversationStageChange}
+                  onSpeechStart={handleConversationSpeechStart}
+                  onSpeechWord={handleConversationSpeechWord}
+                  onSpeechFrame={handleConversationSpeechFrame}
+                  onSpeechEnd={handleConversationSpeechEnd}
+                  onToolActivityChange={setConversationToolActivity}
+                  onPhotoCaptured={setLatestConversationPhoto}
+                  onVisualReset={resetConversationVisuals}
+                />
+              </Suspense>
+            )}
           </div>
         )}
 

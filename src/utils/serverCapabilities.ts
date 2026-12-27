@@ -20,13 +20,15 @@ export interface ServerCapabilities {
   ai: AIProviderServerStatus;
 }
 
+export const PAGES_CAPABILITIES: ServerCapabilities = {
+  tts: { groq: false, azure: false, openai: false, elevenlabs: false },
+  ai: { groq: false, cerebras: false, openrouter: false, gemini: false, brave: false },
+};
+
 let pendingCapabilities: Promise<ServerCapabilities> | undefined;
 
 export function getServerCapabilities(): Promise<ServerCapabilities> {
-  if (isGitHubPages()) return Promise.resolve({
-    tts: { groq: false, azure: false, openai: false, elevenlabs: false },
-    ai: { groq: false, cerebras: false, openrouter: false, gemini: false, brave: false },
-  });
+  if (isGitHubPages()) return Promise.resolve(PAGES_CAPABILITIES);
   if (pendingCapabilities) return pendingCapabilities;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);

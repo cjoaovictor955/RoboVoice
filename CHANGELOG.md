@@ -1,5 +1,17 @@
 # Histórico do RoboVoice Studio
 
+## [5.1.0-experimental.4](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.4)
+
+**Prévia da web e do HTML portátil.** Os [instaladores do Android e do Windows](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.3) continuam na Experimental 3. A [versão estável](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1) continua sendo a 5.0.1.
+
+- O primeiro campo de roteiro aceita texto enquanto a interface carrega. **Continuar no Estúdio** ou **Ctrl + Enter** leva o texto e a seleção ao editor. O desfazer recomeça após a transferência.
+- O site evita reiniciar automaticamente uma aba com roteiro editado. Se o módulo principal falhar, a tela inicial mantém o texto disponível para cópia.
+- Em modo econômico, a prévia do rosto ocioso sai do desenho quando fica fora da tela no Estúdio. A animação volta ao rolar até o rosto.
+- O atalho **Abrir Estúdio** entra direto no editor e permite reabrir a tela sem rede depois que o aplicativo web instalado tiver carregado os arquivos em cache.
+- A troca entre Estúdio e Conversa reaproveita o rosto. Os ajustes de voz e da assistente carregam quando o usuário abre os painéis.
+- O editor preserva a seleção e a composição de acentos. O contador trata cada par substituto UTF-16 como um único ponto de código.
+- O Rust trata formatação de texto e emojis, calcula os tempos de síntese, prepara índices de palavras e organiza os movimentos da boca. O contador incremental evita reprocessar um roteiro longo ao editar as pontas.
+
 ## [5.1.0-experimental.3](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.3)
 
 **Experimental.** A versão estável continua sendo a [5.0.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1).

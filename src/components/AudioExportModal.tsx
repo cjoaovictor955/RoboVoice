@@ -26,7 +26,7 @@ import {
   synthesizeElevenLabsAudio,
   synthesizeAzureAudio,
 } from '../utils/ttsService';
-import { countCharacters } from '../utils/groqConfig';
+import { countCharacters } from '../utils/studioText';
 import { loadBrowserAudioCore } from '../utils/browserAudioCore';
 import confetti from 'canvas-confetti';
 import type { GroqCredential, GroqCredentialAttemptState } from '../utils/groqCredentials';

@@ -17,7 +17,15 @@ export function getBrowserAudioCore(): AudioCore | null {
   return activeCore;
 }
 
-// Animação e prévias usam o mesmo módulo antes da primeira conversa.
-if (typeof document !== 'undefined' && typeof WebAssembly !== 'undefined') {
-  window.setTimeout(() => { void loadBrowserAudioCore(); }, 0);
+// Uma ação de voz pode antecipar o carregamento. O trabalho especulativo
+// só começa depois de montada a primeira tela interativa.
+export function prepareAudioCore() {
+  if (loading || typeof WebAssembly === 'undefined') return;
+  const warm = () => { void loadBrowserAudioCore(); };
+  if ('requestIdleCallback' in window) {
+    const id = window.requestIdleCallback(warm, { timeout: 2200 });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = setTimeout(warm, 400);
+  return () => clearTimeout(id);
 }

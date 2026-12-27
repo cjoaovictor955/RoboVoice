@@ -18,6 +18,13 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   }
 
   public componentDidCatch(error: Error, info: ErrorInfo): void {
+    const launch = document.getElementById('rv-start');
+    if (launch?.dataset.writing === '1') {
+      launch.style.position = 'static';
+      const status = launch.querySelector('small');
+      if (status) status.textContent = 'Copie o roteiro antes de recarregar.';
+      document.body.prepend(launch);
+    } else launch?.dispatchEvent(new Event('rv:ready'));
     console.error('A interface do RoboVoice encontrou um erro recuperável.', error, info.componentStack);
   }
 

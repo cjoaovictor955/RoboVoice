@@ -83,7 +83,7 @@ import {
   requestCameraPhoto,
   downloadCameraPhoto,
 } from '../utils/cameraCapture';
-import { AssistantSettings, CredentialVaultActions } from './AssistantSettings';
+import { AssistantSettings, type CredentialVaultActions, settingsUnavailable } from './AssistantSettings';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
   createLocalDemoReply,
@@ -98,7 +98,9 @@ const VOICE_OUTPUTS = {
   'elevenlabs-flash': { name: 'ElevenLabs', studio: 'elevenlabs' },
   'groq-orpheus': { name: 'Groq Orpheus', studio: 'groq' },
 } as const;
-type VoiceOutput = keyof typeof VOICE_OUTPUTS;
+export type ChatVoiceOutputs = typeof VOICE_OUTPUTS;
+type VoiceOutput = keyof ChatVoiceOutputs;
+const ChatVoiceSettings = React.lazy(() => import('./ChatVoiceSettings').catch(settingsUnavailable));
 
 interface ConversationOperation {
   id: number;
@@ -135,6 +137,8 @@ function loadExternalCredentialVaults(): Record<ExternalCredentialProviderId, Pr
 
 interface VoiceChatProps extends SpeechEvents {
   fullscreenVoiceTarget?: HTMLDivElement | null;
+  presenting?: boolean;
+  availableVoices: SpeechSynthesisVoice[];
   groqCredentials: GroqCredential[];
   onGroqCredentialStateChange?: (state: GroqCredentialAttemptState) => void;
   aiServerStatus?: AIProviderServerStatus;
@@ -194,11 +198,9 @@ function saveVoicePreference(key: VoicePreference, value: string | number | bool
   catch { /* Sem armazenamento, a preferência continua ativa na sessão. */ }
 }
 
-function loadSavedConversation(): GroqChatMessage[] {
-  if (typeof localStorage === 'undefined') return [];
+function loadSavedConversation(autoSave: boolean): GroqChatMessage[] {
+  if (!autoSave) return [];
   try {
-    const preferences = loadAssistantPreferences(localStorage);
-    if (!preferences.autoSaveConversation) return [];
     return normalizeGroqChatMessages(JSON.parse(localStorage.getItem(SAVED_CONVERSATION_KEY) || '[]'));
   } catch {
     return [];
@@ -208,24 +210,27 @@ function loadSavedConversation(): GroqChatMessage[] {
 function MessageForm({ inputRef, stage, send }: {
   inputRef: React.RefObject<HTMLInputElement | null>; stage: ConversationStage; send: (text: string) => boolean;
 }) {
-  const [draft, setDraft] = useState('');
+  const [hasText, setHasText] = useState(false);
   const handleTextSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (send(draft.trim())) setDraft('');
+    const field = inputRef.current;
+    if (field && send(field.value.trim())) {
+      field.value = '';
+      setHasText(false);
+    }
   };
   return (
     <form onSubmit={handleTextSubmit} className="flex gap-2 border-t border-white/10 p-3">
       <input
         ref={inputRef}
-        value={draft}
         onFocus={() => { void loadBrowserAudioCore(); }}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => setHasText(/\S/.test(event.currentTarget.value))}
         maxLength={GROQ_MAX_MESSAGE_CHARS}
         placeholder="Digite sua mensagem"
         aria-label="Mensagem de texto para a assistente"
         className="rv-message-input"
       />
-      <button type="submit" aria-label="Enviar mensagem" disabled={!draft.trim() || stage !== 'idle'} className="rv-message-send">
+      <button type="submit" aria-label="Enviar mensagem" disabled={!hasText || stage !== 'idle'} className="rv-message-send">
         <Send className="h-4 w-4" />
       </button>
     </form>
@@ -234,6 +239,8 @@ function MessageForm({ inputRef, stage, send }: {
 
 const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   fullscreenVoiceTarget,
+  presenting = false,
+  availableVoices,
   groqCredentials,
   onGroqCredentialStateChange,
   aiServerStatus = EMPTY_AI_STATUS,
@@ -256,7 +263,13 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   onPhotoCaptured,
   onVisualReset,
 }) => {
-  const [messages, setMessages] = useState<GroqChatMessage[]>(loadSavedConversation);
+  // A apresentação precisa dos controles no portal, sem montar os painéis
+  // atrás do rosto. Uma vez vistos, mantenha o foco e os rascunhos ao voltar.
+  const [workspaceVisited, setWorkspaceVisited] = useState(!presenting);
+  const showWorkspace = workspaceVisited || !presenting;
+  useEffect(() => {
+    if (!presenting && !workspaceVisited) setWorkspaceVisited(true);
+  }, [presenting, workspaceVisited]);
   // O gesto de apresentação nunca deve ler uma conversa restaurada de outro visitante.
   const [sessionReply, setSessionReply] = useState('');
   const textInputRef = useRef<HTMLInputElement>(null);
@@ -276,6 +289,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
       return loadAssistantPreferences({ getItem: () => null });
     }
   });
+  const [messages, setMessages] = useState(() => loadSavedConversation(assistantPreferences.autoSaveConversation));
   const pendingPreferences = useRef<AssistantPreferences | null>(null);
   const [externalVaults, setExternalVaults] = useState(loadExternalCredentialVaults);
   const [invalidExternalCredentialIds, setInvalidExternalCredentialIds] = useState<Record<ExternalCredentialProviderId, string[]>>({
@@ -288,7 +302,6 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   const [webSearches, setWebSearches] = useState<WebSearchBatch[]>([]);
   const [toolActivity, setToolActivity] = useState<ConversationToolActivity>({ kind: 'idle' });
   const [showClearConfirmation, setShowClearConfirmation] = useState(false);
-  const [browserVoices, setBrowserVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [browserVoiceURI, setBrowserVoiceURI] = useState(() => readVoicePreference(BROWSER_VOICE_KEY));
   const [voicePace, setVoicePace] = useState(() => {
     const saved = Number(readVoicePreference(VOICE_PACE_KEY));
@@ -309,24 +322,24 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   const keepMessagesAtBottomRef = useRef(true);
 
   const hasGroqKey = groqCredentials.length > 0 || aiServerStatus.groq;
-  const selectedProvider = getAIProvider(assistantPreferences.provider);
-  const selectedModel = assistantPreferences.models[assistantPreferences.provider];
-  const hasSelectedProviderKey = assistantPreferences.provider === 'groq'
+  const { provider: selectedProviderId } = assistantPreferences;
+  const selectedProvider = getAIProvider(selectedProviderId);
+  const selectedModel = assistantPreferences.models[selectedProviderId];
+  const hasSelectedProviderKey = selectedProviderId === 'groq'
     ? hasGroqKey
-    : externalVaults[assistantPreferences.provider].credentials.length > 0 || aiServerStatus[assistantPreferences.provider];
-  const effectiveProviderId = hasSelectedProviderKey || !hasGroqKey ? assistantPreferences.provider : 'groq';
-  const effectiveProvider = getAIProvider(effectiveProviderId);
-  const replyProviderLabel = effectiveProviderId !== assistantPreferences.provider
+    : externalVaults[selectedProviderId].credentials.length > 0 || aiServerStatus[selectedProviderId];
+  const effectiveProviderId = hasSelectedProviderKey || !hasGroqKey ? selectedProviderId : 'groq';
+  const effectiveProvider = effectiveProviderId === selectedProviderId ? selectedProvider : getAIProvider(effectiveProviderId);
+  const replyProviderLabel = effectiveProviderId !== selectedProviderId
     ? `${effectiveProvider.shortName} · seleção automática`
     : `${effectiveProvider.shortName} · ${selectedProvider.models.find((model) => model.id === selectedModel)?.name || 'modelo padrão'}`;
-  const hasEffectiveProviderKey = hasSelectedProviderKey || hasGroqKey;
   const browserRecognitionAvailable = typeof window !== 'undefined'
     && Boolean(getBrowserSpeechRecognitionConstructor(window));
   const canStartVoiceTurn = hasGroqKey || browserRecognitionAvailable;
-  const localDemoMode = !hasEffectiveProviderKey;
+  const localDemoMode = !hasSelectedProviderKey && !hasGroqKey;
   const braveCredentials = useMemo(() => orderProviderCredentials(externalVaults.brave), [externalVaults.brave]);
   const cameraAvailable = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
-  const portugueseVoices = useMemo(() => listPortugueseVoices(browserVoices), [browserVoices]);
+  const portugueseVoices = useMemo(() => listPortugueseVoices(availableVoices), [availableVoices]);
   const ptBrVoice = useMemo(() => (
     portugueseVoices.find((voice) => voice.voiceURI === browserVoiceURI)
     || portugueseVoices[0]
@@ -428,7 +441,10 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     }
   }, []);
 
+  const lastPreferences = useRef(assistantPreferences);
   useEffect(() => {
+    if (lastPreferences.current === assistantPreferences) return;
+    lastPreferences.current = assistantPreferences;
     pendingPreferences.current = assistantPreferences;
     const timeout = window.setTimeout(flushAssistantPreferences, 300);
     return () => window.clearTimeout(timeout);
@@ -466,27 +482,13 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   }, [externalVaults]);
 
   useEffect(() => {
-    if (!keepMessagesAtBottomRef.current) return;
+    if (presenting || !keepMessagesAtBottomRef.current || (!messages.length && stage === 'idle')) return;
     const frame = requestAnimationFrame(() => {
       const viewport = messagesViewportRef.current;
       if (viewport) viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' });
     });
     return () => cancelAnimationFrame(frame);
-  }, [messages, stage]);
-
-  useEffect(() => {
-    if (!window.speechSynthesis) return;
-    const loadVoices = () => setBrowserVoices(window.speechSynthesis.getVoices());
-    loadVoices();
-    window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
-    window.addEventListener('focus', loadVoices);
-    const retryTimer = window.setTimeout(loadVoices, 500);
-    return () => {
-      window.clearTimeout(retryTimer);
-      window.removeEventListener('focus', loadVoices);
-      window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
-    };
-  }, []);
+  }, [messages, stage, presenting]);
 
   useEffect(() => {
     if (!ptBrVoice || browserVoiceURI === ptBrVoice.voiceURI) return;
@@ -559,10 +561,10 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   }, [activateCredential, externalVaults, invalidExternalCredentialIds]);
 
   const selectedProviderVaultActions = useMemo(() => (
-    assistantPreferences.provider === 'groq'
+    selectedProviderId === 'groq'
       ? undefined
-      : createVaultActions(assistantPreferences.provider)
-  ), [assistantPreferences.provider, createVaultActions]);
+      : createVaultActions(selectedProviderId)
+  ), [selectedProviderId, createVaultActions]);
   const braveVaultActions = useMemo(() => createVaultActions('brave'), [createVaultActions]);
 
   const playback = useMemo(() => ({
@@ -661,7 +663,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     updateStage('thinking');
 
     try {
-      if (!hasEffectiveProviderKey) {
+      if (localDemoMode) {
         const finalReply = createLocalDemoReply(cleanText);
         const withReply = normalizeGroqChatMessages([
           ...withUser,
@@ -836,7 +838,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     effectiveProviderId,
     browserRecognitionAvailable,
     groqCredentials,
-    hasEffectiveProviderKey,
+    localDemoMode,
     handleExternalCredentialStateChange,
     onGroqCredentialStateChange,
     onPhotoCaptured,
@@ -1048,7 +1050,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   }, [fullscreenVoiceTarget, repeatAnswer]);
 
   const canReplayMessages = stage === 'idle';
-  const renderedMessages = useMemo(() => messages.map((message, index) => (
+  const renderedMessages = useMemo(() => showWorkspace && messages.map((message, index) => (
     <div key={`${message.role}-${index}`} className={`flex items-start gap-2 ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
       {message.role === 'assistant' && <div className="mt-1 rounded-lg bg-violet-500/15 p-2 text-violet-300"><Bot className="h-4 w-4" /></div>}
       <div className={`rv-message-bubble ${message.role === 'user' ? 'bg-cyan-500 text-black' : 'border border-white/10 bg-white/5 text-slate-200'}`}>
@@ -1061,8 +1063,9 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
       </div>
       {message.role === 'user' && <div className="mt-1 rounded-lg bg-cyan-500/15 p-2 text-cyan-300"><User className="h-4 w-4" /></div>}
     </div>
-  )), [canReplayMessages, messages, replayMessage]);
+  )), [canReplayMessages, messages, replayMessage, showWorkspace]);
 
+  const openGroqSettings = useCallback(() => onOpenStudio('groq'), [onOpenStudio]);
   const previewBrowserVoice = () => {
     if (window.speechSynthesis || hasCloudVoiceFallback) {
       replayMessage('Olá! Agora minha voz está mais fluida, natural e pronta para conversar com você.', 'preview');
@@ -1091,7 +1094,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
 
   return (
     <section className="rv-panel min-w-0 max-w-full p-4 sm:p-7">
-      <div className="flex flex-col gap-5">
+      {showWorkspace && <div className="flex flex-col gap-5">
         <div className="rv-workspace-divider flex flex-col items-start justify-between gap-3 lg:flex-row lg:items-center">
           <WorkspaceHeading
             section="chat"
@@ -1100,8 +1103,8 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
               ? 'Experimente o microfone com a voz do dispositivo ou conecte um provedor de IA.'
               : `${hasGroqKey ? 'O Groq' : 'O navegador'} transcreve o áudio. ${effectiveProvider.shortName} usa a personalidade, o conhecimento e as ferramentas configuradas.`}
           />
-          <div className={`rv-chat-stage ${stage === 'idle' && !hasEffectiveProviderKey ? 'border-amber-300/20 bg-amber-300/[0.06]' : 'border-white/10 bg-black/30'}`}>
-            <span className={`h-2.5 w-2.5 rounded-full ${stage === 'idle' ? (!hasEffectiveProviderKey ? 'bg-amber-300' : 'bg-emerald-400') : 'animate-pulse bg-cyan-400'}`} />
+          <div className={`rv-chat-stage ${stage === 'idle' && localDemoMode ? 'border-amber-300/20 bg-amber-300/[0.06]' : 'border-white/10 bg-black/30'}`}>
+            <span className={`h-2.5 w-2.5 rounded-full ${stage === 'idle' ? (localDemoMode ? 'bg-amber-300' : 'bg-emerald-400') : 'animate-pulse bg-cyan-400'}`} />
             <span className="text-xs font-mono uppercase tracking-wider text-slate-300">
               {stage === 'ready' ? 'Fala pronta' : stage === 'idle' && localDemoMode ? 'Demonstração local' : STAGE_LABELS[stage]}
             </span>
@@ -1114,18 +1117,22 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
             Como a conversa funciona <span className="ml-1 text-slate-400 group-open:hidden">· ver etapas</span><span className="ml-1 hidden text-slate-400 group-open:inline">· ocultar</span>
           </summary>
           {stepsLoaded && <div className="grid gap-3 border-t border-white/8 p-3 md:grid-cols-3">
-          <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-3">
-            <div className="mb-1 flex items-center gap-2 text-cyan-300"><AudioLines className="h-4 w-4" /><b className="text-xs">1. Entende sua voz</b></div>
-            <p className="text-xs text-slate-400">{hasGroqKey ? `${GROQ_TRANSCRIPTION_MODELS.find((model) => model.id === transcriptionModel)?.name} em português` : browserRecognitionAvailable ? 'Reconhecimento do próprio navegador, sem chave' : 'Digitação disponível neste navegador'}</p>
-          </div>
-          <div className="rounded-2xl border border-violet-500/20 bg-violet-500/5 p-3">
-            <div className="mb-1 flex items-center gap-2 text-violet-300"><Zap className="h-4 w-4" /><b className="text-xs">2. Formula a resposta</b></div>
-            <p className="text-xs text-slate-400">{localDemoMode ? 'Demonstração local imediata' : replyProviderLabel}</p>
-          </div>
-          <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-3">
-            <div className="mb-1 flex items-center gap-2 text-amber-300"><Volume2 className="h-4 w-4" /><b className="text-xs">3. Responde falando</b></div>
-            <p className="text-xs text-slate-400">{voiceOutputReady ? voiceOutputName : `${voiceOutputName} · requer configuração`}</p>
-          </div>
+            {([
+              [AudioLines, '1. Entende sua voz', 'border-cyan-500/20 bg-cyan-500/5', 'text-cyan-300',
+                hasGroqKey ? GROQ_TRANSCRIPTION_MODELS.find(model => model.id === transcriptionModel)?.name + ' em português'
+                  : browserRecognitionAvailable ? 'Reconhecimento do próprio navegador, sem chave' : 'Digitação disponível neste navegador'],
+              [Zap, '2. Formula a resposta', 'border-violet-500/20 bg-violet-500/5', 'text-violet-300',
+                localDemoMode ? 'Demonstração local imediata' : replyProviderLabel],
+              [Volume2, '3. Responde falando', 'border-amber-500/20 bg-amber-500/5', 'text-amber-300',
+                voiceOutputReady ? voiceOutputName : voiceOutputName + ' · requer configuração'],
+            ] as const).map(([Icon, title, background, color, detail]) => (
+              <div key={title} className={'rounded-2xl border p-3 ' + background}>
+                <div className={'mb-1 flex items-center gap-2 ' + color}>
+                  <Icon className="h-4 w-4" /><b className="text-xs">{title}</b>
+                </div>
+                <p className="text-xs text-slate-400">{detail}</p>
+              </div>
+            ))}
           </div>}
         </details>
 
@@ -1138,7 +1145,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">{localDemoMode ? 'Conecte um provedor na Central da IA para usar sua base de conhecimento.' : !canStartVoiceTurn ? 'Para falar neste navegador, conecte o Groq.' : `Ainda falta configurar ${selectedProvider.shortName}.`}</p>
                 <div className="mt-2 flex flex-wrap gap-2 text-xs">
                   <span className={`rounded-full border px-2.5 py-1 ${canStartVoiceTurn ? 'border-emerald-400/20 bg-emerald-400/[0.08] text-emerald-200' : 'border-amber-300/20 bg-amber-300/[0.08] text-amber-100'}`}>Microfone · {hasGroqKey ? 'Groq' : browserRecognitionAvailable ? 'navegador' : 'use texto'}</span>
-                  <span className={`rounded-full border px-2.5 py-1 ${hasEffectiveProviderKey ? 'border-emerald-400/20 bg-emerald-400/[0.08] text-emerald-200' : 'border-violet-300/20 bg-violet-300/[0.08] text-violet-100'}`}>Respostas · {hasEffectiveProviderKey ? effectiveProvider.shortName : 'demonstração local'}</span>
+                  <span className={`rounded-full border px-2.5 py-1 ${!localDemoMode ? 'border-emerald-400/20 bg-emerald-400/[0.08] text-emerald-200' : 'border-violet-300/20 bg-violet-300/[0.08] text-violet-100'}`}>Respostas · {!localDemoMode ? effectiveProvider.shortName : 'demonstração local'}</span>
                 </div>
               </div>
             </div>
@@ -1148,12 +1155,12 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                   Configurar Groq
                 </button>
               )}
-              {!hasSelectedProviderKey && hasGroqKey && assistantPreferences.provider !== 'groq' && (
+              {!hasSelectedProviderKey && hasGroqKey && selectedProviderId !== 'groq' && (
                 <button type="button" onClick={() => setAssistantPreferences((current) => ({ ...current, provider: 'groq' }))} className="rv-use-groq">
                   Usar Groq nas respostas
                 </button>
               )}
-              {!hasSelectedProviderKey && assistantPreferences.provider !== 'groq' && (
+              {!hasSelectedProviderKey && selectedProviderId !== 'groq' && (
                 <a href={selectedProvider.apiKeyUrl} target="_blank" rel="noreferrer" className="rv-provider-key">
                   Chave {selectedProvider.shortName} <ExternalLink className="h-3 w-3" />
                 </a>
@@ -1163,12 +1170,14 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
         )}
 
         <AssistantSettings
+          providerName={selectedProvider.shortName}
+          configured={hasSelectedProviderKey}
           preferences={assistantPreferences}
           onChange={setAssistantPreferences}
           selectedProviderVault={selectedProviderVaultActions}
-          selectedProviderServerConfigured={aiServerStatus[assistantPreferences.provider]}
+          selectedProviderServerConfigured={aiServerStatus[selectedProviderId]}
           groqCredentialCount={groqCredentials.length}
-          onOpenGroqSettings={() => onOpenStudio('groq')}
+          onOpenGroqSettings={openGroqSettings}
           braveVault={braveVaultActions}
           braveServerConfigured={aiServerStatus.brave}
           cameraAvailable={cameraAvailable}
@@ -1299,132 +1308,36 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
             </label>
 
             <details className="rounded-xl border border-white/10 bg-white/[0.025]"
-              onToggle={e=>{ if (e.currentTarget.open) setVoiceSettingsLoaded(true); }}>
+              onToggle={event => { if (event.currentTarget.open) setVoiceSettingsLoaded(true); }}>
               <summary className="cursor-pointer px-3 py-3 text-sm font-semibold text-slate-100">
                 Ajustes de voz
                 <span className={`mt-1 block text-xs font-normal ${voiceOutputReady ? 'text-slate-400' : 'text-amber-200'}`}>
                   {voiceOutputName} · {voiceOutputReady ? `${voicePace.toFixed(2).replace('.', ',')}×` : 'Configurar voz'}
                 </span>
               </summary>
-              {voiceSettingsLoaded && <div className="space-y-4 border-t border-white/10 p-3">
-                <div>
-                  <label htmlFor="voice-chat-transcription-model" className="mb-1.5 block text-xs font-semibold text-slate-400">Como entende sua voz</label>
-                  <select
-                    id="voice-chat-transcription-model"
-                    value={transcriptionModel}
-                    onChange={(event) => setTranscriptionModel(event.target.value)}
-                    disabled={stage !== 'idle' || !hasGroqKey}
-                    className="rv-transcription"
-                  >
-                    {!hasGroqKey && <option value={transcriptionModel}>{browserRecognitionAvailable ? 'Microfone do navegador' : 'Entrada por texto'}</option>}
-                    {hasGroqKey && GROQ_TRANSCRIPTION_MODELS.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-                  </select>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{hasGroqKey ? GROQ_TRANSCRIPTION_MODELS.find((model) => model.id === transcriptionModel)?.description : browserRecognitionAvailable ? 'O reconhecimento do navegador pode usar a internet.' : 'A caixa de texto continua disponível sem configuração.'}</p>
-                </div>
-                <div className="rounded-xl border border-violet-400/15 bg-violet-400/[0.045] p-3">
-                  <p className="text-xs font-semibold text-slate-400">Resposta inteligente</p>
-                  <p className="mt-1 text-xs font-semibold text-violet-100">{localDemoMode ? 'Demonstração local · sem chave' : replyProviderLabel}</p>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">{localDemoMode ? 'Conecte um provedor na Central da IA para conversar além da demonstração.' : 'Altere o modelo na Central da IA.'}</p>
-                </div>
-
-                <div>
-                  <label htmlFor="voice-chat-output" className="mb-1.5 block text-xs font-semibold text-slate-400">Voz da resposta</label>
-                  <select id="voice-chat-output" value={voiceOutput} onChange={(event) => setVoiceOutput(event.target.value as VoiceOutput)} disabled={stage !== 'idle'} className="rv-voice-output">
-                    {Object.entries(VOICE_OUTPUTS).map(([id, output]) => (
-                      <option key={id} value={id}>{id === 'azure-ptbr' ? 'Azure Neural PT-BR' : output.name}</option>
-                    ))}
-                  </select>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-                    {voiceOutput === 'browser-ptbr'
-                      ? 'A fala usa a voz do dispositivo.'
-                      : voiceOutput === 'azure-ptbr'
-                        ? `Voz ${azureVoice.replace(/^pt-BR-|Neural$/gu, '')} em português brasileiro, com áudio em MP3.`
-                        : voiceOutput === 'elevenlabs-flash'
-                          ? 'Voz multilíngue. Verifique os créditos na sua conta.'
-                          : `Orpheus ${chatTtsVoice} é indicado para texto em inglês. Para português, escolha uma das outras vozes.`}
-                  </p>
-                  {voiceOutput !== 'browser-ptbr' && !voiceOutputReady && (
-                    <button type="button" disabled={stage !== 'idle'} onClick={() => onOpenStudio(VOICE_OUTPUTS[voiceOutput].studio)} className="rv-configure-voice">
-                      Configurar no Estúdio
-                    </button>
-                  )}
-                </div>
-
-                {voiceOutput === 'browser-ptbr' && (
-                  <div className="rounded-xl border border-cyan-500/15 bg-cyan-500/5 p-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <label htmlFor="voice-chat-browser-voice" className="text-xs font-semibold text-slate-400">Voz brasileira</label>
-                      <button
-                        type="button"
-                        onClick={previewBrowserVoice}
-                        disabled={stage !== 'idle' || (!window.speechSynthesis && !hasCloudVoiceFallback)}
-                        className="rv-preview-voice"
-                      >
-                        <Volume2 className="h-3 w-3" /> Testar
-                      </button>
-                    </div>
-                    <select
-                      id="voice-chat-browser-voice"
-                      value={ptBrVoice?.voiceURI || ''}
-                      onChange={(event) => setBrowserVoiceURI(event.target.value)}
-                      disabled={stage !== 'idle' || portugueseVoices.length === 0}
-                      className="rv-device-voice"
-                    >
-                      {portugueseVoices.length === 0 && <option value="">Nenhuma voz em português encontrada</option>}
-                      {portugueseVoices.map((voice, index) => (
-                        <option key={voice.voiceURI} value={voice.voiceURI}>
-                          {voice.name}{index === 0 && portugueseVoices.length > 1 ? ' — sugerida' : ''}
-                        </option>
-                      ))}
-                    </select>
-                    {portugueseVoices.length === 1 && (
-                      <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                        Este navegador oferece uma voz em português. As vozes do Azure Speech e da ElevenLabs aparecem na seleção de provedores e exigem uma chave.
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
-                  <div className="mb-2 flex items-center justify-between gap-3">
-                    <label htmlFor="voice-chat-pace" className="text-xs font-semibold text-slate-400">Ritmo da fala</label>
-                    <span className="text-xs font-semibold text-cyan-300">{voicePace.toFixed(2).replace('.', ',')}x</span>
-                  </div>
-                  <input
-                    id="voice-chat-pace"
-                    type="range"
-                    min="0.85"
-                    max="1.15"
-                    step="0.05"
-                    value={voicePace}
-                    onChange={(event) => setVoicePace(Number(event.target.value))}
-                    disabled={stage !== 'idle'}
-                    className="w-full accent-cyan-400 disabled:opacity-40"
+              {voiceSettingsLoaded && (
+                <React.Suspense fallback={<p className="p-3 text-sm" role="status">Carregando ajustes de voz…</p>}>
+                  <ChatVoiceSettings
+                    {...{
+                      hasGroqKey, transcriptionModel, setTranscriptionModel, browserRecognitionAvailable,
+                      localDemoMode, replyProviderLabel, voiceOutput, setVoiceOutput, azureVoice, chatTtsVoice,
+                      voiceOutputReady, previewBrowserVoice, setBrowserVoiceURI, portugueseVoices,
+                      voicePace, setVoicePace, repeatAnswer,
+                    }}
+                    busy={stage !== 'idle'}
+                    outputs={VOICE_OUTPUTS}
+                    voiceURI={ptBrVoice?.voiceURI}
+                    hasReply={Boolean(sessionReply)}
+                    configureOutput={() => {
+                      if (voiceOutput !== 'browser-ptbr') onOpenStudio(VOICE_OUTPUTS[voiceOutput].studio);
+                    }}
                   />
-                  <div className="mt-1 flex justify-between text-xs text-slate-400"><span>Calma</span><span>Natural</span><span>Ágil</span></div>
-                </div>
-
-                <details className="text-sm text-slate-300">
-                  <summary className="cursor-pointer py-3">Atalho de voz na apresentação</summary>
-                  <p id="voice-repeat-tip" className="leading-relaxed">
-                    Com a conversa em repouso, mantenha o dedo no rosto para repetir a última resposta com a voz do aparelho.
-                    Antes da primeira resposta, a Aura diz uma saudação.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={repeatAnswer}
-                    disabled={stage !== 'idle'}
-                    aria-describedby="voice-repeat-tip"
-                    className="rv-repeat-answer"
-                  >
-                    <Volume2 size={18} aria-hidden="true" /> {sessionReply ? 'Repetir última resposta' : 'Ouvir saudação'}
-                  </button>
-                </details>
-              </div>}
+                </React.Suspense>
+              )}
             </details>
           </aside>
         </div>
-      </div>
+      </div>}
 
       <ConfirmDialog
         open={showClearConfirmation}

@@ -1,6 +1,10 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
+    // O executável de testes do computador não pode vincular objetos WASM.
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32") {
+        return;
+    }
     println!("cargo:rerun-if-env-changed=ROBOVOICE_ZIG");
     for name in ["studio", "pcm"] {
         compile(name);

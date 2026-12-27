@@ -88,6 +88,7 @@ export function TabletFace(props: Props) {
   const { appearance, profile, primary, secondary, stage, speaking, expression, spokenText, partProps, editing, canRepeat } = props;
   const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
   const [touch, setTouch] = useState<Touch | null>(null);
+  const artwork = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
   const idle = stage === 'idle' && !speaking && !editing && !hidden;
   const strength = editing ? 0 : Math.min(1.5, props.intensity * motionStyleMultiplier(appearance.motionStyle));
@@ -97,6 +98,18 @@ export function TabletFace(props: Props) {
     : preview === 'confirm' ? 'delighted' : preview === 'greet' ? 'welcome'
     : tabletPose(speaking ? 'speaking' : stage, expression, mood);
   const gaze = idle && strength > 0 ? touch : null;
+
+  // Em telas estreitas o rosto fica abaixo do roteiro. Cancele só as
+  // animações ociosas fora da tela, sem medir o layout a cada tecla.
+  useEffect(() => {
+    const face = artwork.current;
+    if (!face || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+      face.toggleAttribute('data-outside', !entries[entries.length - 1].isIntersecting);
+    });
+    observer.observe(face);
+    return () => observer.disconnect();
+  }, []);
 
   function cancelPress() {
     window.clearTimeout(press.current?.timer);
@@ -173,8 +186,8 @@ export function TabletFace(props: Props) {
     '--rv-blink': Math.max(4, Math.min(24, profile.blinkInterval * 3) * 100 / Math.max(20, d.blink)) + 's',
   } as React.CSSProperties;
 
-  return <div data-face-outline="features" aria-label="Rosto leve do robô" className="rv-tablet"
-    data-pose={pose} data-stage={stage} data-wink={gaze?.wink ?? (strength && preview === 'greet' ? 'left' : undefined)}
+  return <div ref={artwork} data-face-outline="features" aria-label="Rosto leve do robô" className="rv-tablet"
+    data-pose={pose} data-stage={stage} data-editing={editing || undefined} data-wink={gaze?.wink ?? (strength && preview === 'greet' ? 'left' : undefined)}
     data-blinking={d.blink > 0} data-gesture={preview} data-motion={strength > 0}
     data-track={track} data-paused={hidden} data-interactive={idle && canRepeat} style={style}
     onPointerDown={begin} onPointerUp={finish} onPointerMove={moved}

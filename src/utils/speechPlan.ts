@@ -7,6 +7,7 @@ export function createSpeechPlan(
   rate: number,
   source: 'studio' | 'conversation',
   core: AudioCore | null = getBrowserAudioCore(),
+  offsets?: Uint16Array,
 ) {
   const conversation = source === 'conversation';
   let batch;
@@ -19,10 +20,12 @@ export function createSpeechPlan(
   const words: string[] = [];
   const starts: number[] = [];
   if (batch) {
-    for (const span of batch.spans) {
-      const start = span & 0xffff;
-      starts.push(start);
-      words.push(text.slice(start, span >>> 16));
+    const { spans } = batch;
+    starts.length = words.length = spans.length;
+    for (let i = 0; i < spans.length; i++) {
+      const span = spans[i];
+      starts[i] = span & 0xffff;
+      words[i] = text.slice(starts[i], span >>> 16);
     }
   } else {
     for (const match of text.matchAll(/\S+/gu)) {
@@ -34,6 +37,10 @@ export function createSpeechPlan(
 
   // Suporta eventos repetidos e fora de ordem, com índices UTF-16 do navegador.
   function indexAt(offset: number): number {
+    if (offsets && offsets.length === text.length && offsets.length) {
+      if (!(offset >= 0)) return -1;
+      return offsets[Math.min(Math.floor(offset), offsets.length - 1)] - 1;
+    }
     let lo = 0;
     let hi = starts.length;
     while (lo < hi) {
@@ -66,23 +73,33 @@ export function createSpeechPlan(
 
   let previousIndex = -1;
   let compatible: TimedViseme[] = [];
-  function visemeAt(index: number, elapsed: number) {
+  type Clock = { next: number };
+
+  // A conversa retorna ao repouso ao vencer o último prazo. O Estúdio
+  // mantém a última pose até chegar outra palavra ou o pulso de espera.
+  function visemeAt(index: number, elapsed: number, clock?: Clock) {
+    if (clock) clock.next = 0;
     if (index < 0 || index >= words.length) return 'REST';
     if (!motion) {
       if (previousIndex !== index) {
         previousIndex = index;
         compatible = visemes(index);
       }
-      for (const frame of compatible) {
-        elapsed -= frame.durationMs;
-        if (elapsed < 0) return frame.viseme;
+      let end = 0;
+      for (let i = 0; i < compatible.length; i++) {
+        end += compatible[i].durationMs;
+        if (end > elapsed) {
+          if (clock && i + 1 < compatible.length) clock.next = end;
+          return compatible[i].viseme;
+        }
       }
-      return 'REST';
+      return clock ? compatible[compatible.length - 1].viseme : 'REST';
     }
-    // O Rust grava os instantes de fim. Um zero marca o restante não usado
-    // da palavra. Não precisamos criar objetos nem rever fonemas vencidos.
-    let lo = starts[index];
-    const end = lo + words[index].length;
+    // O Rust grava os prazos por palavra. Zero indica o espaço não usado.
+    // Um atraso longo custa uma busca binária, sem expandir os fonemas.
+    const start = starts[index];
+    const end = start + words[index].length;
+    let lo = start;
     let hi = end;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
@@ -90,7 +107,11 @@ export function createSpeechPlan(
       if (value && (value >>> 8) <= elapsed) lo = mid + 1;
       else hi = mid;
     }
-    return lo < end ? PHONEMES[motion[lo] & 255].viseme : 'REST';
+    if (lo === end || !motion[lo]) {
+      return clock && lo > start ? PHONEMES[motion[lo - 1] & 255].viseme : 'REST';
+    }
+    if (clock && lo + 1 < end && motion[lo + 1]) clock.next = motion[lo] >>> 8;
+    return PHONEMES[motion[lo] & 255].viseme;
   }
 
   return { words, starts, indexAt, duration, visemes, visemeAt, native: Boolean(batch) };

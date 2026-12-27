@@ -5,7 +5,9 @@ export const REPOSITORY = 'https://github.com/cjoaovictor955/RoboVoice';
 const version = typeof __ROBOVOICE_VERSION__ === 'string' ? __ROBOVOICE_VERSION__ : '';
 export const RELEASE_FILES = REPOSITORY + (version.includes('-')
   ? '/releases/download/v' + version + '/' : '/releases/latest/download/');
-export const WINDOWS_URL = RELEASE_FILES + 'RoboVoice-Windows-x64.zip';
+// Os instaladores têm um ciclo de publicação independente da versão web.
+export const NATIVE_VERSION = '5.1.0-experimental.3';
+export const WINDOWS_URL = REPOSITORY + '/releases/download/v' + NATIVE_VERSION + '/RoboVoice-Windows-x64.zip';
 
 export function getSiteShareUrl(location: Pick<Location, 'protocol' | 'hostname' | 'origin'>): string {
   if (

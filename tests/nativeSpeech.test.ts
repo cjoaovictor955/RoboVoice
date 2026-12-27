@@ -84,3 +84,33 @@ test('importação valida o lote e lê só o prefixo necessário para 32 mil car
   }
   assert.equal(reads, 2);
 });
+
+test('fala em lote resolve ênfase, código, listas e pausas antes de devolver o texto', () => {
+  for (const text of ['## Título\n**Olá**   mundo. _Texto_ e __forte__, depois ' + String.fromCharCode(96) + 'código' + String.fromCharCode(96),
+    '*a*, _b_, **c**, __d__', 'O __texto__ em **[link](https://exemplo.org)**\n- voce', '***x***\n___f___', '_ a _ * * X',
+    'Ação *azul escuro* e *amarela*, *x*. '.repeat(100), '***fim', '## Ultrapasse **'.repeat(100)]) {
+    const parsed = core.scanText(text, 0, 'links');
+    assert.equal(parsed?.count, 1);
+    assert.equal(parsed?.text, prepareTextForSpeech(text, null));
+  }
+});
+
+test('a fala nativa trata o Markdown uma vez antes da etapa de emoji do navegador', () => {
+  const text = '**__CEP__** 🎤 ***visita*** *ótima* e 👨‍👩‍👧‍👦 1️⃣!';
+  const batch = core.scanText(text, 0, 'inline');
+  assert.equal(batch?.count, 2);
+  assert.equal(batch?.text, '__CEP__ 🎤 visita ótima e 👨‍👩‍👧‍👦 1️⃣!');
+  assert.equal(prepareTextForSpeech(text, core), prepareTextForSpeech(text, null));
+});
+
+test('símbolos, indicadores regionais, modificadores e ZWJ são tratados em lote', () => {
+  const plain = 'Robô 🏫 👩🏽‍💻 🇧🇷 __CEP__ 🙋🏻! ©️ 🚀. ';
+  const batch = core.scanText(plain, 0, 'inline');
+  assert.equal(batch?.count, 1);
+  assert.equal(batch?.text, prepareTextForSpeech(plain, null));
+  const corpus = Array.from({ length: 0x600 }, (_, index) => String.fromCodePoint(0x1f100 + index));
+  for (const c of [...corpus, '©', '®', '*️⃣', '🎤', '\udfff', '\ud888', '👩🏽‍🦱', '👦‍', '©‍©️']) {
+    const source = 'Antes **' + c + '** depois';
+    assert.equal(prepareTextForSpeech(source, core), prepareTextForSpeech(source, null));
+  }
+});

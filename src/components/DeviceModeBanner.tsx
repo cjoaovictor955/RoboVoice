@@ -2,7 +2,7 @@ import { memo, useContext, useEffect, useState } from 'react';
 import { Economy, type PowerChoice } from '../utils/economy';
 import { Download, Expand, MessageCircle, MonitorSmartphone, ShieldCheck, Smartphone } from 'lucide-react';
 import { getRoboVoiceRuntimeMode, isDesktopApp } from '../utils/runtimeMode';
-import { WINDOWS_URL } from '../utils/siteLinks';
+import { NATIVE_VERSION, WINDOWS_URL } from '../utils/siteLinks';
 import { isLoopbackHostname } from '../utils/voiceRuntime';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -113,20 +113,20 @@ export const DeviceModeBanner = memo(function DeviceModeBanner({
           <option value="off">Normal</option>
         </select>
         <button type="button" className="rv-robot-primary" onClick={onStartPresentation}>
-          <Expand size={18} aria-hidden="true" />Apresentar
+          {!economical && <Expand size={18} aria-hidden="true" />}Apresentar
         </button>
-        <a href={`./robovoice-android.apk?v=${__ROBOVOICE_VERSION__}`} download={`RoboVoice-${__ROBOVOICE_VERSION__}.apk`} title="Android 6 ou superior">
-          <Download size={17} aria-hidden="true" />Baixar APK Android
+        <a href={`./robovoice-android.apk?v=${NATIVE_VERSION}`} download={`RoboVoice-${NATIVE_VERSION}.apk`} title={`Android 6 ou superior · ${NATIVE_VERSION}`}>
+          {!economical && <Download size={17} aria-hidden="true" />}Baixar APK Android
         </a>
         {isDesktopApp() ? (
           <a href="/tester/" target="_blank" rel="noopener"><MonitorSmartphone size={17} aria-hidden="true" />Modo teste</a>
         ) : (
-          <a href={WINDOWS_URL} title="Windows x64 · extraia o ZIP para abrir o app">
-            <Download size={17} aria-hidden="true" />Baixar para PC
+          <a href={WINDOWS_URL} title={`Windows x64 · ${NATIVE_VERSION} · extraia o ZIP para abrir o app`}>
+            {!economical && <Download size={17} aria-hidden="true" />}Baixar para PC
           </a>
         )}
         <button type="button" onClick={onOpenConversation}>
-          <MessageCircle size={17} aria-hidden="true" />Conversar
+          {!economical && <MessageCircle size={17} aria-hidden="true" />}Conversar
         </button>
         {showInstall && installPrompt && <button type="button" onClick={() => void install()} disabled={installing}>
           <Smartphone size={17} aria-hidden="true" />{installing ? 'Instalando…' : 'Instalar site'}

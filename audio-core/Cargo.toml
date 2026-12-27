@@ -8,6 +8,10 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[[test]]
+name = "host"
+path = "src/host_tests.rs"
+
 [dependencies]
 libm = "=0.2.16"
 

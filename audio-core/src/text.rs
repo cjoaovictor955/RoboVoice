@@ -6,6 +6,15 @@ pub(super) fn space(c: u16) -> bool {
 }
 
 fn prefix_end(text: &[u16], limit: usize) -> (usize, usize) {
+    // Contadores do editor pedem o texto inteiro. Um par substituto válido
+    // conta uma vez, inclusive se houver substitutos isolados ao seu lado.
+    // Não há dependência entre o índice seguinte e o par anterior.
+    if limit >= text.len() {
+        let pairs = text.windows(2).filter(|pair| {
+            (pair[0] & 0xfc00 == 0xd800) & (pair[1] & 0xfc00 == 0xdc00)
+        }).count();
+        return (text.len(), text.len() - pairs);
+    }
     let mut end = 0;
     let mut count = 0;
     while end < text.len() && count < limit {
@@ -234,6 +243,152 @@ fn lists(text: &mut [u16]) -> usize {
     written
 }
 
+// A ordem das duas passagens acompanha a leitura da conversa. Primeiro
+// negrito e código em linha, depois itálico separado por espaços. Um corpo
+// termina no próximo delimitador da mesma espécie ou na quebra LF. Assim
+// uma marcação incompleta não reinicia uma busca pelo restante da resposta.
+fn inline<const ITALIC: bool>(text: &mut [u16]) -> usize {
+    let mut read = 0;
+    let mut written = 0;
+    let mut boundary = true;
+    while read < text.len() {
+        let c = text[read];
+        let width = match (ITALIC, c) {
+            (false, 42 | 95) if text.get(read + 1) == Some(&c) => 2,
+            (false, 96) => 1,
+            (true, 42 | 95) if boundary => 1,
+            _ => 0,
+        };
+        if width != 0 {
+            let start = read + width;
+            let mut end = start;
+            while end < text.len() && text[end] != c && text[end] != 10 {
+                end += 1;
+            }
+            let next = end + width;
+            if end > start
+                && text.get(end) == Some(&c)
+                && (width == 1 || text.get(end + 1) == Some(&c))
+                && (!ITALIC || text.get(next).is_none_or(|&n| space(n) || punctuation(n)))
+            {
+                text.copy_within(start..end, written);
+                written += end - start;
+                read = next;
+                // A marca final na entrada era um delimitador mesmo se o
+                // conteúdo que acabamos de copiar terminava em espaço.
+                boundary = false;
+                continue;
+            }
+        }
+        boundary = ITALIC && space(c);
+        text[written] = c;
+        written += 1;
+        read += 1;
+    }
+    written
+}
+
+// Blocos contíguos de pictogramas comuns. Qualquer região fora deste
+// subconjunto, inclusive uma unidade UTF-16 isolada ou uma tecla composta,
+// deixa a decisão para as propriedades Unicode do navegador.
+fn symbol(text: &[u16], pos: usize) -> Option<u32> {
+    let high = u32::from(*text.get(pos)?);
+    if !(0xd800..=0xdbff).contains(&high) {
+        return Some(high);
+    }
+    let low = u32::from(*text.get(pos + 1)?);
+    (0xdc00..=0xdfff).contains(&low).then(|| 0x10000 + ((high - 0xd800) << 10) + low - 0xdc00)
+}
+
+fn pictogram(c: u32) -> bool {
+    matches!(c, 169 | 174 | 0x2648..=0x2653 | 0x1f300..=0x1f321 |
+        0x1f324..=0x1f393 | 0x1f39e..=0x1f3f0 | 0x1f400..=0x1f4fd |
+        0x1f4ff..=0x1f53d | 0x1f550..=0x1f567 | 0x1f5fa..=0x1f64f |
+        0x1f680..=0x1f6c5)
+}
+
+fn common_symbols(text: &[u16]) -> bool {
+    let mut i = 0;
+    while i < text.len() {
+        if text[i] > 0x203b && text[i] != 0xfe0f {
+            let Some(c) = symbol(text, i) else { return false };
+            if !pictogram(c) && !(0x1f1e6..=0x1f1ff).contains(&c)
+                && !(0x1f3fb..=0x1f3ff).contains(&c)
+            {
+                return false;
+            }
+            i += usize::from(c > 0xffff);
+        }
+        i += 1;
+    }
+    true
+}
+
+// Só modifica a entrada depois de confirmar que todos os símbolos são
+// conhecidos. Os modificadores ligados a um desenho são consumidos com ele.
+// Uma sequência unida por ZWJ deixa exatamente um espaço na saída.
+fn remove_symbols(text: &mut [u16]) -> usize {
+    let mut read = 0;
+    let mut written = 0;
+    while read < text.len() {
+        let c = symbol(text, read).unwrap_or(0);
+        if pictogram(c) {
+            let mut icon = c;
+            loop {
+                read += 1 + usize::from(icon > 0xffff);
+                read += match symbol(text, read) {
+                    Some(0xfe0f) => 1,
+                    Some(0x1f3fb..=0x1f3ff) => 2,
+                    _ => 0,
+                };
+                if text.get(read) != Some(&0x200d) {
+                    break;
+                }
+                icon = symbol(text, read + 1).unwrap_or(0);
+                if !pictogram(icon) {
+                    break;
+                }
+                read += 1;
+            }
+            text[written] = 32;
+        } else if (0x1f1e6..=0x1f1ff).contains(&c) {
+            read += 2;
+            text[written] = 32;
+        } else {
+            text[written] = text[read];
+            read += 1;
+        }
+        written += 1;
+    }
+    written
+}
+
+fn format_speech(text: &mut [u16]) -> (usize, usize) {
+    let mut end = lists(text);
+    let mut marks = false;
+    let mut unicode = false;
+    // As tabelas de pictogramas acompanham a versão do navegador. Mesmo
+    // nesses roteiros, o Rust já entrega a ênfase e o código resolvidos.
+    for &c in &text[..end] {
+        match c {
+            42 | 95 | 96 => marks = true,
+            169 | 174 | 0x203c.. => unicode = true,
+            _ => {}
+        }
+    }
+    if marks {
+        end = inline::<false>(&mut text[..end]);
+        end = inline::<true>(&mut text[..end]);
+    }
+    if unicode {
+        if !common_symbols(&text[..end]) {
+            return (end, 2);
+        }
+        end = remove_symbols(&mut text[..end]);
+    }
+    (pauses(&mut text[..end]), 1)
+}
+
 /// # Safety
 /// O chamador reserva um bloco exclusivo alinhado a 4. Os dois u32 iniciais
 /// recebem o fim e a contagem. Seguem len unidades UTF-16 inicializadas e,
@@ -265,18 +420,10 @@ pub unsafe extern "C" fn text_scan(
         };
         let output = unsafe { slice::from_raw_parts_mut(extra.cast::<u16>(), len * 2) };
         let count = speak_urls(&text[..size], output);
-        let formatted = lists(&mut output[..count]);
-        let plain = &mut output[..formatted];
-        // Sem ênfase, código em linha ou pictogramas, termine aqui. Fora
-        // do Latin-1, o motor Unicode do navegador decide o que é um emoji.
-        if plain
-            .iter()
-            .any(|c| matches!(*c, 42 | 95 | 96 | 169 | 174 | 256..))
-        {
-            (formatted, 0)
-        } else {
-            (pauses(plain), 1)
-        }
+        format_speech(&mut output[..count])
+    } else if operation == 3 {
+        // Sem URLs a saída nunca cresce e pode reutilizar a própria entrada.
+        format_speech(text)
     } else if operation == 2 {
         (pauses(text), 0)
     } else if operation == 0 {
@@ -294,6 +441,45 @@ pub unsafe extern "C" fn text_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preserved_symbols_and_unmatched_surrogates() {
+        for (text, speech) in [
+            ("antes 👩🏽‍💻 e depois", "antes e depois"),
+            ("🇧🇷 **CEP** 🎤!", "CEP!"),
+            ("⚡️ e 📞", ""),
+        ] {
+            let mut units: Vec<_> = text.encode_utf16().collect();
+            let (size, stage) = format_speech(&mut units);
+            if speech.is_empty() {
+                assert_eq!(stage, 2);
+                assert_eq!(String::from_utf16(&units[..size]).unwrap(), text);
+            } else {
+                assert_eq!(stage, 1);
+                assert_eq!(String::from_utf16(&units[..size]).unwrap(), speech);
+            }
+        }
+        assert!(!common_symbols(&[0xd800]));
+        assert!(!common_symbols(&[0xdc00]));
+    }
+
+    #[test]
+    fn handles_nested_and_incomplete_marks() {
+        for (line, plain) in [
+            ("**a** _b_ _c_!", "a b c!"),
+            ("`x` __v__ a_b", "x v a_b"),
+            ("**a**b *c*d", "ab *c*d"),
+            ("***x***", "x"),
+            ("_*a*_", "*a*"),
+            ("**a\nb**", "**a b**"),
+            ("__a__ * b * _ sem fim", "a b _ sem fim"),
+        ] {
+            let mut input: Vec<_> = line.encode_utf16().collect();
+            let (end, complete) = format_speech(&mut input);
+            assert_eq!(complete, 1);
+            assert_eq!(String::from_utf16(&input[..end]).unwrap(), plain);
+        }
+    }
 
     #[test]
     fn markers_and_urls_preserve_the_speech_boundary() {
@@ -335,6 +521,13 @@ mod tests {
         assert_eq!(prefix_end(&s, 0), (0, 0));
         assert_eq!(prefix_end(&s, 2), (3, 2));
         assert_eq!(prefix_end(&s, 5), (5, 4));
+        for &a in &[0, 0xd7ff, 0xd800, 0xdbff, 0xdc00, 0xdfff, 0xe000] {
+            for &b in &[0, 0xd800, 0xdbff, 0xdc00, 0xdfff] {
+                let units = [a, b, 0xdc00, a, 0xd800, b];
+                let expected = core::char::decode_utf16(units).count();
+                assert_eq!(prefix_end(&units, usize::MAX), (units.len(), expected));
+            }
+        }
     }
 
     #[test]

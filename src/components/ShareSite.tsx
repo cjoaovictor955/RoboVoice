@@ -1,6 +1,5 @@
-import { useId, useRef, useState } from 'react';
+import { useLayoutEffect, useId, useRef, useState } from 'react';
 import { Copy, QrCode, Share2, X } from 'lucide-react';
-import qrcode from 'qrcode-generator';
 import { getSiteShareUrl } from '../utils/siteLinks';
 
 const actionClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/12 px-3 text-sm font-semibold text-slate-100 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300';
@@ -14,16 +13,25 @@ export function ShareSite() {
   const [site, setSite] = useState({ url: '', image: '' });
   const [feedback, setFeedback] = useState('');
 
-  function open() {
-    if (!site.image) {
-      const url = getSiteShareUrl(window.location);
+  useLayoutEffect(() => {
+    if (site.url && !dialogRef.current?.open) dialogRef.current?.showModal();
+  }, [site.url]);
+
+  async function open() {
+    const url = getSiteShareUrl(window.location);
+    setFeedback('');
+    if (site.url === url) dialogRef.current?.showModal();
+    if (site.image && site.url === url) return;
+    setSite({ url, image: '' });
+    try {
+      const { default: qrcode } = await import('qrcode-generator');
       const code = qrcode(0, 'M');
       code.addData(url);
       code.make();
       setSite({ url, image: code.createDataURL(6, 24) });
+    } catch {
+      setFeedback('Não foi possível gerar o QR Code. Use o link abaixo.');
     }
-    setFeedback('');
-    dialogRef.current?.showModal();
   }
 
   async function copyLink() {
@@ -72,7 +80,7 @@ export function ShareSite() {
         }}
         className="m-auto max-h-[calc(100dvh-1.5rem)] w-[min(26rem,calc(100%-1.5rem))] rounded-3xl border border-slate-600/70 bg-[#0e1523] p-0 text-slate-100 shadow-2xl backdrop:bg-[#020612]/80"
       >
-        <div className="space-y-4 p-4 sm:p-6">
+        {site.url && <div className="space-y-4 p-4 sm:p-6">
           <header className="flex items-start justify-between gap-3">
             <div>
               <h2 id={titleId} className="text-lg font-semibold">Compartilhar site</h2>
@@ -108,7 +116,7 @@ export function ShareSite() {
             )}
           </div>
           <p role="status" className="empty:hidden text-sm text-cyan-100">{feedback}</p>
-        </div>
+        </div>}
       </dialog>
     </>
   );

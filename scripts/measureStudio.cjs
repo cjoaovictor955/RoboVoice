@@ -2,7 +2,10 @@
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 const assert = require('node:assert/strict');
 const rate = Number(process.argv[2] || 12);
-async function sample(browser) {
+// --compare <pasta antiga> <pasta nova> alterna os dois builds estáticos.
+// O modo padrão continua testando toda a navegação no servidor local.
+const compare = process.argv[3] === '--compare';
+async function sample(browser, url, version) {
   const page = await browser.newPage({
     viewport: { width: 800, height: 480 },
     hasTouch: true,
@@ -17,7 +20,24 @@ async function sample(browser) {
   await c.send('Network.setCacheDisabled', { cacheDisabled: true });
   const metrics = async () =>
     Object.fromEntries((await c.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]));
-  const result = { rate };
+  if (compare) await page.addInitScript(() => {
+    // A montagem e os dois callbacks de quadro não dependem da consulta do Playwright.
+    const pending = new Map([['rosto', '.rv-tablet'], ['conversa', '.rv-message-input'], ['editor', '#speech-input']]);
+    window.readyAt = {};
+    const observer = new MutationObserver(() => {
+      for (const [key, selector] of pending) {
+        if (!document.querySelector(selector)) continue;
+        pending.delete(key);
+        window.readyAt[key + 'DOM'] = Math.round(performance.now());
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          window.readyAt[key] = Math.round(performance.now());
+        }));
+      }
+      if (!pending.size) observer.disconnect();
+    });
+    observer.observe(document, { subtree: true, childList: true });
+  });
+  const result = { rate, version };
   const btn = (name) => page.getByRole('button', { name, exact: true }).first();
   const frame = () =>
     page.evaluate(
@@ -32,10 +52,10 @@ async function sample(browser) {
     ['Conversa', '[aria-label="Mensagem de texto para a assistente"]'],
     ['Personalizar aparência do rosto', '[role=dialog]'],
   ];
-  for (const [name, target] of screens) {
+  for (const [name, target] of compare ? screens.slice(0, 2) : screens) {
     const start = await metrics();
     let t = 0;
-    if (name === 'Início') await page.goto('http://127.0.0.1:48763/');
+    if (name === 'Início') await page.goto(url);
     else
       t = await btn(name).evaluate((el) => {
         const t = performance.now();
@@ -45,6 +65,16 @@ async function sample(browser) {
     await page.locator(target).first().waitFor({ timeout: 12000 });
     const render = Math.round((await frame()) - t);
     await page.waitForTimeout(500);
+    if (compare && name === 'Início') {
+      await page.locator('.rv-message-input').waitFor({ timeout: 12000 });
+      await page.waitForFunction(() => window.readyAt.conversa, null, { timeout: 12000 });
+      await page.waitForTimeout(250);
+    }
+    if (compare && name === 'Estúdio') {
+      const ready = await page.evaluate(() => window.readyAt);
+      for (const key of ['rosto', 'conversa', 'editor']) assert.ok(ready[key] > 0, key);
+      result.ready = { ...ready, troca: Math.round(ready.editor - t) };
+    }
     const end = await metrics();
     const dom = await page.evaluate(() => ({
       nodes: document.querySelectorAll('*').length,
@@ -59,7 +89,7 @@ async function sample(browser) {
     ];
     if (name === 'Estúdio') {
       const m = await metrics();
-      result.typing = await page.locator(target).evaluate(async (input) => {
+      const inputTiming = await page.locator(target).evaluate(async (input) => {
         input.focus();
         const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
         const samples = [];
@@ -73,8 +103,11 @@ async function sample(browser) {
           t = now;
         }
         if (!input.value.endsWith('40')) throw Error('Texto perdido');
-        return Math.round(samples.sort((a, b) => a - b)[37]);
+        const fps = 1000 * samples.length / samples.reduce((total, ms) => total + ms, 0);
+        return { p95: Math.round(samples.sort((a, b) => a - b)[37]), fps: +fps.toFixed(1) };
       });
+      result.typing = inputTiming.p95;
+      result.typingFps = inputTiming.fps;
       result.typingTask = Math.round(((await metrics()).TaskDuration - m.TaskDuration) * 1000);
     }
     if (name === 'Perfis') {
@@ -97,9 +130,24 @@ async function sample(browser) {
     channel: 'chrome',
     args: ['--js-flags=--max-old-space-size=40 --max-semi-space-size=2', '--enable-precise-memory-info'],
   });
+  let server;
   try {
-    for (let i = 0; i < 3; i++) await sample(browser);
+    if (!compare) {
+      for (let i = 0; i < 3; i++) await sample(browser, 'http://127.0.0.1:48763/');
+      return;
+    }
+    const express = require('express');
+    const app = express();
+    app.use('/antes', express.static(process.argv[4]));
+    app.use('/depois', express.static(process.argv[5] || 'dist/client'));
+    server = app.listen(0, '127.0.0.1');
+    await require('node:events').once(server, 'listening');
+    const base = 'http://127.0.0.1:' + server.address().port;
+    for (const name of ['antes', 'depois', 'depois', 'antes', 'antes', 'depois', 'depois', 'antes']) {
+      await sample(browser, base + '/' + name + '/', name);
+    }
   } finally {
+    server?.close();
     await browser.close();
   }
 })().catch((e) => {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { AudioCore } from '../src/utils/audioCore';
 import { readFileSync } from 'node:fs';
 import { wordToVisemes } from '../src/utils/phonemeEngine';
+import { estimateSpeechDurationMs } from '../src/utils/browserSpeech';
 import { createSpeechPlan } from '../src/utils/speechPlan';
 
 const core = new AudioCore(new WebAssembly.Module(readFileSync('audio-core/audio-core.wasm')));
@@ -69,4 +70,43 @@ test('encontra o movimento na linha do tempo mesmo com retrocessos e saltos long
       }
     }
   }
+});
+
+test('o Estúdio consulta o próximo instante e conserva a última pose após um atraso', () => {
+  for (const engine of [core, null]) {
+    const plan = createSpeechPlan('chave K SS hH H ORA? ' + 'ao'.repeat(8000), 1.05, 'studio', engine);
+    const clock = { next: 0 };
+    for (let i = 0; i < plan.words.length; i++) {
+      const items = wordToVisemes(plan.words[i], plan.duration(i), null);
+      for (const t of [0, 29, 30, 31, 99999, 89, 120, 4000000, 0]) {
+        let end = 0;
+        const position = items.findIndex(item => (end += item.durationMs) > t);
+        const expected = position < 0 ? items[items.length - 1] : items[position];
+        assert.equal(plan.visemeAt(i, t, clock), expected.viseme);
+        assert.equal(clock.next, position < 0 || position + 1 === items.length ? 0 : end);
+      }
+    }
+  }
+});
+
+test('prazos e índices Rust preservam os limites de palavra mesmo após a memória crescer', () => {
+  const latin = Array.from({ length: 256 }, (_, i) => String.fromCharCode(i) + ' ').join('');
+  for (const text of ['  olá-tudo 2+3! '.repeat(52), latin, 'um\ufeffdois\ntrês ', '  עברית 🏠 ação \udfff']) {
+    for (const rate of [0.3, 1, 1.27, 2]) {
+      const schedule = core.speechClock(text, rate);
+      assert.ok(schedule?.offsets);
+      if (text.includes('🏠')) assert.equal(schedule.timeout, null);
+      else assert.equal(schedule.timeout, Math.min(120000, Math.max(12000, estimateSpeechDurationMs(text, rate) * 2 + 5000)));
+      const actual = createSpeechPlan(text, rate, 'studio', core, schedule.offsets);
+      const expected = createSpeechPlan(text, rate, 'studio', null);
+      core.rms(new Uint8Array(500_000));
+      for (let pos = -1; pos < text.length + 2; pos += 0.5) {
+        assert.equal(actual.indexAt(pos), expected.indexAt(pos));
+      }
+    }
+  }
+  const capped = core.speechClock('a '.repeat(9000), 2);
+  assert.equal(capped?.timeout, 120000);
+  assert.equal(capped.offsets, undefined);
+  assert.equal(core.speechClock('x'.repeat(17000), 1)?.timeout, null);
 });

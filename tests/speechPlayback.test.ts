@@ -132,3 +132,31 @@ test('cancelar um blob encerra uma vez e impede a continuação da fala', async 
   assert.equal(onSpeechEnd.mock.callCount(), 1);
   assert.equal(player.isPlaying(), false);
 });
+
+test('no Estúdio, um quadro atrasado salta fonemas vencidos sem acumular temporizadores', async t => {
+  const { options, parts, speechSynthesis, controller } = browser(t);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const poses: string[] = [];
+  const done = playSystemVoice({
+    ...options, mode: 'studio', text: 'aob h',
+    onSpeechFrame: (_, pose) => poses.push(pose),
+  });
+  const [part] = parts;
+  speechSynthesis.speaking = true;
+  part.onstart();
+  part.onboundary({ name: 'word', charIndex: 0 });
+  assert.deepEqual(poses, ['AA']);
+  // O segundo movimento já terminou quando o relógio atende o primeiro prazo.
+  now = 180;
+  t.mock.timers.tick(86);
+  assert.deepEqual(poses, ['AA', 'MBP']);
+  part.onboundary({ name: 'word', charIndex: 4 });
+  part.onboundary({ name: 'word', charIndex: 0 });
+  now += 86;
+  t.mock.timers.tick(86);
+  controller.abort();
+  t.mock.timers.tick(500);
+  await done;
+  assert.deepEqual(poses, ['AA', 'MBP', 'REST', 'AA', 'OO']);
+});

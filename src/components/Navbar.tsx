@@ -1,4 +1,5 @@
-import { memo } from 'react';
+import { memo, useContext } from 'react';
+import { Economy } from '../utils/economy';
 import type { MouseEvent } from 'react';
 import { ChevronDown, Download, LoaderCircle, Volume2, VolumeX } from 'lucide-react';
 import type { AppTab, AvatarProfile } from '../types';
@@ -38,6 +39,7 @@ export const Navbar = memo(function Navbar({
   projectDownloadHref,
   liveUpdates,
 }: NavbarProps) {
+  const compact = useContext(Economy);
   const soundToggleLabel = soundEffectsEnabled
     ? 'Desativar efeitos sonoros'
     : 'Ativar efeitos sonoros';
@@ -71,7 +73,7 @@ export const Navbar = memo(function Navbar({
                 className="rv-nav-item"
                 data-workspace={tab}
               >
-                <Icon className="rv-nav-icon" size={17} strokeWidth={1.8} aria-hidden="true" />
+                {!compact && <Icon className="rv-nav-icon" size={17} strokeWidth={1.8} aria-hidden="true" />}
                 <span>{label}</span>
                 {tab === 'history' && historyCount > 0 && (
                   <span className="rv-nav-count" aria-hidden="true">{historyCount > 99 ? '99+' : historyCount}</span>

@@ -1,6 +1,9 @@
 interface AudioCoreExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   scratch_base(): number;
+  studio_words(base: number, len: number): number;
+  studio_delta(left: number, first: number, last: number, right: number, length: number): number;
+  studio_recording(base: number, len: number, pitch: number, rate: number): number;
   transcript_page(base: number, length: number, index: number, rate: number, last: number): number;
   text_scan(base: number, units: number, limit: number, operation: number): number;
   synth_block(out: number, capacity: number, frames: number, count: number, index: number, period: number, hz: number): number;
@@ -13,6 +16,7 @@ interface AudioCoreExports extends WebAssembly.Exports {
   pcm_squared_sum(input: number, samples: number): number;
   pcm_gain_tail_squared_sum(input: number, samples: number, gain: number, tailSamples: number): number;
   wav_join(input: number, overlap: number, head: number, channels: number, previous: number): number;
+  speech_clock(input: number, length: number, rate: number, partial: number): number;
   speech_plan(input: number, spans: number, motion: number, length: number, rate: number, conversation: number): number;
   mic_energy(samples: number, length: number): number;
   voice_frame(samples: number, length: number, bins: number): number;
@@ -25,6 +29,9 @@ const SILENCE_PROBE_BYTES = 8 * 1024;
 const PAGE_BYTES = 65_536;
 
 export function decodeAudioCore(base64: string): Uint8Array<ArrayBuffer> {
+  // Chrome recente decodifica no motor, sem criar uma string binária adicional.
+  const typed = Uint8Array as typeof Uint8Array & { fromBase64?: (data: string) => Uint8Array<ArrayBuffer> };
+  if (typed.fromBase64) return typed.fromBase64(base64);
   const decoded = atob(base64);
   const bytes = new Uint8Array(decoded.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
@@ -106,6 +113,43 @@ export class AudioCore {
     }
   }
 
+  // Os dados emprestados ao Rust só existem durante a chamada síncrona.
+  // As palavras e os parâmetros que voltam ao React não retêm a arena.
+  private studioInput(text: string, extraBytes: number) {
+    const memory = this.optionalMemory(Math.max(40, Math.ceil(text.length / 2) * 4 + extraBytes));
+    if (!memory) return null;
+    const input = new Uint16Array(memory, this.base, text.length);
+    for (let i = 0; i < text.length; i++) input[i] = text.charCodeAt(i);
+    return memory;
+  }
+
+  // charCodeAt devolve NaN nas bordas. A ABI inteira converte esse valor em zero.
+  studioDelta(text: string, start: number, length: number) {
+    return this.engine.studio_delta?.(text.charCodeAt(start - 1), text.charCodeAt(start),
+      text.charCodeAt(start + length - 1), text.charCodeAt(start + length), length);
+  }
+
+  studioWords(text: string) {
+    if (!text.length || text.length > 65535 || !this.engine.studio_words) return null;
+    const capacity = Math.ceil(text.length / 2);
+    const memory = this.studioInput(text, capacity * 4);
+    if (!memory) return null;
+    const count = this.engine.studio_words(this.base, text.length);
+    if (count < 0 || count > capacity) return null;
+    const spans = new Uint32Array(memory, this.base + capacity * 4, count);
+    const words = new Array<string>(count);
+    for (let i = 0; i < count; i++) words[i] = text.slice(spans[i] & 65535, spans[i] >>> 16);
+    return words;
+  }
+
+  recording(text: string, pitch: number, rate: number) {
+    if (text.length > 131072 || !this.engine.studio_recording) return null;
+    const memory = this.studioInput(text, 0);
+    if (!memory || !this.engine.studio_recording(this.base, text.length, pitch, rate)) return null;
+    const [frames, syllables, duration, period, baseHz] = new Float64Array(memory, this.base, 5);
+    return { frames, syllables, duration, period, baseHz };
+  }
+
   transcriptPage(text: string, index: number, rate: number, last: boolean) {
     if (!text.length || text.length > 8192 || typeof this.engine.transcript_page !== 'function') return null;
     const memory = this.optionalMemory(8 + text.length * 2 + BLOCK_BYTES);
@@ -120,14 +164,14 @@ export class AudioCore {
     return { consumed, next, blob };
   }
 
-  scanText(text: string, limit: number, mode: 'prefix' | 'links' | 'pauses' = 'prefix') {
+  scanText(text: string, limit: number, mode: 'prefix' | 'links' | 'pauses' | 'inline' = 'prefix') {
     const size = text.length, scan = this.engine.text_scan;
     if (!size || size > 131_072 || typeof scan !== 'function') return null;
     const memory = this.optionalMemory(8 + Math.ceil(size / 2) * 4 + (mode === 'links' ? size * 4 : 0));
     if (!memory) return null;
     const data = new Uint16Array(memory, this.base + 8, size);
     for (let i = 0; i < size; i++) data[i] = text.charCodeAt(i);
-    if (scan(this.base, size, limit, mode === 'links' ? 1 : mode === 'pauses' ? 2 : 0) !== 1) return null;
+    if (scan(this.base, size, limit, mode === 'links' ? 1 : mode === 'pauses' ? 2 : mode === 'inline' ? 3 : 0) !== 1) return null;
     const [end, count] = new Uint32Array(memory, this.base, 2);
     if (mode === 'prefix') return { text: text.slice(0, end), count };
     if (end > size * (mode === 'links' ? 2 : 1)) return null;
@@ -185,21 +229,36 @@ export class AudioCore {
     return this.engine.voice_frame(this.base, samples.length, bins.length) >>> 0;
   }
 
+  speechClock(text: string, rate: number) {
+    if (!text.length || !Number.isFinite(rate) || typeof this.engine.speech_clock !== 'function') return null;
+    // Acima do limite do plano, um prefixo costuma bastar para confirmar o
+    // teto do prazo. Não retenha índices extras de roteiros muito grandes.
+    const partial = text.length > 16_384;
+    const length = partial ? 2048 : text.length;
+    const memory = this.optionalMemory(length * 2);
+    if (!memory) return null;
+    const input = new Uint16Array(memory, this.base, length);
+    for (let i = 0; i < length; i++) input[i] = text.charCodeAt(i);
+    const timeout = this.engine.speech_clock(this.base, length, rate, +partial);
+    return { timeout: timeout || null, offsets: partial ? undefined : input.slice() };
+  }
+
   speechPlan(text: string, rate: number, conversation: boolean) {
     const length = text.length;
     if (!length || length > 16_384 || !Number.isFinite(rate) || rate <= 0) return null;
     const spanBytes = Math.ceil(length / 2) * 4;
-    const spans = this.base + spanBytes;
-    const motion = spans + spanBytes;
+    if (typeof this.engine.speech_plan !== 'function') return null;
+    const motion = this.base + spanBytes;
+    const spans = motion + length * 4;
     const memory = this.scratch(spanBytes * 2 + length * 4);
     const input = new Uint16Array(memory, this.base, length);
     for (let i = 0; i < length; i++) input[i] = text.charCodeAt(i);
     const count = this.engine.speech_plan(this.base, spans, motion, length, rate, Number(conversation));
-    // A análise do microfone reutiliza o scratch antes de a próxima palavra ser falada.
-    return {
-      spans: new Uint32Array(memory, spans, count).slice(),
-      motion: new Uint32Array(memory, motion, length).slice(),
-    };
+    if (count < 0 || count > spanBytes / 4) return null;
+    // Uma cópia preserva o plano quando o microfone reutiliza a memória.
+    // A tabela variável vem por último, sem espaço reservado para palavras extras.
+    const plan = new Uint32Array(memory, motion, length + count).slice();
+    return { motion: plan.subarray(0, length), spans: plan.subarray(length) };
   }
 
   phonemeTiming(word: string, totalMs: number): { codes: Uint8Array; durations: Uint32Array } {

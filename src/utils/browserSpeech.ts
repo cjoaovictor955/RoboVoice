@@ -48,18 +48,22 @@ export function selectReplayVoice<T extends BrowserVoiceLike>(portugueseVoices: 
 }
 
 export function prepareTextForSpeech(text: string, core = getBrowserAudioCore()): string {
+  // Respostas simples (inclusive as já preparadas) não precisam passar pelas
+  // transformações de Markdown, emojis, pausas ou pela memória do WASM.
+  if (!/[^ -~\u00c0-\u00ff]|[*_`]| [ .,!?;:]|:\/\/|^ *(?:[#>+\-]|\d)/.test(text)) return text.trim();
   const plain = text.replace(/```[\s\S]*?```/gu, '\n\nO trecho de código está na conversa.\n\n');
-  const native = (plain.includes('](') || plain.includes('://') || plain.includes('\n'))
-    ? core?.scanText(plain, 0, 'links') : null;
+  const native = plain.includes('://')
+    ? core?.scanText(plain, 0, 'links')
+    : /[\n*_`]/.test(plain) ? core?.scanText(plain, 0, 'inline') : null;
   if (native?.count === 1) return native.text;
   const labeled = native?.text ?? (plain.includes('](') ? plain.replace(/!?\[([^\]\n]+)\]\(https?:\/\/[^\s)]+\)/giu, '$1') : plain);
   const formatted = native?.text ?? labeled
     .replace(/https?:\/\/[^\s<>()]+/giu, (link) => 'link enviado' + (link.match(/[^.,!?;:]([.,!?;:]+)$/u)?.[1] || ''))
     .replace(/^[ \t]*(?:#{1,6}|>+|[-*+•▪◦]|\d+[.)])[ \t]+/gmu, '\n\n');
-  const spoken = formatted
+  const styled = native?.count === 2 ? formatted : formatted
     .replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__|`([^`\n]+)`/gu, (_match, bold, underscore, inlineCode) => bold ?? underscore ?? inlineCode)
-    .replace(/(^|\s)(?:\*([^*\n]+)\*|_([^_\n]+)_)(?=$|[\s.,!?;:])/gu, (_match, spacing, italic, underscore) => spacing + (italic ?? underscore))
-    .replace(/[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*/gu, ' ');
+    .replace(/(^|\s)(?:\*([^*\n]+)\*|_([^_\n]+)_)(?=$|[\s.,!?;:])/gu, (_match, spacing, italic, underscore) => spacing + (italic ?? underscore));
+  const spoken = styled.replace(/[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*/gu, ' ');
   if (spoken.length >= 512 && core && /\s\s|\s[.,!?;:]|[^\S ]/u.test(spoken)) {
     const compact = core.scanText(spoken, 0, 'pauses');
     if (compact) return compact.text;

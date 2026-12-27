@@ -1,3 +1,4 @@
+import { planRecording } from './studioText';
 import { AudioFilterType } from '../types';
 import { type AudioCore, encodePcm16Js } from './audioCore';
 import { loadBrowserAudioCore } from './browserAudioCore';
@@ -237,18 +238,8 @@ export async function generateRoboticAudioBuffer(
   audioFilter: AudioFilterType = 'natural'
 ): Promise<AudioBuffer> {
   const sampleRate = 44100;
-  // Estimate duration: ~85ms per character adjusted for rate
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  const estimatedSeconds = Math.max(0.6, (words.length * 0.38 + text.length * 0.04) / Math.max(0.5, rate));
-  const totalSamples = Math.floor(sampleRate * estimatedSeconds);
-
-  // Formant oscillator bank (F0 fundamental, F1 vowel formant, F2 clarity)
-  const baseFreq = 120 * pitch;
-
-  // Generate sequence of syllable pulses
-  const numSyllables = Math.max(1, Math.round(text.length / 3));
-  const syllableDuration = estimatedSeconds / numSyllables;
-  const period = syllableDuration * sampleRate;
+  const { frames: totalSamples, syllables: numSyllables, duration: syllableDuration,
+    period, baseHz: baseFreq } = planRecording(text, pitch, rate);
   if (numSyllables >= 24 && pitch >= 0.1 && pitch <= 3 && period > 1100 && period <= SYNTH_BLOCK
       && typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined' && typeof AudioBuffer !== 'undefined') {
     const buffer = await synthesizeInWorker({
@@ -295,48 +286,4 @@ export async function generateRoboticAudioBuffer(
   return ctx.startRendering().then((buf) => applyAudioFilter(buf, audioFilter));
 }
 
-/**
- * Plays a quick robotic UI sound (beep, chirp, switch)
- */
-export function playRobotBeep(type: 'beep' | 'power_on' | 'glitch' | 'click' | 'success') {
-  try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-
-    function tone(wave: OscillatorType, frequency: number, volume: number,
-      duration: number, delay = 0, glide?: [number, number]) {
-      const start = ctx.currentTime + delay;
-      const end = start + duration;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = wave;
-      osc.frequency.setValueAtTime(frequency, start);
-      if (glide) osc.frequency.exponentialRampToValueAtTime(glide[0], start + glide[1]);
-      if (type === 'glitch') {
-        osc.frequency.setValueAtTime(1200, start + 0.04);
-        osc.frequency.setValueAtTime(340, start + 0.08);
-      }
-      gain.gain.setValueAtTime(volume, start);
-      if (type === 'power_on' || type === 'glitch') gain.gain.linearRampToValueAtTime(0.001, end);
-      else gain.gain.exponentialRampToValueAtTime(0.001, end);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(end);
-    }
-    switch (type) {
-      case 'beep': tone('sine', 880, 0.12, 0.12, 0, [1760, 0.1]); break;
-      case 'power_on': tone('triangle', 220, 0.15, 0.3, 0, [880, 0.25]); break;
-      case 'glitch': tone('square', 120, 0.1, 0.14); break;
-      case 'click': tone('sine', 1200, 0.08, 0.03); break;
-      case 'success': [523.25, 659.25, 783.99, 1046.5].forEach((hz, i) => tone('sine', hz, 0.1, 0.2, i * 0.06)); break;
-    }
-    const closeDelayMs = type === 'success' ? 700 : 450;
-    window.setTimeout(() => {
-      ctx.close().catch(() => undefined);
-    }, closeDelayMs);
-  } catch (e) {
-    // AudioContext autoplay policy or not supported
-  }
-}
+export { playRobotBeep } from './robotBeep';

@@ -4,6 +4,7 @@ import { getBrowserAudioCore } from './browserAudioCore';
 import { estimateSpeechDurationMs, segmentSpeechText, type SpeechSegment } from './browserSpeech';
 import { VISEME_TARGETS } from './phonemeEngine';
 import { createSpeechPlan } from './speechPlan';
+import { studioWords } from './studioText';
 
 export interface SpeechEvents {
   onSpeechStart?: (text: string, words: string[]) => void;
@@ -32,7 +33,7 @@ export function playSpeechAudio(
 ): Promise<number | undefined> {
   const { signal, text, volume, playbackRate, provider } = options;
   if (signal.aborted) return Promise.resolve(undefined);
-  const words = text.split(/\s+/u).filter(Boolean);
+  const words = studioWords(text);
   return new Promise((resolve, reject) => {
     let started = false;
     let settled = false;
@@ -140,6 +141,18 @@ function studioMotion(options: BrowserPlayback, plan: ReturnType<typeof createSp
   let quietUntil = 0;
   let pose: VisemeType = 'REST';
   const poses: VisemeType[] = ['AA', 'EE', 'OO', 'TH_SZ', 'FV', 'MBP'];
+  const clock = { next: 0 };
+  let word = 0;
+  let startedAt = 0;
+  function advance() {
+    if (synth.paused || options.signal.aborted) return;
+    const elapsed = performance.now() - startedAt;
+    // Os temporizadores podem disparar uma fração de milissegundo antes
+    // do previsto. Não repita o fonema recém-encerrado nessa situação.
+    pose = plan.visemeAt(word, Math.max(elapsed, clock.next), clock);
+    options.onSpeechFrame?.(pose === 'REST' ? 0.1 : 0.4 + Math.random() * 0.5, pose, 0);
+    if (clock.next && !options.signal.aborted) timer = setTimeout(advance, clock.next - elapsed);
+  }
   return {
     start() {
       fallback = setInterval(() => {
@@ -151,25 +164,13 @@ function studioMotion(options: BrowserPlayback, plan: ReturnType<typeof createSp
       }, 120);
     },
     boundary(offset: number) {
-      const index = Math.max(0, plan.indexAt(offset));
-      options.onSpeechWord?.(plan.words[index], index);
+      if (!plan.words.length) return;
+      word = Math.max(0, plan.indexAt(offset));
+      options.onSpeechWord?.(plan.words[word], word);
       clearTimeout(timer);
-      quietUntil = Date.now() + plan.duration(index);
-      const sequence = plan.visemes(index);
-      let next = 0;
-      let due = performance.now();
-      // Skip expired movements after a long frame without queuing extra timers.
-      function advance() {
-        if (synth.paused || options.signal.aborted) return;
-        const now = performance.now();
-        do {
-          const item = sequence[next++];
-          pose = item.viseme;
-          due += item.durationMs;
-        } while (next < sequence.length && due <= now);
-        options.onSpeechFrame?.(pose === 'REST' ? 0.1 : 0.4 + Math.random() * 0.5, pose, 0);
-        if (next < sequence.length) timer = setTimeout(advance, due - now);
-      }
+      quietUntil = Date.now() + plan.duration(word);
+      clock.next = 0;
+      startedAt = performance.now();
       advance();
     },
     end() { clearTimeout(timer); },
@@ -188,7 +189,11 @@ export function playSystemVoice(options: BrowserPlayback): Promise<void> {
     }
     const chunks = studio ? [{ text, start: 0 }] : segmentSpeechText(text, 280);
     if (!chunks.length) return resolve();
-    const timeout = Math.min(120_000, Math.max(12_000, estimateSpeechDurationMs(text, rate) * 2 + 5_000));
+    // O índice inverso se paga nas consultas repetidas de roteiros longos.
+    // Sem separadores, todos os eventos já apontam para a mesma palavra.
+    const clock = text.length >= 512 && /\S\s/u.test(text)
+      ? getBrowserAudioCore()?.speechClock(text, rate) : null;
+    const timeout = clock?.timeout ?? Math.min(120_000, Math.max(12_000, estimateSpeechDurationMs(text, rate) * 2 + 5_000));
     let queued: ReturnType<typeof setTimeout> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let started = false;
@@ -196,7 +201,7 @@ export function playSystemVoice(options: BrowserPlayback): Promise<void> {
     let remaining = chunks.length;
     // The studio can still be loading WASM when the user presses Speak.
     let plan: ReturnType<typeof createSpeechPlan> | undefined;
-    const timeline = () => plan ??= createSpeechPlan(text, rate, mode);
+    const timeline = () => plan ??= createSpeechPlan(text, rate, mode, getBrowserAudioCore(), clock?.offsets);
     let motion: ReturnType<typeof conversationMotion | typeof studioMotion> | undefined;
     const animation = () => motion ??= (studio ? studioMotion : conversationMotion)(options, timeline());
 

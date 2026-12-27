@@ -125,6 +125,10 @@
   .rv-tablet[data-wink] .rv-blink { animation: rv-refocus .23s ease-in-out; }
   .rv-tablet[data-motion=true][data-stage=listening] .rv-pupil svg { animation: rv-listen var(--rv-period) ease-in-out infinite; }
 }
+.rv-tablet[data-outside][data-stage=idle] * { animation: none !important; }
+/* A moldura observada conserva o tamanho e os comandos continuam acessíveis.
+   Retire só o desenho ocioso da árvore de layout durante a escrita. */
+html[data-rv-economy] .rv-studio-face .rv-tablet[data-outside][data-stage=idle]:not([data-editing]) > .rv-breathe { display:none; }
 .rv-tablet[data-paused=true] * { animation-play-state: paused !important; }
 .rv-tablet[data-motion=false] * { transition: none; }
 @media (prefers-reduced-motion: reduce) {

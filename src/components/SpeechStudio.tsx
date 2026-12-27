@@ -6,12 +6,14 @@ import {
 } from 'lucide-react';
 import { useClipboard } from '../utils/useClipboard';
 import { WorkspaceHeading } from './WorkspaceHeading';
-import StudioVoiceTuning, { type TuningProps } from './StudioVoiceTuning';
+import type { TuningProps } from './StudioVoiceTuning';
 import type { StudioCloudProps } from './StudioCloudVoices';
 import type { TTSEngineType } from '../types';
 import { SAMPLE_TEXTS } from '../utils/presets';
-import { GROQ_EMOTION_TAGS, GROQ_MAX_TOTAL_CHARS, countCharacters } from '../utils/groqConfig';
+import { GROQ_EMOTION_TAGS, GROQ_MAX_TOTAL_CHARS } from '../utils/groqConfig';
+import { createDraftCounter } from '../utils/studioText';
 
+const StudioVoiceTuning = React.lazy(() => import('./StudioVoiceTuning'));
 const StudioCloudVoices = React.lazy(() => import('./StudioCloudVoices'));
 
 interface VoicePanelProps extends StudioCloudProps {
@@ -211,7 +213,11 @@ const TuningPanel = React.memo(function TuningPanel(props: TuningProps) {
           <ChevronDown className="h-4 w-4 group-open:rotate-180" />
         </span>
       </summary>
-      {open && <StudioVoiceTuning {...props} />}
+      {open && (
+        <Suspense fallback={<p role="status" className="p-3 text-sm text-slate-300">Carregando ajustes…</p>}>
+          <StudioVoiceTuning {...props} />
+        </Suspense>
+      )}
     </details>
   );
 });
@@ -238,6 +244,67 @@ function WordTracker({ wordsList, activeWordIndex }: Pick<SpeechStudioProps, 'wo
       })}
     </div>
   );
+}
+
+function inspectScript(script: string, groq: boolean, countCharacters: (text: string) => number) {
+  const characters = groq ? countCharacters(script.trim()) : 0;
+  const activeDirection = groq && script.startsWith('[')
+    ? GROQ_EMOTION_TAGS.find(({ tag }) => script.startsWith(tag))?.tag
+    : undefined;
+  return {
+    hasText: !!script,
+    canSpeak: groq ? characters > 0 : /\S/.test(script),
+    overLimit: characters > GROQ_MAX_TOTAL_CHARS,
+    activeDirection,
+    characters,
+  };
+}
+
+// A digitação atualiza o rascunho imediatamente. Só as mudanças de estado
+// dos botões, da direção e do limite precisam renderizar o Estúdio de novo.
+function useScriptInput(draft: SpeechStudioProps['draft'], groq: boolean) {
+  const scriptRef = useRef<HTMLTextAreaElement>(null);
+  const counter = useRef<HTMLSpanElement>(null);
+  const [initialText] = useState(draft.getText);
+  const [count] = useState(createDraftCounter);
+  const [view, setView] = useState(() => inspectScript(initialText, groq, count));
+  const previous = useRef(view);
+
+  React.useLayoutEffect(() => {
+    const field = scriptRef.current;
+    if (!field) return;
+    let localEdit = false;
+    const sync = () => {
+      const script = draft.getText();
+      // Só exemplos, histórico e comandos externos podem reescrever o
+      // campo. Preserve a seleção, a composição pelo teclado e o desfazer.
+      if (!localEdit && field.value !== script) field.value = script;
+      const next = inspectScript(script, groq, count);
+      const last = previous.current;
+      previous.current = next;
+      if (counter.current && (last.characters !== next.characters || !counter.current.firstChild)) {
+        counter.current.textContent = String(next.characters);
+      }
+      if (last.hasText !== next.hasText || last.canSpeak !== next.canSpeak ||
+          last.overLimit !== next.overLimit || last.activeDirection !== next.activeDirection) {
+        setView(next);
+      }
+    };
+    const input = () => {
+      localEdit = true;
+      try { draft.setText(field.value); }
+      finally { localEdit = false; }
+    };
+    sync();
+    const unsubscribe = draft.subscribe(sync);
+    field.addEventListener('input', input);
+    return () => {
+      field.removeEventListener('input', input);
+      unsubscribe();
+    };
+  }, [draft, groq, count]);
+
+  return { ...view, scriptRef, counter, initialText };
 }
 
 export const SpeechStudio = React.memo(function SpeechStudio({
@@ -268,35 +335,10 @@ export const SpeechStudio = React.memo(function SpeechStudio({
   ...voicePanelProps
 }: SpeechStudioProps) {
   const { setText } = draft;
-  const scriptRef = useRef<HTMLTextAreaElement>(null);
-  const [initialText] = useState(draft.getText);
-  // Only Groq needs a render per keystroke for its character count and tags.
-  const readStatus = useCallback(() => {
-    const script = draft.getText();
-    return !script ? 'empty' : /\S/.test(script) ? 'ready' : 'blank';
-  }, [draft]);
-  const groq = ttsEngine === 'groq';
-  const readSnapshot = groq ? draft.getText : readStatus;
-  const snapshot = React.useSyncExternalStore(draft.subscribe, readSnapshot, readSnapshot);
-  const hasText = groq ? !!snapshot : snapshot !== 'empty';
-  const trimmed = groq ? snapshot.trim() : '';
-  const canSpeak = groq ? !!trimmed : snapshot === 'ready';
-  React.useLayoutEffect(() => {
-    // External edits (examples, clear, history) still reach the field. Never
-    // rewrite local input and disturb the caret, composition or native undo.
-    const sync = () => {
-      const field = scriptRef.current;
-      const script = draft.getText();
-      if (field && field.value !== script) field.value = script;
-    };
-    sync();
-    return draft.subscribe(sync);
-  }, [draft]);
+  const { scriptRef, counter, initialText, hasText, canSpeak, overLimit, activeDirection } =
+    useScriptInput(draft, ttsEngine === 'groq');
   const { copiedId: copied, copyErrorId: copyFailed, handleCopy } = useClipboard();
   const insertedDirection = useRef<string | null>(null);
-  const activeDirection = groq
-    ? GROQ_EMOTION_TAGS.find(({ tag }) => snapshot.startsWith(tag))?.tag
-    : undefined;
 
   // Read the current script only on an explicit direction change. Preserve bracketed notes.
   const handleInsertEmotion = useCallback((tag: string | null) => {
@@ -307,8 +349,6 @@ export const SpeechStudio = React.memo(function SpeechStudio({
     setText(insertedDirection.current ?? body);
   }, [activeDirection, setText]);
 
-  const groqCharacterCount = useMemo(() => countCharacters(trimmed), [trimmed]);
-  const overLimit = groqCharacterCount > GROQ_MAX_TOTAL_CHARS;
   const busy = isSpeaking || isSynthesizing;
   return (
     <div className="rv-panel rv-studio-panel">
@@ -319,7 +359,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
             Roteiro
             {ttsEngine === 'groq' && (
               <span id="studio-limit" className={`text-xs font-normal tabular-nums ${overLimit ? 'text-rose-300' : 'text-slate-400'}`}>
-                {groqCharacterCount}/{GROQ_MAX_TOTAL_CHARS}
+                <span ref={counter} />/{GROQ_MAX_TOTAL_CHARS}
               </span>
             )}
           </label>
@@ -348,7 +388,6 @@ export const SpeechStudio = React.memo(function SpeechStudio({
           id="speech-input"
           rows={3}
           defaultValue={initialText}
-          onInput={(e) => setText(e.currentTarget.value)}
           aria-invalid={overLimit}
           aria-describedby={overLimit ? 'studio-limit-error' : undefined}
           placeholder="Digite o que o robô vai falar…"

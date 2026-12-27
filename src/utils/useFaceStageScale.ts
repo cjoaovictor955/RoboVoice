@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 import { fitFaceScale } from './faceLayout';
 
@@ -7,25 +7,54 @@ export function useFaceStageScale(
   face: RefObject<HTMLElement | null>,
   maximum: number,
   fullscreen: boolean,
-): number {
-  const [scale, setScale] = useState(1);
+) {
   useLayoutEffect(() => {
     const frame = stage.current;
     const artwork = face.current;
     if (!frame || !artwork) return;
-    const updateScale = () => {
-      const stageHeight = fullscreen ? frame.clientHeight : Number.POSITIVE_INFINITY;
-      setScale(fitFaceScale(frame.clientWidth, stageHeight, artwork.offsetWidth, artwork.offsetHeight, maximum));
+    // O ResizeObserver entrega o layout calculado antes da pintura. Medir
+    // offsetWidth durante a montagem força o layout da página inteira.
+    let width = 0, height = 0, faceWidth = 0, faceHeight = 0;
+    let lastScale = 0;
+    const apply = () => {
+      const next = fitFaceScale(width, fullscreen ? height : Infinity, faceWidth, faceHeight, maximum);
+      if (next !== lastScale) {
+        artwork.style.setProperty('--rv-stage-scale', String(next));
+        lastScale = next;
+      }
     };
-    updateScale();
+    const measure = () => {
+      width = frame.clientWidth;
+      height = fullscreen ? frame.clientHeight : 0;
+      faceWidth = artwork.offsetWidth;
+      faceHeight = artwork.offsetHeight;
+      apply();
+    };
     if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', updateScale);
-      return () => window.removeEventListener('resize', updateScale);
+      measure();
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
     }
-    const observer = new ResizeObserver(updateScale);
-    observer.observe(frame);
-    observer.observe(artwork);
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const box = entry.borderBoxSize?.[0];
+        if (!box) {
+          measure();
+          return;
+        }
+        if (entry.target === frame) {
+          width = Math.round(box.inlineSize);
+          height = Math.round(box.blockSize);
+        } else {
+          faceWidth = Math.round(box.inlineSize);
+          faceHeight = Math.round(box.blockSize);
+        }
+      }
+      apply();
+    });
+    observer.observe(frame, { box: 'border-box' });
+    observer.observe(artwork, { box: 'border-box' });
     return () => observer.disconnect();
   }, [stage, face, maximum, fullscreen]);
-  return scale;
+  return 'var(--rv-stage-scale, 1)';
 }

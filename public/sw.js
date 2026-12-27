@@ -34,7 +34,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.includes('/api/')) return;
 
-  if (request.mode === 'navigate' && (url.href === APP_SHELL || url.href === APP_SHELL + '?robo=1')) {
+  if (request.mode === 'navigate' && (
+    url.href === APP_SHELL || url.href === APP_SHELL + '?robo=1' || url.href === APP_SHELL + '?estudio=1'
+  )) {
     event.respondWith(
       fetch(request, { cache: 'no-store' })
         .then((response) => remember(event, APP_SHELL, response))

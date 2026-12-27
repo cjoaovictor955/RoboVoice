@@ -1,6 +1,14 @@
 const ROBOVOICE_CACHE_PREFIX = 'robovoice-';
 const DEVELOPMENT_RESET_KEY = 'robovoice_dev_runtime_reset';
 
+// O rascunho é da aba, inclusive quando o Estúdio está desmontado.
+// Uma atualização automática pode esperar a próxima navegação voluntária.
+let editedScript = false;
+export function markScriptEdited() { editedScript = true; }
+export function hasScriptDraft() {
+  return editedScript || document.getElementById('rv-start')?.dataset.writing === '1';
+}
+
 export async function clearRobovoiceRuntime(options: {
   unregisterServiceWorker?: boolean;
 } = {}): Promise<void> {
@@ -57,7 +65,7 @@ export function registerRobovoicePwa(): void {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let reloadingForUpdate = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloadingForUpdate) return;
+    if (!hadController || reloadingForUpdate || hasScriptDraft()) return;
     reloadingForUpdate = true;
     window.location.reload();
   });
