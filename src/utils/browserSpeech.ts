@@ -47,23 +47,33 @@ export function selectReplayVoice<T extends BrowserVoiceLike>(portugueseVoices: 
     ?? null;
 }
 
-export function prepareTextForSpeech(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/gu, '\n\nO trecho de código está na conversa.\n\n')
-    .replace(/!?\[([^\]\n]+)\]\(https?:\/\/[^\s)]+\)/giu, '$1')
-    .replace(/https?:\/\/[^\s<>()]+/giu, (link) => `link enviado${link.match(/[.,!?;:]+$/u)?.[0] || ''}`)
-    .replace(/^[ \t]*(?:#{1,6}|>+|[-*+•▪◦]|\d+[.)])[ \t]+/gmu, '\n\n')
+export function prepareTextForSpeech(text: string, core = getBrowserAudioCore()): string {
+  const plain = text.replace(/```[\s\S]*?```/gu, '\n\nO trecho de código está na conversa.\n\n');
+  const native = (plain.includes('](') || plain.includes('://') || plain.includes('\n'))
+    ? core?.scanText(plain, 0, 'links') : null;
+  if (native?.count === 1) return native.text;
+  const labeled = native?.text ?? (plain.includes('](') ? plain.replace(/!?\[([^\]\n]+)\]\(https?:\/\/[^\s)]+\)/giu, '$1') : plain);
+  const formatted = native?.text ?? labeled
+    .replace(/https?:\/\/[^\s<>()]+/giu, (link) => 'link enviado' + (link.match(/[^.,!?;:]([.,!?;:]+)$/u)?.[1] || ''))
+    .replace(/^[ \t]*(?:#{1,6}|>+|[-*+•▪◦]|\d+[.)])[ \t]+/gmu, '\n\n');
+  const spoken = formatted
     .replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__|`([^`\n]+)`/gu, (_match, bold, underscore, inlineCode) => bold ?? underscore ?? inlineCode)
     .replace(/(^|\s)(?:\*([^*\n]+)\*|_([^_\n]+)_)(?=$|[\s.,!?;:])/gu, (_match, spacing, italic, underscore) => spacing + (italic ?? underscore))
-    .replace(/[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*/gu, ' ')
+    .replace(/[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*/gu, ' ');
+  if (spoken.length >= 512 && core && /\s\s|\s[.,!?;:]|[^\S ]/u.test(spoken)) {
+    const compact = core.scanText(spoken, 0, 'pauses');
+    if (compact) return compact.text;
+  }
+  return spoken
     .replace(/([^\s.!?;:,])[^\S\r\n]*\r?\n[^\S\r\n]*\r?\n\s*/gu, '$1. ')
-    .replace(/[^\S\r\n]+([.,!?;:])/gu, '$1')
+    .replace(/[^\S\r\n]+/gu, ' ')
+    .replace(/ ([.,!?;:])/gu, '$1')
     .replace(/\s+/gu, ' ')
     .trim();
 }
 
 export function segmentSpeechText(text: string, maxChars = 520, core = getBrowserAudioCore()): SpeechSegment[] {
-  const cleanText = prepareTextForSpeech(text);
+  const cleanText = prepareTextForSpeech(text, core);
   if (!cleanText) return [];
   if (cleanText.length <= maxChars) return [{ text: cleanText, start: 0 }];
 

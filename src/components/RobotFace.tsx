@@ -1,8 +1,10 @@
+import './avatar.css';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Economy } from '../utils/economy';
 import { AvatarProfile, Expression, VisemeMorphTarget, VisemeType } from '../types';
+import { useBlink, useFaceFullscreen } from './FaceFeatures';
 import { avatarFrame } from '../utils/avatarCore';
 import { getExpressionEyeMod } from '../utils/phonemeEngine';
 import { lockBodyScroll } from '../utils/modalAccessibility';
@@ -41,23 +43,10 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const stageAreaRef = useRef<HTMLDivElement>(null);
   const artworkRef = useRef<HTMLDivElement>(null);
-  const [isBlinking, setIsBlinking] = useState(false);
+  const isBlinking = useBlink('avatar', reduceMotion ? 0 : 1, profile.blinkInterval);
   const [lookPos, setLookPos] = useState({ x: 0, y: 0 }); // -1 to 1
-  const [nativeFullscreen, setNativeFullscreen] = useState(false);
-  const [cssFullscreen, setCssFullscreen] = useState(false);
-  const isFullscreen = nativeFullscreen || cssFullscreen;
+  const { isFullscreen, cssFullscreen, setCssFullscreen, toggle: toggleFullscreen } = useFaceFullscreen(containerRef);
   const faceScale = useFaceStageScale(stageAreaRef, artworkRef, isFullscreen ? 1.85 : 1, isFullscreen);
-
-  // Fullscreen change listener
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      setNativeFullscreen(document.fullscreenElement === containerRef.current);
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, []);
 
   useEffect(() => {
     if (!isFullscreen) return;
@@ -71,54 +60,6 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
       document.removeEventListener('keydown', handleEscape);
     };
   }, [isFullscreen]);
-
-  const toggleFullscreen = async () => {
-    const container = containerRef.current;
-    if (!container) return;
-    if (isFullscreen) {
-      setCssFullscreen(false);
-      if (nativeFullscreen && document.exitFullscreen && document.fullscreenElement) {
-        try {
-          await document.exitFullscreen();
-        } catch {
-          // fullscreenchange preserva o estado real quando o navegador recusa a saída.
-        }
-      }
-      return;
-    }
-
-    if (container.requestFullscreen) {
-      try {
-        await container.requestFullscreen({ navigationUI: 'hide' });
-        setNativeFullscreen(true);
-        setCssFullscreen(false);
-        return;
-      } catch {
-        // Tablets sem suporte nativo usam o portal CSS abaixo.
-      }
-    }
-    setCssFullscreen(true);
-  };
-
-  useEffect(() => {
-    if (reduceMotion) {
-      setIsBlinking(false);
-      return;
-    }
-    const interval = (profile.blinkInterval || 3.5) * 1000;
-    let timer: ReturnType<typeof setTimeout>;
-    function scheduleBlink() {
-      timer = setTimeout(() => {
-        setIsBlinking(true);
-        timer = setTimeout(() => {
-          setIsBlinking(false);
-          scheduleBlink();
-        }, 140);
-      }, Math.max(1500, interval + (Math.random() - 0.5) * 1200));
-    }
-    scheduleBlink();
-    return () => clearTimeout(timer);
-  }, [profile.blinkInterval, reduceMotion]);
 
   // Amostra somente o último movimento do ponteiro antes de cada quadro.
   useEffect(() => {
@@ -157,7 +98,12 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
   const baseColor = profile.eyeColor || '#06b6d4';
   const mouthColor = profile.mouthColor || '#22d3ee';
   const glowColor = profile.accentGlow || profile.eyeColor;
-  const glowIntensity = frame.mouthGlow.toFixed(1);
+  const artwork = {
+    translate: `0 ${frame.bounce}px`, scale: faceOnly || isFullscreen ? faceScale : 1,
+    '--eye': baseColor, '--eye-dim': baseColor + '15', '--eye-edge': baseColor + '60',
+    '--eye-shadow': `drop-shadow(0 0 ${frame.eyeGlow}px ${glowColor})`,
+    '--mouth': mouthColor, '--mouth-dim': mouthColor + '15', '--mouth-glow': frame.mouthGlow.toFixed(1) + 'px',
+  };
 
   const pixel = profile.eyeStyle === 'pixel_matrix';
   const renderEye = (side: 'left' | 'right') => {
@@ -170,50 +116,19 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
         type="button"
         id={`robot-eye-${side}`}
         className="rv-avatar-eye"
-        style={{
-          width: '120px',
-          height: '90px',
-          transform: `translate(${offset.x}px, ${offset.y}px) rotate(${rotation}deg)`,
-          filter: `drop-shadow(0 0 ${frame.eyeGlow}px ${glowColor})`,
-        }}
+        style={{ transform: `translate(${offset.x}px, ${offset.y}px) rotate(${rotation}deg)` }}
         onClick={onEyeClick}
         disabled={!onEyeClick}
         aria-label={`Alternar efeito visual pelo olho ${isLeft ? 'esquerdo' : 'direito'}`}
         aria-pressed={expression === 'glitch'}
       >
-        {/* Eyebrow Accent Line */}
-        <div
-          className="absolute -top-4 w-20 h-1.5 rounded-full transition-all duration-300"
-          style={{
-            backgroundColor: baseColor,
-            transform: `rotate(${isLeft ? eyeMod.browAngle : -eyeMod.browAngle}deg)`,
-            opacity: 0.85,
-          }}
-        />
-
+        <div className="rv-avatar-brow" style={{ transform: `rotate(${isLeft ? eyeMod.browAngle : -eyeMod.browAngle}deg)` }} />
         {/* Keep the eyebrow in place when the eyelid closes. */}
         <div className="relative flex h-full w-full items-center justify-center" style={{ scale: `1 ${scaleY}` }}>
         {profile.eyeStyle === 'cyber_glow' && (
-          <div
-            className="rv-cyber-eye"
-            style={{
-              borderColor: baseColor,
-              backgroundColor: `${baseColor}15`,
-              boxShadow: `inset 0 0 16px ${baseColor}40`,
-            }}
-          >
-            {/* Iris / Pupil */}
-            <motion.div
-              className="w-10 h-10 rounded-full flex items-center justify-center"
-              style={{
-                backgroundColor: baseColor,
-                boxShadow: `0 0 20px ${baseColor}`,
-                x: pupilX,
-                y: pupilY,
-              }}
-              animate={{
-                scale: moving ? [1, 1.15, 0.95, 1] : 1,
-              }}
+          <div className="rv-cyber-eye" style={{ boxShadow: `inset 0 0 16px ${baseColor}40` }}>
+            <motion.div className="rv-cyber-pupil" style={{ x: pupilX, y: pupilY }}
+              animate={{ scale: moving ? [1, 1.15, .95, 1] : 1 }}
               transition={{ repeat: moving ? Infinity : 0, duration: reduceMotion ? 0 : 0.4 }}
             >
               <div className="w-3 h-3 rounded-full bg-white opacity-90 shadow-sm" />
@@ -222,87 +137,41 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
         )}
 
         {(profile.eyeStyle === 'segmented_led' || profile.eyeStyle === 'pixel_matrix') && (
-          <div className={pixel ? 'rv-pixel-eye' : 'rv-led-eye'}
-            style={pixel ? { borderColor: baseColor } : { borderColor: `${baseColor}60`, backgroundColor: '#05070c' }}>
+          <div className={pixel ? 'rv-pixel-eye' : 'rv-led-eye'}>
             <div className={pixel ? 'grid grid-cols-4 gap-1' : 'grid grid-cols-5 gap-1.5'}>
               {Array.from(eyes, (scale, i) => (
-                <div key={i} className={pixel ? 'rv-pixel' : 'rv-led'} style={{
-                  backgroundColor: scale ? baseColor : pixel ? '#111' : `${baseColor}15`,
-                  boxShadow: pixel ? `0 0 4px ${baseColor}` : scale ? `0 0 6px ${baseColor}` : 'none',
-                  transform: pixel ? undefined : isSpeaking && scale ? `scale(${scale})` : 'none',
-                }} />
+                <div key={i} className={pixel ? 'rv-pixel' : 'rv-led'} data-lit={!!scale}
+                  style={!pixel && isSpeaking && scale ? { transform: `scale(${scale})` } : undefined} />
               ))}
             </div>
           </div>
         )}
 
         {profile.eyeStyle === 'retina_rings' && (
-          <div
-            className="rv-retina-eye border-opacity-40"
-            style={{
-              borderColor: baseColor,
-              backgroundColor: `${baseColor}10`,
-            }}
-          >
-            {/* Rotating Reticle */}
+          <div className="rv-retina-eye border-opacity-40" style={{ backgroundColor: baseColor + '10' }}>
             <motion.div
               className="absolute inset-2 rounded-full border border-dashed"
               style={{ borderColor: baseColor }}
               animate={reduceMotion ? undefined : { rotate: 360 }}
               transition={{ repeat: reduceMotion ? 0 : Infinity, duration: reduceMotion ? 0 : 8, ease: 'linear' }}
             />
-            <div
-              className="w-12 h-12 rounded-full border-2 flex items-center justify-center"
-              style={{ borderColor: baseColor, transform: `translate(${pupilX}px, ${pupilY}px)` }}
-            >
-              <div
-                className="w-5 h-5 rounded-full"
-                style={{ backgroundColor: baseColor, boxShadow: `0 0 14px ${baseColor}` }}
-              />
+            <div className="rv-retina-ring" style={{ transform: `translate(${pupilX}px, ${pupilY}px)` }}>
+              <div />
             </div>
           </div>
         )}
 
         {profile.eyeStyle === 'anime_slit' && (
-          <div
-            className="rv-anime-eye"
-            style={{
-              clipPath: isLeft
-                ? 'polygon(0% 20%, 90% 0%, 100% 80%, 15% 100%)'
-                : 'polygon(10% 0%, 100% 20%, 85% 100%, 0% 80%)',
-              backgroundColor: `${baseColor}25`,
-              border: `2px solid ${baseColor}`,
-              boxShadow: `0 0 16px ${baseColor}60`,
-            }}
-          >
-            <div
-              className="w-8 h-16 rounded-full"
-              style={{
-                backgroundColor: baseColor,
-                transform: `translate(${pupilX}px, ${pupilY}px)`,
-                boxShadow: `0 0 18px ${baseColor}`,
-              }}
-            />
+          <div className="rv-anime-eye" style={{ backgroundColor: baseColor + '25' }}>
+            <div style={{ transform: `translate(${pupilX}px, ${pupilY}px)` }} />
           </div>
         )}
 
         {profile.eyeStyle === 'neon_minimal' && (
           <div className="w-24 h-14 flex items-center justify-center relative">
             <svg viewBox="0 0 100 60" className="w-full h-full">
-              <path
-                d="M 10,40 Q 50,10 90,40"
-                fill="none"
-                stroke={baseColor}
-                strokeWidth="6"
-                strokeLinecap="round"
-              />
-              <circle
-                cx={50 + pupilX}
-                cy={32 + pupilY}
-                r="7"
-                fill={baseColor}
-                style={{ filter: `drop-shadow(0 0 8px ${baseColor})` }}
-              />
+              <path d="M 10,40 Q 50,10 90,40" fill="none" stroke={baseColor} strokeWidth="6" strokeLinecap="round" />
+              <circle cx={50 + pupilX} cy={32 + pupilY} r="7" fill={baseColor} className="rv-neon-pupil" />
             </svg>
           </div>
         )}
@@ -317,13 +186,7 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
       return (
         <div className={bars ? 'rv-bars' : 'rv-equalizer backdrop-blur-sm'}>
           {Array.from(mouth.subarray(0, bars ? 7 : 15), (height, i) => (
-            <div key={i} style={{
-              height: `${height}px`,
-              backgroundColor: mouthColor,
-              boxShadow: `0 0 ${bars ? 10 : 8}px ${mouthColor}`,
-              opacity: bars ? undefined : mouth[i + 15],
-              clipPath: bars ? 'polygon(15% 0%, 85% 0%, 100% 100%, 0% 100%)' : undefined,
-            }} />
+            <div key={i} style={{ height, opacity: bars ? undefined : mouth[i + 15] }} />
           ))}
         </div>
       );
@@ -334,10 +197,7 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
         <div className="rv-mouth-matrix">
           <div className="grid grid-cols-11 gap-1.5">
             {Array.from(mouth, (active, i) => (
-              <div key={i} className="w-2 h-2 rounded-xs transition-all duration-100" style={{
-                backgroundColor: active ? mouthColor : `${mouthColor}15`,
-                boxShadow: active ? `0 0 6px ${mouthColor}` : 'none',
-              }} />
+              <div key={i} className="rv-dot" data-lit={!!active} />
             ))}
           </div>
         </div>
@@ -347,30 +207,11 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
     if (profile.mouthStyle === 'neon_aperture') {
       return (
         <div className="w-60 h-20 flex items-center justify-center relative">
-          {/* Outer glow rails */}
-          <div
-            className="absolute h-0.5 w-full rounded-full opacity-60"
-            style={{ backgroundColor: mouthColor, boxShadow: `0 0 12px ${mouthColor}` }}
-          />
-          {/* Dynamic Core Aperture */}
-          <motion.div
-            className="rounded-full border-2 flex items-center justify-center"
-            style={{
-              borderColor: mouthColor,
-              backgroundColor: `${mouthColor}30`,
-              boxShadow: `0 0 ${glowIntensity}px ${mouthColor}`,
-              width: `${frame.width}px`,
-              height: `${frame.height}px`,
-            }}
-            animate={{
-              scale: moving ? [1, 1.08, 0.96, 1] : 1,
-            }}
-            transition={{ repeat: moving ? Infinity : 0, duration: reduceMotion ? 0 : 0.3 }}
-          >
-            <div
-              className="w-3 h-3 rounded-full bg-white opacity-80"
-              style={{ boxShadow: `0 0 8px white` }}
-            />
+          <div className="rv-aperture-rail" />
+          <motion.div className="rv-aperture" style={{ backgroundColor: mouthColor + '30', width: frame.width, height: frame.height }}
+            animate={{ scale: moving ? [1, 1.08, .96, 1] : 1 }}
+            transition={{ repeat: moving ? Infinity : 0, duration: reduceMotion ? 0 : .3 }}>
+            <div className="w-3 h-3 rounded-full bg-white opacity-80 shadow-[0_0_8px_white]" />
           </motion.div>
         </div>
       );
@@ -379,69 +220,18 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
     const { left, right, top, bottom, toothL, toothR } = frame;
     const mouthPathData = `M ${left} 60 Q 150 ${top} ${right} 60 Q 150 ${bottom} ${left} 60 Z`;
 
-    // Default: 'cyber_viseme' Smooth Vector SVG
     return (
-      <div
-        id="robot-mouth-viseme"
-        className="w-72 h-28 flex items-center justify-center relative select-none"
-      >
-        <svg
-          viewBox="0 0 300 120"
-          className="w-full h-full overflow-visible"
-          style={{
-            filter: `drop-shadow(0 0 ${glowIntensity}px ${mouthColor})`,
-          }}
-        >
-          {/* Background fill of mouth cavity */}
-          <path
-            d={mouthPathData}
-            fill={`${mouthColor}25`}
-            stroke={mouthColor}
-            strokeWidth="3.5"
-            strokeLinejoin="round"
-            strokeLinecap="round"
-          />
-
-          {/* Teeth / Dental Bar Indicator */}
-          {currentMorph.teeth > 0.1 && (
-            <path
-              d={`M ${toothL} 58 L ${toothR} 58`}
-              stroke="#ffffff"
-              strokeWidth="2.5"
-              strokeDasharray="4 3"
-              strokeOpacity={frame.toothOpacity}
-            />
-          )}
-
-          {/* Center Sound Wave Core */}
-          {isSpeaking && (
-            <circle
-              cx={150}
-              cy={60}
-              r={frame.radius}
-              fill="#ffffff"
-              opacity={0.8}
-              style={{ filter: `drop-shadow(0 0 6px #ffffff)` }}
-            />
-          )}
+      <div id="robot-mouth-viseme" className="w-72 h-28 flex items-center justify-center relative select-none">
+        <svg viewBox="0 0 300 120" className="w-full h-full overflow-visible">
+          <path d={mouthPathData} fill={mouthColor + '25'} stroke={mouthColor}
+            strokeWidth="3.5" strokeLinejoin="round" strokeLinecap="round" />
+          {currentMorph.teeth > .1 && <path d={`M ${toothL} 58 L ${toothR} 58`} stroke="#fff"
+            strokeWidth="2.5" strokeDasharray="4 3" strokeOpacity={frame.toothOpacity} />}
+          {isSpeaking && <circle cx="150" cy="60" r={frame.radius} fill="#fff"
+            opacity=".8" style={{ filter: 'drop-shadow(0 0 6px white)' }} />}
         </svg>
       </div>
     );
-  };
-
-  // Background atmosphere theme
-  const getAtmosphereBg = () => {
-    switch (profile.bgAtmosphere) {
-      case 'grid_cyber':
-        return 'bg-[linear-gradient(to_right,rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:28px_28px] bg-[#0A0A0B]';
-      case 'hologram':
-        return 'bg-gradient-to-b from-cyan-950/20 via-[#0A0A0B] to-[#0D0D10]';
-      case 'blueprint':
-        return 'bg-gradient-to-br from-emerald-950/20 via-[#0A0A0B] to-teal-950/20';
-      case 'oled_dark':
-      default:
-        return 'bg-[#0A0A0B]';
-    }
   };
 
   const minimalStage = faceOnly || isFullscreen;
@@ -470,12 +260,12 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
   const faceContent = (
     <div
       ref={containerRef}
-      id="robot-face-stage"
+      id="robot-face-stage" data-atmosphere={faceOnly ? undefined : profile.bgAtmosphere ?? 'oled_dark'}
       className={`${
         isFullscreen
           ? 'fixed inset-0 z-[2147483647] m-0 h-[100dvh] min-h-[100dvh] w-[100dvw] max-w-none rounded-none border-0'
           : `relative rounded-3xl min-h-[390px] border ${faceOnly ? 'border-transparent' : 'border-white/5'}`
-      } group/robot-face flex flex-col items-center justify-between overflow-hidden transition-all duration-300 ${isFullscreen ? 'p-0' : 'p-4 sm:p-8'} ${faceOnly ? 'bg-black shadow-none' : `${getAtmosphereBg()} shadow-2xl`} ${isFullscreen ? '' : className}`}
+      } group/robot-face flex flex-col items-center justify-between overflow-hidden transition-all duration-300 ${isFullscreen ? 'p-0' : 'p-4 sm:p-8'} ${faceOnly ? 'bg-black shadow-none' : 'shadow-2xl'} ${isFullscreen ? '' : className}`}
     >
       {/* Subtle geometric grid ambient backdrop */}
       {!faceOnly && <div className="rv-avatar-backdrop" />}
@@ -523,7 +313,7 @@ export const RobotFace: React.FC<RobotFaceProps> = ({
         ref={artworkRef}
         data-face-artwork
         className={`relative z-10 flex shrink-0 flex-col items-center justify-center ${minimalStage ? 'w-[400px] py-5' : 'my-6 w-full'}`}
-        style={{ translate: `0 ${frame.bounce}px`, scale: minimalStage ? faceScale : 1 }}
+        style={artwork}
       >
         {faceOnly && [baseColor, profile.accentGlow || profile.mouthColor || baseColor].map((color, i) => (
           <motion.div key={i} aria-hidden="true" className={i ? 'rv-ear-right' : 'rv-ear-left'}

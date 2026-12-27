@@ -1,3 +1,4 @@
+import './avatar.css';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AvatarProfile, Expression } from '../types';
@@ -70,6 +71,8 @@ const EXPRESSION_OPTIONS: Array<{ id: Expression; label: string }> = [
   { id: 'sleepy', label: 'Standby' },
   { id: 'glitch', label: 'Glitch / Cyber' },
 ];
+
+const nameKey = (name: string) => name.trim().toLocaleLowerCase('pt-BR');
 
 type PendingProfileAction =
   | { kind: 'delete'; profileId: string; profileName: string }
@@ -149,14 +152,14 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
   }
 
   const startDuplicate = (profile: AvatarProfile) => {
-    const names = new Set(profiles.map(({ name }) => name.trim().toLocaleLowerCase('pt-BR')));
+    const names = new Set(profiles.map(profile => nameKey(profile.name)));
     let number = 1;
     let name: string;
     do {
       const suffix = number === 1 ? ' (Cópia)' : ` (Cópia ${number})`;
       name = truncateUnicode(profile.name, 32 - suffix.length) + suffix;
       number += 1;
-    } while (names.has(name.toLocaleLowerCase('pt-BR')));
+    } while (names.has(nameKey(name)));
     const { id: _originalId, ...copy } = profile;
     edit({ ...copy, name, isPreset: false });
   };
@@ -164,30 +167,30 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
   const handleSave = () => {
     if (!editingProfile) return;
     const normalizedName = truncateUnicode(editingProfile.name, 32);
-    const normalizedTagline = editingProfile.tagline.trim();
-    if (!normalizedName) {
-      setSaveError('Informe um nome para o avatar.');
-      nameInputRef.current?.focus();
-      return;
-    }
-    const duplicateName = profiles.some((profile) => (
-      profile.id !== editingProfile.id
-      && profile.name.trim().toLocaleLowerCase('pt-BR') === normalizedName.toLocaleLowerCase('pt-BR')
-    ));
-    if (duplicateName) {
-      setSaveError('Já existe um perfil com esse nome. Escolha outro nome.');
+    const duplicateName = profiles.some(profile =>
+      profile.id !== editingProfile.id && nameKey(profile.name) === nameKey(normalizedName));
+    if (!normalizedName || duplicateName) {
+      setSaveError(!normalizedName ? 'Informe um nome para o avatar.'
+        : 'Já existe um perfil com esse nome. Escolha outro nome.');
       nameInputRef.current?.focus();
       return;
     }
     onSaveProfile({
       ...editingProfile,
       name: normalizedName,
-      tagline: truncateUnicode(normalizedTagline || NEW_AVATAR.tagline, 100),
+      tagline: truncateUnicode(editingProfile.tagline.trim() || NEW_AVATAR.tagline, 100),
     });
     setSaveError('');
     setEditingProfile(null);
     setIsCreatingNew(false);
   };
+
+  const actions = [
+    { title: 'Editar', Icon: Edit2, className: 'rv-profile-action', run: edit },
+    { title: 'Duplicar', Icon: Copy, className: 'rv-profile-action disabled:opacity-50', run: startDuplicate, disabled: atProfileLimit },
+    { title: 'Excluir', Icon: Trash2, className: 'rv-profile-delete', customOnly: true, run: (profile: AvatarProfile) =>
+      setPendingAction({ kind: 'delete', profileId: profile.id, profileName: profile.name }) },
+  ];
 
   function selectField<K extends 'eyeStyle' | 'mouthStyle' | 'audioFilter' | 'defaultExpression'>(
     key: K, field: string, label: string,
@@ -363,38 +366,16 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                   {isActive ? 'Avatar Ativo' : 'Selecionar'}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => edit(profile)}
-                  className="rv-profile-action"
-                  title="Editar Perfil"
-                  aria-label={`Editar perfil ${profile.name}`}
-                >
-                  <Edit2 className="w-3.5 h-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => startDuplicate(profile)}
-                  disabled={atProfileLimit}
-                  className="rv-profile-action disabled:opacity-50"
-                  title="Duplicar Perfil"
-                  aria-label={`Duplicar perfil ${profile.name}`}
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                </button>
-
-                {!profile.isPreset && (
-                  <button
-                    type="button"
-                    onClick={() => setPendingAction({ kind: 'delete', profileId: profile.id, profileName: profile.name })}
-                    className="rv-profile-delete"
-                    title="Excluir Perfil"
-                    aria-label={`Excluir perfil ${profile.name}`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                {actions.map(({ title, Icon, run, className, customOnly, disabled }) => {
+                  if (customOnly && profile.isPreset) return null;
+                  return (
+                    <button key={title} type="button" onClick={() => run(profile)}
+                      disabled={disabled}
+                      className={className} title={`${title} Perfil`} aria-label={`${title} perfil ${profile.name}`}>
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  );
+                })}
               </div>
             </div>
           );

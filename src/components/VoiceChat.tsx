@@ -92,7 +92,13 @@ import {
 } from '../utils/tabletVoice';
 
 export type ConversationStage = CaptureStage | 'idle' | 'thinking' | 'speaking';
-type VoiceOutput = 'browser-ptbr' | 'azure-ptbr' | 'elevenlabs-flash' | 'groq-orpheus';
+const VOICE_OUTPUTS = {
+  'browser-ptbr': { name: 'Voz do sistema' },
+  'azure-ptbr': { name: 'Azure Speech', studio: 'azure' },
+  'elevenlabs-flash': { name: 'ElevenLabs', studio: 'elevenlabs' },
+  'groq-orpheus': { name: 'Groq Orpheus', studio: 'groq' },
+} as const;
+type VoiceOutput = keyof typeof VOICE_OUTPUTS;
 
 interface ConversationOperation {
   id: number;
@@ -171,8 +177,22 @@ const COMPACT_STAGE_LABELS: Record<ConversationStage, string> = {
 const SAVED_CONVERSATION_KEY = 'robovoice_saved_conversation_v1';
 const SOUND_CHECK_GREETING = 'Oi! Eu sou a Aura, do CEP Bairro da Juventude. Como posso ajudar?';
 const CONTINUOUS_KEY = 'robovoice_continuous_listening';
+const BROWSER_VOICE_KEY = 'robovoice_chat_browser_voice';
+const VOICE_PACE_KEY = 'robovoice_chat_voice_pace';
 const REPLY_RESTART_DELAY_MS = 600;
 const SILENCE_RETRY_DELAY_MS = 1_000;
+
+type VoicePreference = typeof CONTINUOUS_KEY | typeof BROWSER_VOICE_KEY | typeof VOICE_PACE_KEY;
+
+function readVoicePreference(key: VoicePreference) {
+  try { return localStorage.getItem(key) || ''; }
+  catch { return ''; }
+}
+
+function saveVoicePreference(key: VoicePreference, value: string | number | boolean) {
+  try { localStorage.setItem(key, String(value)); }
+  catch { /* Sem armazenamento, a preferência continua ativa na sessão. */ }
+}
 
 function loadSavedConversation(): GroqChatMessage[] {
   if (typeof localStorage === 'undefined') return [];
@@ -245,13 +265,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   const [stage, setStage] = useState<ConversationStage>('idle');
   const [error, setError] = useState('');
   const [voiceNotice, setVoiceNotice] = useState('');
-  const [continuous, setContinuous] = useState(() => {
-    try {
-      return localStorage.getItem(CONTINUOUS_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [continuous, setContinuous] = useState(() => readVoicePreference(CONTINUOUS_KEY) === 'true');
   const [waitingToListen, setWaitingToListen] = useState(false);
   const [transcriptionModel, setTranscriptionModel] = useState(GROQ_TRANSCRIPTION_MODEL);
   const [voiceOutput, setVoiceOutput] = useState<VoiceOutput>('browser-ptbr');
@@ -275,21 +289,10 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   const [toolActivity, setToolActivity] = useState<ConversationToolActivity>({ kind: 'idle' });
   const [showClearConfirmation, setShowClearConfirmation] = useState(false);
   const [browserVoices, setBrowserVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [browserVoiceURI, setBrowserVoiceURI] = useState(() => {
-    try {
-      return localStorage.getItem('robovoice_chat_browser_voice') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [browserVoiceURI, setBrowserVoiceURI] = useState(() => readVoicePreference(BROWSER_VOICE_KEY));
   const [voicePace, setVoicePace] = useState(() => {
-    try {
-      const saved = Number(localStorage.getItem('robovoice_chat_voice_pace'));
-      if (saved >= 0.85 && saved <= 1.15) return saved;
-    } catch {
-      // O navegador ainda pode usar a velocidade padrão.
-    }
-    return 1;
+    const saved = Number(readVoicePreference(VOICE_PACE_KEY));
+    return saved >= 0.85 && saved <= 1.15 ? saved : 1;
   });
 
   const messagesRef = useRef(messages);
@@ -308,12 +311,9 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   const hasGroqKey = groqCredentials.length > 0 || aiServerStatus.groq;
   const selectedProvider = getAIProvider(assistantPreferences.provider);
   const selectedModel = assistantPreferences.models[assistantPreferences.provider];
-  const selectedProviderCredentials = assistantPreferences.provider === 'groq'
-    ? groqCredentials
-    : orderProviderCredentials(externalVaults[assistantPreferences.provider]);
-  const hasSelectedProviderKey = Boolean(
-    selectedProviderCredentials.length > 0 || aiServerStatus[assistantPreferences.provider],
-  );
+  const hasSelectedProviderKey = assistantPreferences.provider === 'groq'
+    ? hasGroqKey
+    : externalVaults[assistantPreferences.provider].credentials.length > 0 || aiServerStatus[assistantPreferences.provider];
   const effectiveProviderId = hasSelectedProviderKey || !hasGroqKey ? assistantPreferences.provider : 'groq';
   const effectiveProvider = getAIProvider(effectiveProviderId);
   const replyProviderLabel = effectiveProviderId !== assistantPreferences.provider
@@ -324,7 +324,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     && Boolean(getBrowserSpeechRecognitionConstructor(window));
   const canStartVoiceTurn = hasGroqKey || browserRecognitionAvailable;
   const localDemoMode = !hasEffectiveProviderKey;
-  const braveCredentials = orderProviderCredentials(externalVaults.brave);
+  const braveCredentials = useMemo(() => orderProviderCredentials(externalVaults.brave), [externalVaults.brave]);
   const cameraAvailable = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
   const portugueseVoices = useMemo(() => listPortugueseVoices(browserVoices), [browserVoices]);
   const ptBrVoice = useMemo(() => (
@@ -332,26 +332,17 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     || portugueseVoices[0]
   ), [browserVoiceURI, portugueseVoices]);
   const chatTtsVoice = isGroqVoiceCompatible(GROQ_ENGLISH_MODEL, groqVoice) ? groqVoice : 'autumn';
-  const hasCloudVoiceFallback = Boolean(
-    azureApiKey.trim()
-    || ttsServerStatus?.azure
-    || elevenlabsApiKey.trim()
-    || ttsServerStatus?.elevenlabs,
-  );
-  const voiceOutputReady = voiceOutput === 'browser-ptbr'
-    ? (typeof window !== 'undefined' && Boolean(window.speechSynthesis)) || hasCloudVoiceFallback
-    : voiceOutput === 'azure-ptbr'
-      ? Boolean(azureApiKey.trim() || ttsServerStatus?.azure)
-      : voiceOutput === 'elevenlabs-flash'
-        ? Boolean(elevenlabsApiKey.trim() || ttsServerStatus?.elevenlabs)
-        : hasGroqKey;
-  const voiceOutputName = voiceOutput === 'browser-ptbr'
-    ? 'Voz do sistema'
-    : voiceOutput === 'azure-ptbr'
-      ? 'Azure Speech'
-      : voiceOutput === 'elevenlabs-flash'
-        ? 'ElevenLabs'
-        : 'Groq Orpheus';
+  const azureReady = Boolean(azureApiKey.trim() || ttsServerStatus?.azure);
+  const elevenReady = Boolean(elevenlabsApiKey.trim() || ttsServerStatus?.elevenlabs);
+  const fallbackVoice = azureReady ? 'azure-ptbr' : elevenReady ? 'elevenlabs-flash' : null;
+  const hasCloudVoiceFallback = fallbackVoice !== null;
+  const voiceOutputReady = {
+    'browser-ptbr': (typeof window !== 'undefined' && Boolean(window.speechSynthesis)) || hasCloudVoiceFallback,
+    'azure-ptbr': azureReady,
+    'elevenlabs-flash': elevenReady,
+    'groq-orpheus': hasGroqKey,
+  }[voiceOutput];
+  const voiceOutputName = VOICE_OUTPUTS[voiceOutput].name;
 
   const updateStage = useCallback((nextStage: ConversationStage) => {
     stageRef.current = nextStage;
@@ -408,11 +399,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     if (captureRef.current) return;
     continuousRef.current = enabled;
     setContinuous(enabled);
-    try {
-      localStorage.setItem(CONTINUOUS_KEY, String(enabled));
-    } catch {
-      // O modo escolhido permanece nesta sessão.
-    }
+    saveVoicePreference(CONTINUOUS_KEY, enabled);
     if (!enabled) clearListeningRestart();
   }, [clearListeningRestart]);
 
@@ -507,103 +494,69 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
   }, [browserVoiceURI, ptBrVoice]);
 
   useEffect(() => {
-    if (!browserVoiceURI) return;
-    try {
-      localStorage.setItem('robovoice_chat_browser_voice', browserVoiceURI);
-    } catch {
-      // A preferência continua válida durante a sessão mesmo sem armazenamento.
-    }
+    if (browserVoiceURI) saveVoicePreference(BROWSER_VOICE_KEY, browserVoiceURI);
   }, [browserVoiceURI]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('robovoice_chat_voice_pace', String(voicePace));
-    } catch {
-      // A velocidade escolhida continua neste turno.
-    }
-  }, [voicePace]);
+  useEffect(() => saveVoicePreference(VOICE_PACE_KEY, voicePace), [voicePace]);
 
-  const addExternalCredential = useCallback((
-    provider: ExternalCredentialProviderId,
-    label: string,
-    apiKey: string,
-  ): string | null => {
-    const validationError = validateProviderApiKey(provider, apiKey);
-    if (validationError) return validationError;
-    const normalizedKey = normalizeProviderApiKey(apiKey);
-    const currentVault = externalVaults[provider];
-    if (currentVault.credentials.some((credential) => credential.apiKey === normalizedKey)) {
-      return 'Esta chave já está salva no cofre da sessão.';
-    }
-    if (currentVault.credentials.length >= MAX_PROVIDER_CREDENTIALS) {
-      return `É possível salvar até ${MAX_PROVIDER_CREDENTIALS} chaves por provedor.`;
-    }
-    const credential = createProviderCredential(
-      provider,
-      normalizedKey,
-      label,
-      currentVault.credentials.length,
-    );
-    setExternalVaults((current) => ({
-      ...current,
-      [provider]: {
-        credentials: [...current[provider].credentials, credential],
-        activeId: current[provider].activeId || credential.id,
-      },
-    }));
-    return null;
-  }, [externalVaults]);
-
-  const removeExternalCredential = useCallback((provider: ExternalCredentialProviderId, credentialId: string) => {
-    setExternalVaults((current) => {
-      const credentials = current[provider].credentials.filter((credential) => credential.id !== credentialId);
-      return {
-        ...current,
-        [provider]: {
-          credentials,
-          activeId: current[provider].activeId === credentialId
-            ? credentials[0]?.id || ''
-            : current[provider].activeId,
-        },
-      };
-    });
-    setInvalidExternalCredentialIds((current) => ({
-      ...current,
-      [provider]: current[provider].filter((id) => id !== credentialId),
-    }));
-  }, []);
-
-  const selectExternalCredential = useCallback((provider: ExternalCredentialProviderId, credentialId: string) => {
-    setExternalVaults((current) => current[provider].credentials.some((credential) => credential.id === credentialId)
-      ? { ...current, [provider]: { ...current[provider], activeId: credentialId } }
+  const activateCredential = useCallback((provider: ExternalCredentialProviderId, activeId: string) => {
+    setExternalVaults(current => current[provider].credentials.some(item => item.id === activeId)
+      ? { ...current, [provider]: { ...current[provider], activeId } }
       : current);
-    setInvalidExternalCredentialIds((current) => ({
-      ...current,
-      [provider]: current[provider].filter((id) => id !== credentialId),
-    }));
   }, []);
 
   const handleExternalCredentialStateChange = useCallback((
     provider: ExternalCredentialProviderId,
     state: ProviderCredentialAttemptState,
   ) => {
-    setInvalidExternalCredentialIds((current) => ({
+    setInvalidExternalCredentialIds(current => ({
       ...current,
       [provider]: Array.from(new Set([...current[provider], ...state.rejectedIds])),
     }));
-    if (!state.activeId) return;
-    setExternalVaults((current) => current[provider].credentials.some((credential) => credential.id === state.activeId)
-      ? { ...current, [provider]: { ...current[provider], activeId: state.activeId || current[provider].activeId } }
-      : current);
-  }, []);
+    if (state.activeId) activateCredential(provider, state.activeId);
+  }, [activateCredential]);
 
-  const createVaultActions = useCallback((provider: ExternalCredentialProviderId): CredentialVaultActions => ({
-    vault: externalVaults[provider],
-    invalidIds: invalidExternalCredentialIds[provider],
-    add: (label, apiKey) => addExternalCredential(provider, label, apiKey),
-    remove: (credentialId) => removeExternalCredential(provider, credentialId),
-    select: (credentialId) => selectExternalCredential(provider, credentialId),
-  }), [addExternalCredential, externalVaults, invalidExternalCredentialIds, removeExternalCredential, selectExternalCredential]);
+  const createVaultActions = useCallback((provider: ExternalCredentialProviderId): CredentialVaultActions => {
+    const vault = externalVaults[provider];
+    const update = (change: (current: ProviderCredentialVault) => ProviderCredentialVault) =>
+      setExternalVaults(current => ({ ...current, [provider]: change(current[provider]) }));
+    const clearRejection = (id: string) => setInvalidExternalCredentialIds(current => ({
+      ...current, [provider]: current[provider].filter(rejected => rejected !== id),
+    }));
+    return {
+      vault,
+      invalidIds: invalidExternalCredentialIds[provider],
+      add(label, apiKey) {
+        const error = validateProviderApiKey(provider, apiKey);
+        if (error) return error;
+        const key = normalizeProviderApiKey(apiKey);
+        if (vault.credentials.some(item => item.apiKey === key)) {
+          return 'Esta chave já está salva no cofre da sessão.';
+        }
+        if (vault.credentials.length >= MAX_PROVIDER_CREDENTIALS) {
+          return `É possível salvar até ${MAX_PROVIDER_CREDENTIALS} chaves por provedor.`;
+        }
+        const credential = createProviderCredential(provider, key, label, vault.credentials.length);
+        update(current => ({
+          credentials: [...current.credentials, credential],
+          activeId: current.activeId || credential.id,
+        }));
+        return null;
+      },
+      remove(id) {
+        update(current => {
+          const credentials = current.credentials.filter(item => item.id !== id);
+          const activeId = current.activeId === id ? credentials[0]?.id || '' : current.activeId;
+          return { credentials, activeId };
+        });
+        clearRejection(id);
+      },
+      select(id) {
+        activateCredential(provider, id);
+        clearRejection(id);
+      },
+    };
+  }, [activateCredential, externalVaults, invalidExternalCredentialIds]);
 
   const selectedProviderVaultActions = useMemo(() => (
     assistantPreferences.provider === 'groq'
@@ -635,68 +588,32 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     }
   }, [portugueseVoices, ptBrVoice, speakWithBrowserAttempt]);
 
-  const playGeneratedAudio = useCallback(async (
-    audio: Blob, text: string, signal: AbortSignal, provider: string, playbackRate = 1,
-  ) => {
-    await playSpeechAudio(audioPlayer, audio, { ...playback, text, signal, provider, playbackRate });
-  }, [audioPlayer, playback]);
-
-  const speakWithGroq = useCallback(async (text: string, signal: AbortSignal): Promise<void> => {
-    const audioBlob = await synthesizeGroqAudio({
-      credentials: groqCredentials,
-      onCredentialStateChange: onGroqCredentialStateChange,
-      model: GROQ_ENGLISH_MODEL,
-      voice: chatTtsVoice,
-      input: takeCodePoints(text, 1_200),
-      speed: voicePace,
-      signal,
-    });
-    await playGeneratedAudio(audioBlob, text, signal, 'Groq');
-  }, [chatTtsVoice, groqCredentials, onGroqCredentialStateChange, playGeneratedAudio, voicePace]);
-
-  const speakWithAzure = useCallback(async (text: string, signal: AbortSignal): Promise<void> => {
-    const audioBlob = await synthesizeAzureAudio({
-      apiKey: azureApiKey,
-      region: azureRegion,
-      voice: azureVoice,
-      input: text,
-      speed: voicePace,
-      signal,
-    });
-    await playGeneratedAudio(audioBlob, text, signal, 'Azure Speech');
-  }, [azureApiKey, azureRegion, azureVoice, playGeneratedAudio, voicePace]);
-
-  const speakWithElevenLabs = useCallback(async (text: string, signal: AbortSignal): Promise<void> => {
-    const audioBlob = await synthesizeElevenLabsAudio({
-      apiKey: elevenlabsApiKey,
-      voiceId: elevenlabsVoiceId,
-      modelId: elevenlabsModelId,
-      text,
-      signal,
-    });
-    await playGeneratedAudio(audioBlob, text, signal, 'ElevenLabs', voicePace);
-  }, [elevenlabsApiKey, elevenlabsModelId, elevenlabsVoiceId, playGeneratedAudio, voicePace]);
-
   const speakResponse = useCallback(async (reply: string, signal: AbortSignal) => {
     const text = prepareTextForSpeech(reply);
     if (!text || signal.aborted) return;
+    const speakCloud = async (source: Exclude<VoiceOutput, 'browser-ptbr'>) => {
+      const azure = source === 'azure-ptbr';
+      const eleven = source === 'elevenlabs-flash';
+      const audio = azure
+        ? await synthesizeAzureAudio({ apiKey: azureApiKey, region: azureRegion, voice: azureVoice,
+            input: text, speed: voicePace, signal })
+        : eleven
+          ? await synthesizeElevenLabsAudio({ apiKey: elevenlabsApiKey, voiceId: elevenlabsVoiceId,
+              modelId: elevenlabsModelId, text, signal })
+          : await synthesizeGroqAudio({ credentials: groqCredentials, onCredentialStateChange: onGroqCredentialStateChange,
+              model: GROQ_ENGLISH_MODEL, voice: chatTtsVoice, input: takeCodePoints(text, 1_200), speed: voicePace, signal });
+      const provider = azure ? 'Azure Speech' : eleven ? 'ElevenLabs' : 'Groq';
+      await playSpeechAudio(audioPlayer, audio, { ...playback, text, signal, provider, playbackRate: eleven ? voicePace : 1 });
+      return provider;
+    };
     if (voiceOutput === 'browser-ptbr') {
       try {
         await speakWithBrowser(text, signal);
       } catch (browserVoiceError) {
         if (signal.aborted || browserVoiceError instanceof InterruptedVoiceError) throw browserVoiceError;
 
-        let fallbackName = '';
-        if (azureApiKey.trim() || ttsServerStatus?.azure) {
-          await speakWithAzure(text, signal);
-          fallbackName = 'Azure Speech';
-        } else if (elevenlabsApiKey.trim() || ttsServerStatus?.elevenlabs) {
-          await speakWithElevenLabs(text, signal);
-          fallbackName = 'ElevenLabs';
-        } else {
-          throw browserVoiceError;
-        }
-
+        if (!fallbackVoice) throw browserVoiceError;
+        const fallbackName = await speakCloud(fallbackVoice);
         if (mountedRef.current) {
           setVoiceNotice(`A voz do dispositivo não iniciou; usei ${fallbackName} automaticamente nesta resposta.`);
         }
@@ -705,9 +622,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
     }
 
     try {
-      if (voiceOutput === 'groq-orpheus') await speakWithGroq(text, signal);
-      else if (voiceOutput === 'azure-ptbr') await speakWithAzure(text, signal);
-      else await speakWithElevenLabs(text, signal);
+      await speakCloud(voiceOutput);
     } catch (primaryVoiceError) {
       if (signal.aborted || primaryVoiceError instanceof InterruptedVoiceError) throw primaryVoiceError;
       try {
@@ -721,7 +636,9 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
         throw primaryVoiceError;
       }
     }
-  }, [azureApiKey, elevenlabsApiKey, speakWithAzure, speakWithBrowser, speakWithElevenLabs, speakWithGroq, ttsServerStatus, voiceOutput, voiceOutputName]);
+  }, [audioPlayer, azureApiKey, azureRegion, azureVoice, chatTtsVoice, elevenlabsApiKey, elevenlabsModelId,
+    elevenlabsVoiceId, groqCredentials, onGroqCredentialStateChange, playback, speakWithBrowser, fallbackVoice,
+    voiceOutput, voiceOutputName, voicePace]);
 
   const runConversationTurn = useCallback(async (
     userText: string,
@@ -1413,10 +1330,9 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                 <div>
                   <label htmlFor="voice-chat-output" className="mb-1.5 block text-xs font-semibold text-slate-400">Voz da resposta</label>
                   <select id="voice-chat-output" value={voiceOutput} onChange={(event) => setVoiceOutput(event.target.value as VoiceOutput)} disabled={stage !== 'idle'} className="rv-voice-output">
-                    <option value="browser-ptbr">Voz do sistema</option>
-                    <option value="azure-ptbr">Azure Neural PT-BR</option>
-                    <option value="elevenlabs-flash">ElevenLabs</option>
-                    <option value="groq-orpheus">Groq Orpheus</option>
+                    {Object.entries(VOICE_OUTPUTS).map(([id, output]) => (
+                      <option key={id} value={id}>{id === 'azure-ptbr' ? 'Azure Neural PT-BR' : output.name}</option>
+                    ))}
                   </select>
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
                     {voiceOutput === 'browser-ptbr'
@@ -1428,7 +1344,7 @@ const VoiceChatComponent: React.FC<VoiceChatProps> = ({
                           : `Orpheus ${chatTtsVoice} é indicado para texto em inglês. Para português, escolha uma das outras vozes.`}
                   </p>
                   {voiceOutput !== 'browser-ptbr' && !voiceOutputReady && (
-                    <button type="button" disabled={stage !== 'idle'} onClick={() => onOpenStudio(voiceOutput === 'azure-ptbr' ? 'azure' : voiceOutput === 'groq-orpheus' ? 'groq' : 'elevenlabs')} className="rv-configure-voice">
+                    <button type="button" disabled={stage !== 'idle'} onClick={() => onOpenStudio(VOICE_OUTPUTS[voiceOutput].studio)} className="rv-configure-voice">
                       Configurar no Estúdio
                     </button>
                   )}

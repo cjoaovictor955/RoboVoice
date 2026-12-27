@@ -83,14 +83,23 @@ const pairs: Partial<Record<Part, Part>> = {
 };
 const poses = { idle: 'Repouso', listening: 'Escuta', thinking: 'Pensando', speaking: 'Fala' } as const;
 type Pose = keyof typeof poses;
-const styles = {
-  orb: 'Íris viva',
-  capsule: 'Cápsula',
-  minimal: 'Minimal',
-  digital: 'Digital',
-  anime: 'Anime',
-  pixel: 'Pixel',
+export const EYE_STYLES = [
+  { id: 'orb', name: 'Íris viva' },
+  { id: 'capsule', name: 'Cápsula' },
+  { id: 'minimal', name: 'Minimal' },
+  { id: 'digital', name: 'Digital' },
+  { id: 'anime', name: 'Anime' },
+  { id: 'pixel', name: 'Pixel' },
+] as const;
+
+const units: Partial<Record<DetailKey, string>> = {
+  eyeTilt: '°', browTilt: '°', smile: 'px', arch: 'px', sectors: '', pulseTime: 'ms',
 };
+const positions = [
+  ['x', 'Horizontal', [-160, 160, 0]],
+  ['y', 'Vertical', [-160, 160, 0]],
+  ['scale', 'Tamanho', [35, 250, 100]],
+] as const;
 
 function colorFor(look: Look, profile: AvatarProfile, key: Tint) {
   const primary = look.useProfileColors ? profile.eyeColor || '#22d3ee' : look.primaryColor;
@@ -445,12 +454,11 @@ export function FaceWorkshop({
             {group === 'Olhos' && (
               <label>
                 Modelo de olhos
-                <select value={draft.eyeStyle} onChange={(e) => setStyle(e.target.value as Look['eyeStyle'])}>
-                  {Object.entries(styles).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
+                <select value={draft.eyeStyle} onChange={(e) => {
+                  const option = EYE_STYLES.find(({ id }) => id === e.target.value);
+                  if (option) setStyle(option.id);
+                }}>
+                  {EYE_STYLES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </label>
             )}
@@ -464,26 +472,8 @@ export function FaceWorkshop({
             )}
             {group === 'Boca' && <p>Teste a abertura e a luz interna em Fala, sem usar o microfone.</p>}
             {visible.map((k) => (
-              <Dial
-                key={k}
-                id={'tune-' + k}
-                label={labels[k]}
-                range={FACE_LIMITS[k]}
-                value={d[k]}
-                unit={
-                  k.endsWith('Tilt')
-                    ? '°'
-                    : k === 'smile' || k === 'arch'
-                      ? 'px'
-                      : k === 'sectors'
-                        ? ''
-                        : k === 'pulseTime'
-                          ? 'ms'
-                          : '%'
-                }
-                onEnd={end}
-                onValue={(v) => changeDetail(k, v)}
-              />
+              <Dial key={k} id={'tune-' + k} label={labels[k]} range={FACE_LIMITS[k]} value={d[k]}
+                unit={units[k]} onEnd={end} onValue={(v) => changeDetail(k, v)} />
             ))}
             {group === 'Posição' && (
               <>
@@ -511,32 +501,12 @@ export function FaceWorkshop({
                   />{' '}
                   Mostrar parte
                 </label>
-                <Dial
-                  id="tune-x"
-                  label="Horizontal"
-                  value={selected.x}
-                  range={[-160, 160, 0]}
-                  unit="px"
-                  onEnd={end}
-                  onValue={(x) => move({ x }, 'x')}
-                />
-                <Dial
-                  id="tune-y"
-                  label="Vertical"
-                  value={selected.y}
-                  range={[-160, 160, 0]}
-                  unit="px"
-                  onEnd={end}
-                  onValue={(y) => move({ y }, 'y')}
-                />
-                <Dial
-                  id="tune-scale"
-                  label="Tamanho"
-                  value={Math.round(selected.scale * 100)}
-                  range={[35, 250, 100]}
-                  onEnd={end}
-                  onValue={(v) => move({ scale: v / 100 }, 'scale')}
-                />
+                {positions.map(([field, label, range]) => (
+                  <Dial key={field} id={'tune-' + field} label={label} range={range}
+                    value={field === 'scale' ? Math.round(selected.scale * 100) : selected[field]}
+                    unit={field === 'scale' ? '%' : 'px'} onEnd={end}
+                    onValue={value => move({ [field]: field === 'scale' ? value / 100 : value }, field)} />
+                ))}
                 <button type="button" onClick={() => move({ x: 0, y: 0, scale: 1, visible: true })}>
                   Centralizar e restaurar parte
                 </button>

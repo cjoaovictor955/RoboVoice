@@ -1,7 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateAIChatReply } from '../server/aiChat';
+import { planProvider } from '../server/speechRequest';
 import { prepareAIReply } from '../src/utils/aiChat';
+
+test('limita e projeta o histórico antes do WASM e envia as mesmas mensagens no Pages', async (t) => {
+  const requests: Array<{ messages: Array<{ content: unknown }> }> = [];
+  t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return Response.json({ choices: [{ message: { content: 'ok' } }] });
+  });
+  let extra: unknown = 'campo-privado';
+  for (let i = 0; i < 150; i++) extra = [extra];
+  const params = {
+    provider: 'groq' as const, model: 'qwen/qwen3.8-27b', apiKey: 'chave-ficticia',
+    messages: [{ role: 'user', content: 'Pesquisar' }], enableWebSearch: true, enableCamera: false,
+    toolHistory: [{
+      extra, calls: [
+        { id: 'a', name: 'web_search', arguments: { query: 'olá\ud800', extra } },
+        null, null, { id: 'b', name: 'web_search' },
+      ],
+      results: [{ callId: 'a', name: 'web_search', content: '📷\ud800', extra }],
+    }],
+  };
+  let planned = false;
+  await generateAIChatReply(params, fields => {
+    planned = true;
+    assert.doesNotMatch(JSON.stringify(fields), /campo-privado|chave-ficticia/u);
+    return planProvider('dialog', fields);
+  });
+  await generateAIChatReply(params);
+  assert.ok(planned);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(requests[0].messages[3]?.content, '📷\uFFFD');
+  assert.match(JSON.stringify(requests[0].messages[2]), /olá\uFFFD/u);
+});
 
 test('envia prompt, conhecimento e ferramentas para a Cerebras', async () => {
   const originalFetch = globalThis.fetch;

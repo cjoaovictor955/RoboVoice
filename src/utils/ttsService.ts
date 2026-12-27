@@ -54,12 +54,7 @@ export interface OpenAIVoiceOption {
 
 export const OPENAI_VOICES: OpenAIVoiceOption[] = voiceList(catalog.openai);
 
-export interface ElevenLabsVoiceOption {
-  id: string;
-  name: string;
-  gender: 'female' | 'male';
-  desc: string;
-}
+export type ElevenLabsVoiceOption = OpenAIVoiceOption;
 
 export const ELEVENLABS_VOICES: ElevenLabsVoiceOption[] = voiceList(catalog.elevenlabs);
 
@@ -88,16 +83,7 @@ export function isElevenLabsModelSupported(modelId: string): boolean {
 
 export async function listElevenLabsVoices(apiKey = ''): Promise<ElevenLabsAccountVoice[]> {
   requireSpeechServer();
-  let response: Response;
-  try {
-    response = await fetch('/api/tts/elevenlabs/voices', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-    });
-  } catch {
-    throw new Error('O servidor local de voz não está acessível. Inicie o aplicativo com "npm run dev".');
-  }
+  const response = await postSpeech('elevenlabs/voices', { apiKey });
   if (!response.ok) {
     throw new Error(await readProxyError(response, 'Não foi possível consultar as vozes da ElevenLabs.'));
   }
@@ -148,66 +134,37 @@ export async function getGroqServerStatus(): Promise<GroqServerStatus> {
 }
 
 
-export async function testGroqConnection(options: {
+interface GroqAccess {
   credentials?: GroqCredential[];
   apiKey?: string;
   onCredentialStateChange?: (state: GroqCredentialAttemptState) => void;
-} = {}): Promise<GroqConnectionResult> {
-  const credentials = options.credentials?.length
-    ? options.credentials
-    : options.apiKey?.trim()
-      ? [{ id: 'single-key', label: 'Chave informada', apiKey: options.apiKey.trim() }]
-      : [];
+}
 
-  return await runWithGroqCredentialFailover(credentials, async (credential) => {
+function withGroqAccess<T>(options: GroqAccess, operation: (credential?: GroqCredential) => Promise<T>) {
+  const key = options.apiKey?.trim();
+  const credentials = options.credentials?.length ? options.credentials
+    : key ? [{ id: 'single-key', label: 'Chave informada', apiKey: key }] : [];
+  return runWithGroqCredentialFailover(credentials, operation, options.onCredentialStateChange);
+}
+
+export async function testGroqConnection(options: GroqAccess = {}): Promise<GroqConnectionResult> {
+  return withGroqAccess(options, async (credential) => {
     if (isGitHubPages()) {
       const { directGroqValidation } = await import('./pagesProviders');
       return directGroqValidation(credential?.apiKey);
     }
-    let response: Response;
-    try {
-      response = await fetch('/api/tts/groq/validate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(credential?.apiKey ? { apiKey: credential.apiKey } : {}),
-      });
-    } catch {
-      throw new Error('O servidor de voz não está acessível. Inicie o aplicativo com "npm run dev".');
-    }
+    const response = await postSpeech('groq/validate', { apiKey: credential?.apiKey });
     if (!response.ok) {
       throw await readGroqProxyError(response, 'Não foi possível validar o acesso ao Groq.');
     }
     return await response.json() as GroqConnectionResult;
-  }, options.onCredentialStateChange);
+  });
 }
 
-// Helper: Synthesize with Groq
-export async function synthesizeGroqAudio(params: {
-  apiKey?: string;
-  credentials?: GroqCredential[];
-  onCredentialStateChange?: (state: GroqCredentialAttemptState) => void;
-  model?: string;
-  voice?: string;
-  input: string;
-  speed?: number;
-  signal?: AbortSignal;
-}): Promise<Blob> {
-  requireSpeechServer();
-  const {
-    apiKey = '',
-    credentials: suppliedCredentials,
-    onCredentialStateChange,
-    model = GROQ_ENGLISH_MODEL,
-    voice = 'autumn',
-    input,
-    speed = 1.0,
-    signal,
-  } = params;
-
-  if (!input || !input.trim()) {
-    throw new Error('O texto para sintetizar não pode estar vazio.');
-  }
-  if (countCharacters(input.trim()) > GROQ_MAX_TOTAL_CHARS) {
+export async function synthesizeGroqAudio(params: SpokenInput & GroqAccess & { model?: string }): Promise<Blob> {
+  const { model = GROQ_ENGLISH_MODEL, voice = 'autumn', speed = 1, signal } = params;
+  const input = speechInput(params.input);
+  if (countCharacters(input) > GROQ_MAX_TOTAL_CHARS) {
     throw new Error(`O Groq aceita até ${GROQ_MAX_TOTAL_CHARS} caracteres por síntese neste aplicativo.`);
   }
   if (!isGroqModelSupported(model)) {
@@ -220,26 +177,9 @@ export async function synthesizeGroqAudio(params: {
     throw new Error('A velocidade da voz do Groq deve estar entre 0,5 e 5.');
   }
 
-  const credentials = suppliedCredentials?.length
-    ? suppliedCredentials
-    : apiKey.trim()
-      ? [{ id: 'single-key', label: 'Chave informada', apiKey: apiKey.trim() }]
-      : [];
-
   try {
-    return await runWithGroqCredentialFailover(credentials, async (credential) => {
-      const response = await fetch('/api/tts/groq', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal,
-        body: JSON.stringify({
-          ...(credential?.apiKey ? { apiKey: credential.apiKey } : {}),
-          model,
-          voice,
-          input: input.trim(),
-          speed,
-        }),
-      });
+    return await withGroqAccess(params, async (credential) => {
+      const response = await postSpeech('groq', { apiKey: credential?.apiKey, signal }, { model, voice, input, speed });
 
       if (!response.ok) {
         throw await readGroqProxyError(response, `Falha ao gerar voz no Groq (código ${response.status}).`);
@@ -248,7 +188,7 @@ export async function synthesizeGroqAudio(params: {
       const audio = await response.blob();
       if (audio.size === 0) throw new Error('O Groq não devolveu dados de áudio.');
       return audio;
-    }, onCredentialStateChange);
+    });
   } catch (error) {
     if (signal?.aborted) throw error;
     if (error instanceof GroqProxyError) throw error;
@@ -269,19 +209,28 @@ interface SpokenInput extends SpeechRequest {
 
 const providers = { openai: 'a OpenAI', elevenlabs: 'a ElevenLabs', azure: 'o Azure Speech' };
 
-async function proxyVoice(provider: keyof typeof providers, { apiKey, signal }: SpeechRequest, payload: object) {
-  const name = providers[provider];
-  const key = apiKey?.trim();
-  let response: Response;
+async function postSpeech(
+  endpoint: keyof typeof providers | 'elevenlabs/voices' | 'groq' | 'groq/validate',
+  { apiKey, signal }: SpeechRequest,
+  payload: object = {},
+) {
+  const key = endpoint.startsWith('groq') ? apiKey : apiKey?.trim();
   try {
-    response = await fetch('/api/tts/' + provider, {
+    return await fetch('/api/tts/' + endpoint, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
       body: JSON.stringify({ apiKey: key || undefined, ...payload }),
     });
   } catch (error) {
-    if (signal?.aborted) throw error;
-    throw new Error('O servidor local de voz não está acessível. Inicie o aplicativo com "npm run dev".');
+    // A síntese Groq distingue cancelamento, falha de rede e chave rejeitada.
+    if (signal?.aborted || endpoint === 'groq') throw error;
+    const server = endpoint === 'groq/validate' ? 'servidor de voz' : 'servidor local de voz';
+    throw new Error(`O ${server} não está acessível. Inicie o aplicativo com "npm run dev".`);
   }
+}
+
+async function proxyVoice(provider: keyof typeof providers, request: SpeechRequest, payload: object) {
+  const name = providers[provider];
+  const response = await postSpeech(provider, request, payload);
   if (!response.ok) {
     throw new Error(await readProxyError(response, `Falha ao gerar voz com ${name} (código ${response.status}).`));
   }
@@ -292,8 +241,9 @@ async function proxyVoice(provider: keyof typeof providers, { apiKey, signal }: 
 
 function speechInput(text: string) {
   requireSpeechServer();
-  if (!text.trim()) throw new Error('O texto para sintetizar não pode estar vazio.');
-  return text.trim();
+  const input = text?.trim();
+  if (!input) throw new Error('O texto para sintetizar não pode estar vazio.');
+  return input;
 }
 
 export async function synthesizeOpenAIAudio(params: SpokenInput & { model?: string }) {

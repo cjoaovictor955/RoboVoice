@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { planProvider } from './speechRequest';
 import { GROQ_API_BASE_URL, requestWithTimeout, assertSuccessfulResponse, GroqUpstreamError } from './groqRequests';
 
 export { classifyGroqError, GroqUpstreamError, validateGroqAccess, type FriendlyGroqError } from './groqRequests';
@@ -34,41 +36,20 @@ export async function fetchGroqSpeechChunk(params: {
     return audio;
   });
 
-  const wait = async (delayMs: number) => await new Promise<void>((resolve, reject) => {
-    if (params.signal?.aborted) {
-      reject(params.signal.reason || new DOMException('Operação cancelada.', 'AbortError'));
-      return;
-    }
-    const finish = () => {
-      params.signal?.removeEventListener('abort', abort);
-      resolve();
-    };
-    const timer = setTimeout(finish, delayMs);
-    const abort = () => {
-      clearTimeout(timer);
-      reject(params.signal?.reason || new DOMException('Operação cancelada.', 'AbortError'));
-    };
-    params.signal?.addEventListener('abort', abort, { once: true });
-  });
-
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
     try {
       return await requestChunk();
     } catch (error) {
-      if (!(error instanceof GroqUpstreamError) || attempt === 2) throw error;
-      const retryAfterSeconds = Number(error.retryAfter);
-      const shortRateLimitWait = error.status === 429
-        && Number.isFinite(retryAfterSeconds)
-        && retryAfterSeconds > 0
-        && retryAfterSeconds <= 8;
-      const transientFailure = error.status === 498 || error.status >= 500;
-      if (!shortRateLimitWait && !transientFailure) throw error;
-      const delayMs = shortRateLimitWait
-        ? Math.ceil(retryAfterSeconds * 1_000)
-        : 450 * (2 ** attempt) + Math.round(Math.random() * 120);
-      await wait(delayMs);
+      if (!(error instanceof GroqUpstreamError)) throw error;
+      const ms = planProvider('retry', {
+        status: error.status, seconds: Number(error.retryAfter), attempt, random: Math.random(),
+      });
+      if (ms === null) throw error;
+      try {
+        await delay(ms, undefined, { signal: params.signal });
+      } catch (cancelled) {
+        throw params.signal?.reason ?? cancelled;
+      }
     }
   }
-
-  throw new GroqUpstreamError('O Groq não conseguiu gerar este trecho de áudio.', 502, 'groq_audio_retry_exhausted');
 }

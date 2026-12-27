@@ -15,7 +15,7 @@ import {
   TTSEngineType,
   AppTab,
 } from './types';
-import { PRESET_AVATARS, SAMPLE_TEXTS } from './utils/presets';
+import { AUDIO_FILTER_OPTIONS, EYE_STYLE_OPTIONS, MOUTH_STYLE_OPTIONS, PRESET_AVATARS, SAMPLE_TEXTS } from './utils/presets';
 import { VISEME_TARGETS, advanceVisemes } from './utils/phonemeEngine';
 import { InterruptedVoiceError, playSpeechAudio, playSystemVoice } from './utils/speechPlayback';
 import {
@@ -175,27 +175,55 @@ function loadInitialConversationAppearance(): ConversationAppearance {
   }
 }
 
-const PROFILE_EYE_STYLES = new Set(['cyber_glow', 'segmented_led', 'retina_rings', 'anime_slit', 'pixel_matrix', 'neon_minimal']);
-const PROFILE_MOUTH_STYLES = new Set(['cyber_viseme', 'spectrum_equalizer', 'matrix_dots', 'neon_aperture', 'segmented_bars']);
+const EYE_STYLES = new Set<string>(EYE_STYLE_OPTIONS.map(option => option.id));
+const MOUTH_STYLES = new Set<string>(MOUTH_STYLE_OPTIONS.map(option => option.id));
+const AUDIO_FILTERS = new Set<string>(AUDIO_FILTER_OPTIONS.map(option => option.id));
 const PROFILE_EXPRESSIONS = new Set(['neutral', 'happy', 'talking', 'surprised', 'focused', 'thinking', 'sleepy', 'glitch']);
-const AUDIO_FILTERS = new Set<AudioFilterType>(['natural', 'cyber_robot', 'metallic_echo', 'deep_bass_ai', 'radio_comm']);
 const PROFILE_STORAGE_KEY = 'robovoice_profiles';
 const ACTIVE_PROFILE_STORAGE_KEY = 'robovoice_active_profile';
 const HISTORY_STORAGE_KEY = 'robovoice_history';
 const TTS_ENGINE_STORAGE_KEY = 'robovoice_tts_engine';
 const ROBOT_PRESENTATION_STORAGE_KEY = 'robovoice_robot_presentation';
-const TTS_ENGINES = new Set<TTSEngineType>(['groq', 'azure', 'openai', 'elevenlabs', 'webspeech']);
+const TTS_ENGINES: TTSEngineType[] = ['groq', 'azure', 'openai', 'elevenlabs', 'webspeech'];
 
-function loadInitialTtsEngine(): TTSEngineType {
+function loadInitialTtsEngine(saved: string | null): TTSEngineType {
   if (isPortableFileRuntime() || isGitHubPages()) return 'webspeech';
-  try {
-    const savedEngine = localStorage.getItem(TTS_ENGINE_STORAGE_KEY);
-    if (savedEngine && TTS_ENGINES.has(savedEngine as TTSEngineType)) return savedEngine as TTSEngineType;
-  } catch {
-    // A voz local continua sendo o padrão seguro sem armazenamento.
-  }
-  return 'webspeech';
+  return TTS_ENGINES.find(engine => engine === saved) ?? 'webspeech';
 }
+
+// Preferências persistentes. As chaves dos provedores usam apenas useSessionSecret.
+function useLocalState<T>(key: string, restore: (saved: string | null) => T, serialize: (value: T) => string = String) {
+  const [value, setValue] = useState(() => {
+    try {
+      return restore(localStorage.getItem(key));
+    } catch (error) {
+      console.warn('Não foi possível ler a preferência', key, error);
+      return restore(null);
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, serialize(value));
+    } catch (error) {
+      console.warn('Não foi possível salvar a preferência', key, error);
+    }
+  }, [key, value, serialize]);
+  return [value, setValue] as const;
+}
+
+function restoreList<T>(saved: string | null, valid: (value: unknown) => value is T, fallback: T[]) {
+  const data: unknown = saved ? JSON.parse(saved) : null;
+  const entries = Array.isArray(data) ? data.filter(valid).slice(0, 50) : [];
+  return entries.length ? entries : fallback;
+}
+
+function useSessionSecret(key: string) {
+  const [secret, setSecret] = useState(() => loadSessionSecret(key));
+  useEffect(() => storeSessionSecret(key, secret), [key, secret]);
+  return [secret, setSecret] as const;
+}
+
+const presentationMode = (faceOnly: boolean) => faceOnly ? 'face-only' : 'complete';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -206,8 +234,8 @@ function isStoredProfile(value: unknown): value is AvatarProfile {
   return typeof value.id === 'string'
     && typeof value.name === 'string'
     && typeof value.tagline === 'string'
-    && PROFILE_EYE_STYLES.has(String(value.eyeStyle))
-    && PROFILE_MOUTH_STYLES.has(String(value.mouthStyle))
+    && EYE_STYLES.has(String(value.eyeStyle))
+    && MOUTH_STYLES.has(String(value.mouthStyle))
     && typeof value.eyeColor === 'string'
     && typeof value.mouthColor === 'string'
     && typeof value.chassisColor === 'string'
@@ -217,7 +245,7 @@ function isStoredProfile(value: unknown): value is AvatarProfile {
     && Number.isFinite(value.pitch)
     && Number.isFinite(value.rate)
     && Number.isFinite(value.volume)
-    && AUDIO_FILTERS.has(value.audioFilter as AudioFilterType)
+    && typeof value.audioFilter === 'string' && AUDIO_FILTERS.has(value.audioFilter)
     && PROFILE_EXPRESSIONS.has(String(value.defaultExpression))
     && typeof value.pupilTracking === 'boolean'
     && Number.isFinite(value.blinkInterval);
@@ -226,6 +254,7 @@ function isStoredProfile(value: unknown): value is AvatarProfile {
 function isStoredHistoryItem(value: unknown): value is SpeechHistoryItem {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string'
+    && value.id !== 'hist-1'
     && typeof value.text === 'string'
     && Number.isFinite(value.timestamp)
     && Number.isFinite(value.durationSec)
@@ -235,7 +264,7 @@ function isStoredHistoryItem(value: unknown): value is SpeechHistoryItem {
     && typeof value.lang === 'string'
     && Number.isFinite(value.pitch)
     && Number.isFinite(value.rate)
-    && AUDIO_FILTERS.has(value.audioFilter as AudioFilterType);
+    && typeof value.audioFilter === 'string' && AUDIO_FILTERS.has(value.audioFilter);
 }
 
 // Keep one draft per app instance across tab switches. Only the editor
@@ -258,51 +287,11 @@ function createStudioDraft() {
 }
 
 export default function App({ hosted = false }: { hosted?: boolean }) {
-  // Profiles state & persistence
-  const [profiles, setProfiles] = useState<AvatarProfile[]>(() => {
-    try {
-      const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
-      if (saved) {
-        const parsed: unknown = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const validProfiles = parsed.filter(isStoredProfile).slice(0, 50);
-          if (validProfiles.length > 0) return validProfiles;
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to load profiles from storage', e);
-    }
-    return PRESET_AVATARS;
-  });
-
-  const [activeProfileId, setActiveProfileId] = useState<string>(() => {
-    try {
-      const savedActiveId = localStorage.getItem(ACTIVE_PROFILE_STORAGE_KEY);
-      if (savedActiveId && profiles.some((profile) => profile.id === savedActiveId)) return savedActiveId;
-    } catch (error) {
-      console.warn('Failed to load the active profile', error);
-    }
-    return profiles[0]?.id || 'aura-7';
-  });
-
-  const activeProfile = profiles.find((p) => p.id === activeProfileId) || profiles[0] || PRESET_AVATARS[0];
-
-  // Save profiles
-  useEffect(() => {
-    try {
-      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profiles));
-    } catch (e) {
-      console.warn('Failed to save profiles', e);
-    }
-  }, [profiles]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, activeProfileId);
-    } catch (error) {
-      console.warn('Failed to save the active profile', error);
-    }
-  }, [activeProfileId]);
+  const [profiles, setProfiles] = useLocalState(PROFILE_STORAGE_KEY,
+    saved => restoreList(saved, isStoredProfile, PRESET_AVATARS), JSON.stringify);
+  const [activeProfileId, setActiveProfileId] = useLocalState(ACTIVE_PROFILE_STORAGE_KEY, saved =>
+    saved && profiles.some(profile => profile.id === saved) ? saved : profiles[0]?.id || 'aura-7');
+  const activeProfile = profiles.find(profile => profile.id === activeProfileId) || profiles[0] || PRESET_AVATARS[0];
 
   // Tab navigation: studio | chat | profiles | history | lab
   const [presentRobot, setPresentRobot] = useState(() => new URLSearchParams(window.location.search).get('robo') === '1');
@@ -327,13 +316,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   }, []);
   const [conversationAppearance, setConversationAppearance] = useState(loadInitialConversationAppearance);
   const pendingAppearance = useRef<ConversationAppearance | null>(null);
-  const [faceOnlyMode, setFaceOnlyMode] = useState(() => {
-    try {
-      return localStorage.getItem(ROBOT_PRESENTATION_STORAGE_KEY) !== 'complete';
-    } catch {
-      return true;
-    }
-  });
+  const [faceOnlyMode, setFaceOnlyMode] = useLocalState(ROBOT_PRESENTATION_STORAGE_KEY,
+    saved => saved !== 'complete', presentationMode);
   const [conversationToolActivity, setConversationToolActivity] = useState<ConversationToolActivity>({ kind: 'idle' });
   const [latestConversationPhoto, setLatestConversationPhoto] = useState<CapturedCameraPhoto | null>(null);
   const [isDownloadingProject, setIsDownloadingProject] = useState(false);
@@ -377,13 +361,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     };
   }, [persist]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(ROBOT_PRESENTATION_STORAGE_KEY, faceOnlyMode ? 'face-only' : 'complete');
-    } catch {
-      // O modo visual continua funcionando quando o armazenamento está bloqueado.
-    }
-  }, [faceOnlyMode]);
 
   const handleConversationAppearanceChange = useCallback((appearance: ConversationAppearance) => {
     const sanitized = sanitizeConversationAppearance(appearance);
@@ -430,44 +407,10 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   // Modal State
   const [exportText, setExportText] = useState<string | null>(null);
 
-  // Speech History
-  const [history, setHistory] = useState<SpeechHistoryItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
-      if (saved) {
-        const parsed: unknown = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed
-            .filter(isStoredHistoryItem)
-            .filter((item) => item.id !== 'hist-1')
-            .slice(0, 50);
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to load history', e);
-    }
-    return [];
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
-    } catch (e) {
-      console.warn('Failed to save history', e);
-    }
-  }, [history]);
-
-  // TTS Engine Configuration State
-  const [ttsEngine, setTtsEngine] = useState<TTSEngineType>(loadInitialTtsEngine);
+  const [history, setHistory] = useLocalState(HISTORY_STORAGE_KEY,
+    saved => restoreList(saved, isStoredHistoryItem, []), JSON.stringify);
+  const [ttsEngine, setTtsEngine] = useLocalState(TTS_ENGINE_STORAGE_KEY, loadInitialTtsEngine);
   const [ttsError, setTtsError] = useState('');
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(TTS_ENGINE_STORAGE_KEY, ttsEngine);
-    } catch {
-      // A seleção permanece ativa durante esta abertura mesmo sem armazenamento.
-    }
-  }, [ttsEngine]);
 
   // Groq State
   const [groqVault, setGroqVault] = useState(loadInitialGroqVault);
@@ -476,7 +419,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const [groqModel, setGroqModel] = useState<string>('canopylabs/orpheus-v1-english');
 
   // Azure Speech State — voz neural nativa pt-BR com cota F0 mensal.
-  const [azureApiKey, setAzureApiKey] = useState<string>(() => loadSessionSecret('robovoice_azure_key'));
+  const [azureApiKey, setAzureApiKey] = useSessionSecret('robovoice_azure_key');
   const [azureRegion, setAzureRegion] = useState<string>(AZURE_DEFAULT_REGION);
   const [azureVoice, setAzureVoice] = useState<string>(AZURE_DEFAULT_VOICE);
   const [serverCapabilities, setServerCapabilities] = useState<ServerCapabilities | null>(null);
@@ -484,16 +427,12 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const groqServerConfigured = ttsServerStatus?.groq ?? null;
 
   // OpenAI State
-  const [openaiApiKey, setOpenaiApiKey] = useState<string>(() => {
-    return loadSessionSecret('robovoice_openai_key');
-  });
+  const [openaiApiKey, setOpenaiApiKey] = useSessionSecret('robovoice_openai_key');
   const [openaiVoice, setOpenaiVoice] = useState<string>('alloy');
   const [openaiModel, setOpenaiModel] = useState<string>('tts-1');
 
   // ElevenLabs State
-  const [elevenlabsApiKey, setElevenlabsApiKey] = useState<string>(() => {
-    return loadSessionSecret('robovoice_eleven_key');
-  });
+  const [elevenlabsApiKey, setElevenlabsApiKey] = useSessionSecret('robovoice_eleven_key');
   const [elevenlabsVoiceId, setElevenlabsVoiceId] = useState<string>('21m00Tcm4TlvDq8ikWAM');
   const [elevenlabsModelId, setElevenlabsModelId] = useState<string>('eleven_flash_v2_5');
 
@@ -557,15 +496,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       console.warn('Não foi possível salvar o cofre do Groq apenas nesta sessão.', error);
     }
   }, [groqVault]);
-  useEffect(() => {
-    storeSessionSecret('robovoice_openai_key', openaiApiKey);
-  }, [openaiApiKey]);
-  useEffect(() => {
-    storeSessionSecret('robovoice_eleven_key', elevenlabsApiKey);
-  }, [elevenlabsApiKey]);
-  useEffect(() => {
-    storeSessionSecret('robovoice_azure_key', azureApiKey);
-  }, [azureApiKey]);
 
   useEffect(() => {
     if (isPortableFileRuntime()) return;
@@ -592,7 +522,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const [audioPlayer] = useState(() => new AIAudioController());
   const playingSystemVoice = useRef(false);
   const ttsAbortControllerRef = useRef<AbortController | null>(null);
-  const handleSpeakRef = useRef<((script: string) => Promise<void>) | null>(null);
+  const handleSpeakRef = useRef(handleSpeak);
   const manualVisemeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const cancelStudio = useCallback(() => {
@@ -797,7 +727,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     }
   }, [audioPlayer, handleConversationSpeechFrame, handleConversationSpeechWord, resetPlayback, studioFrame]);
 
-  const handleSpeak = useCallback(async (script: string) => {
+  async function handleSpeak(script: string) {
     const text = script.trim();
     if (!text) return;
     // O desbloqueio deve começar no mesmo gesto, antes de qualquer await.
@@ -875,7 +805,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         setTtsEngine(fallback);
         setTtsError(`${reason} Tentando automaticamente a voz ${name}…`);
         window.setTimeout(() => {
-          if (!signal.aborted) void handleSpeakRef.current?.(text);
+          if (!signal.aborted) void handleSpeakRef.current(text);
         }, 120);
       }
       return;
@@ -933,36 +863,12 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       setTtsError(error instanceof Error ? error.message : 'Falha na conexão com o serviço de voz.');
       resetPlayback();
     }
-  }, [
-    audioPlayer, cancelStudio, handleConversationSpeechWord, playStudioAudio, resetPlayback, studioFrame,
-    pitch,
-    rate,
-    volume,
-    selectedVoiceURI,
-    availableVoices,
-    activeProfile,
-    audioFilter,
-    soundEffectsEnabled,
-    ttsEngine,
-    orderedGroqCredentials,
-    handleGroqCredentialStateChange,
-    groqVoice,
-    groqModel,
-    azureApiKey,
-    azureRegion,
-    azureVoice,
-    openaiApiKey,
-    openaiVoice,
-    openaiModel,
-    elevenlabsApiKey,
-    elevenlabsVoiceId,
-    elevenlabsModelId,
-    ttsServerStatus,
-    prependHistoryItem,
-  ]);
-  handleSpeakRef.current = handleSpeak;
+  }
 
-  const speakFromStudio = useCallback(() => void handleSpeak(studioDraft.getText()), [handleSpeak, studioDraft]);
+  // Os disparos do editor, do histórico e da voz alternativa usam a mesma
+  // configuração já exibida, sem trocar o callback do editor a cada ajuste.
+  useLayoutEffect(() => { handleSpeakRef.current = handleSpeak; });
+  const speakFromStudio = useCallback(() => void handleSpeakRef.current(studioDraft.getText()), [studioDraft]);
   const openAudioExport = useCallback(() => setExportText(studioDraft.getText()), [studioDraft]);
   const dismissTtsError = useCallback(() => setTtsError(''), []);
 
@@ -1034,7 +940,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     : hosted ? PROJECT_DOWNLOAD_PATH : null;
   const saveZipLocally = !publishedZipHref && canSaveProjectToLocalDownloads(window.location);
 
-  const handleDownloadProject = useCallback(() => {
+  const handleDownloadProject = useCallback(async () => {
     if (isDownloadingProject) return;
     if (publishedZipHref) {
       setProjectDownloadFailed(false);
@@ -1052,56 +958,35 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     setProjectDownloadFailed(false);
     setProjectDownloadRetryUrl(request.url);
 
-    if (saveZipLocally) {
-      setProjectDownloadMessage('Gerando o ZIP mais recente e salvando diretamente na pasta Downloads…');
-      void saveProjectToLocalDownloads(abortController.signal)
-        .then((download) => {
-          setProjectDownloadFailed(false);
-          setProjectDownloadMessage(`Salvo com sucesso em ${download.savedPath} · revisão ${download.revision}.`);
-        })
-        .catch((error) => {
-          if (error instanceof DOMException && error.name === 'AbortError') return;
-          setProjectDownloadFailed(true);
-          setProjectDownloadMessage(error instanceof Error ? error.message : 'Não foi possível salvar o ZIP.');
-        })
-        .finally(() => {
-          if (projectDownloadAbortRef.current === abortController) {
-            projectDownloadAbortRef.current = null;
-          }
-          setIsDownloadingProject(false);
-          setProjectDownloadRequest(createProjectDownloadRequest());
+    try {
+      if (saveZipLocally) {
+        setProjectDownloadMessage('Gerando o ZIP mais recente e salvando diretamente na pasta Downloads…');
+        const download = await saveProjectToLocalDownloads(abortController.signal);
+        setProjectDownloadMessage(`Salvo com sucesso em ${download.savedPath} · revisão ${download.revision}.`);
+      } else {
+        const progressMessages: Record<ProjectDownloadStage, string> = {
+          pending: 'Pedido enviado ao navegador. Aguardando o servidor iniciar…',
+          preparing: 'Compilando o modo portátil e reunindo o código mais recente…',
+          streaming: 'ZIP pronto. Enviando o arquivo para o navegador…',
+          complete: 'Download entregue ao navegador.',
+          error: 'Não foi possível preparar o ZIP.',
+        };
+        const download = await monitorProjectDownload(request, {
+          signal: abortController.signal,
+          onProgress: stage => setProjectDownloadMessage(progressMessages[stage]),
         });
-      return;
-    }
-
-    const progressMessages: Record<ProjectDownloadStage, string> = {
-      pending: 'Pedido enviado ao navegador. Aguardando o servidor iniciar…',
-      preparing: 'Compilando o modo portátil e reunindo o código mais recente…',
-      streaming: 'ZIP pronto. Enviando o arquivo para o navegador…',
-      complete: 'Download entregue ao navegador.',
-      error: 'Não foi possível preparar o ZIP.',
-    };
-
-    void monitorProjectDownload(request, {
-      signal: abortController.signal,
-      onProgress: (stage) => setProjectDownloadMessage(progressMessages[stage]),
-    })
-      .then((download) => {
-        setProjectDownloadFailed(false);
         setProjectDownloadMessage(`Download enviado: ${download.filename} · revisão ${download.revision}. Se ele não apareceu, use “Download direto”.`);
-      })
-      .catch((error) => {
-        if (error instanceof DOMException && error.name === 'AbortError') return;
-        setProjectDownloadFailed(true);
-        setProjectDownloadMessage(error instanceof Error ? error.message : 'Não foi possível baixar o ZIP.');
-      })
-      .finally(() => {
-        if (projectDownloadAbortRef.current === abortController) {
-          projectDownloadAbortRef.current = null;
-        }
-        setIsDownloadingProject(false);
-        setProjectDownloadRequest(createProjectDownloadRequest());
-      });
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      setProjectDownloadFailed(true);
+      const fallback = saveZipLocally ? 'Não foi possível salvar o ZIP.' : 'Não foi possível baixar o ZIP.';
+      setProjectDownloadMessage(error instanceof Error ? error.message : fallback);
+    } finally {
+      if (projectDownloadAbortRef.current === abortController) projectDownloadAbortRef.current = null;
+      setIsDownloadingProject(false);
+      setProjectDownloadRequest(createProjectDownloadRequest());
+    }
   }, [isDownloadingProject, projectDownloadRequest, publishedZipHref, saveZipLocally]);
 
   useEffect(() => () => projectDownloadAbortRef.current?.abort(), []);
@@ -1134,7 +1019,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     setStudioUtterance(item.text);
     setPitch(item.pitch);
     setRate(item.rate);
-    setVolume(item.volume ?? matchedProfile?.volume ?? volume);
+    const playbackVolume = item.volume ?? matchedProfile?.volume ?? volume;
+    setVolume(playbackVolume);
     setAudioFilter(item.audioFilter);
     if (matchedProfile) {
       setActiveProfileId(matchedProfile.id);
@@ -1147,7 +1033,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       if (storedAudio) {
         setWordsList(item.text.split(/\s+/u).filter(Boolean));
         setIsSpeaking(true);
-        await playStudioAudio(storedAudio, item.text, item.volume ?? matchedProfile?.volume ?? volume,
+        await playStudioAudio(storedAudio, item.text, playbackVolume,
           signal, matchedProfile?.defaultExpression || activeProfile.defaultExpression);
         return;
       }
@@ -1173,7 +1059,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       setSelectedVoiceURI(item.voiceId);
     }
     setTimeout(() => {
-      if (!signal.aborted) void handleSpeakRef.current?.(item.text);
+      if (!signal.aborted) void handleSpeakRef.current(item.text);
     }, 100);
   };
 
@@ -1181,16 +1067,10 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const handleExportHistoryAudio = async (item: SpeechHistoryItem, format: 'mp3' | 'wav') => {
     try {
       const storedAudio = item.hasStoredAudio ? await loadHistoryAudio(item.id) : null;
-      let blob: Blob;
-      if (storedAudio) {
-        if ((format === 'mp3' && storedAudio.type.includes('mpeg')) || (format === 'wav' && storedAudio.type.includes('wav'))) {
-          blob = storedAudio;
-        } else {
-          const decoded = await audioBlobToBuffer(storedAudio);
-          blob = format === 'mp3' ? await audioBufferToMp3Blob(decoded, 192) : await audioBufferToWavBlob(decoded);
-        }
-      } else {
-        const buffer = await generateRoboticAudioBuffer(item.text, item.pitch, item.rate, item.audioFilter);
+      let blob = storedAudio;
+      if (!blob || !blob.type.includes(format === 'mp3' ? 'mpeg' : 'wav')) {
+        const buffer = blob ? await audioBlobToBuffer(blob)
+          : await generateRoboticAudioBuffer(item.text, item.pitch, item.rate, item.audioFilter);
         blob = format === 'mp3' ? await audioBufferToMp3Blob(buffer, 192) : await audioBufferToWavBlob(buffer);
       }
       const url = URL.createObjectURL(blob);
@@ -1252,6 +1132,23 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
     }
   };
 
+  const face = {
+    profile: activeProfile, currentMorph, expression, isSpeaking, audioLevel, activeWord,
+    faceOnly: faceOnlyMode, onFaceOnlyChange: setFaceOnlyMode,
+  };
+  const conversationFace = {
+    ...face, appearance: conversationAppearance, onAppearanceChange: handleConversationAppearanceChange,
+  };
+  // A conversa não recebe a chave OpenAI do Estúdio. As credenciais de Groq
+  // seguem a ordem salva no editor e a ordem de tentativa nos consumidores.
+  const conversationVoice = {
+    onGroqCredentialStateChange: handleGroqCredentialStateChange, groqVoice,
+    azureApiKey, azureRegion, azureVoice, elevenlabsApiKey, elevenlabsVoiceId, elevenlabsModelId,
+  };
+  const studioVoice = {
+    ...conversationVoice, pitch, rate, audioFilter, ttsEngine, groqModel, openaiApiKey, openaiVoice, openaiModel,
+  };
+
   return (
     <Economy.Provider value={economy}>
     <div inert={presentRobot} className="relative min-h-screen text-slate-100 flex flex-col font-sans">
@@ -1287,18 +1184,9 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         {activeTab === 'studio' && (
           <div className="rv-studio-layout">
             <ConversationFace
-              profile={activeProfile}
-              currentMorph={currentMorph}
-              expression={expression}
-              isSpeaking={isSpeaking}
-              audioLevel={audioLevel}
-              activeWord={activeWord}
+              {...conversationFace}
               spokenText={isSpeaking ? studioUtterance : ''}
               stage={isSpeaking ? 'speaking' : isSynthesizing ? 'thinking' : 'idle'}
-              appearance={conversationAppearance}
-              onAppearanceChange={handleConversationAppearanceChange}
-              faceOnly={faceOnlyMode}
-              onFaceOnlyChange={setFaceOnlyMode}
               className="rv-studio-face min-w-0 max-w-full xl:sticky xl:top-[5.5rem]"
             />
             <Suspense fallback={<p role="status">Carregando estúdio…</p>}>
@@ -1313,13 +1201,11 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             onResume={handleResume}
             onStop={handleStop}
             onExportClick={openAudioExport}
-            pitch={pitch}
+            {...studioVoice}
             setPitch={setPitch}
-            rate={rate}
             setRate={setRate}
             volume={volume}
             setVolume={setVolume}
-            audioFilter={audioFilter}
             setAudioFilter={setAudioFilter}
             expression={expression}
             setExpression={setExpression}
@@ -1328,7 +1214,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             setSelectedVoiceURI={setSelectedVoiceURI}
             activeWordIndex={activeWordIndex}
             wordsList={wordsList}
-            ttsEngine={ttsEngine}
             setTtsEngine={setTtsEngine}
             groqCredentials={groqVault.credentials}
             activeGroqCredentialId={groqVault.activeId}
@@ -1336,32 +1221,20 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             onAddGroqCredential={addGroqCredential}
             onRemoveGroqCredential={removeGroqCredential}
             onSelectGroqCredential={selectGroqCredential}
-            onGroqCredentialStateChange={handleGroqCredentialStateChange}
-            groqVoice={groqVoice}
             setGroqVoice={setGroqVoice}
-            groqModel={groqModel}
             setGroqModel={setGroqModel}
             groqServerConfigured={groqServerConfigured}
             ttsServerStatus={ttsServerStatus}
             ttsError={ttsError}
             onDismissTtsError={dismissTtsError}
-            openaiApiKey={openaiApiKey}
             setOpenaiApiKey={setOpenaiApiKey}
-            openaiVoice={openaiVoice}
             setOpenaiVoice={setOpenaiVoice}
-            openaiModel={openaiModel}
             setOpenaiModel={setOpenaiModel}
-            azureApiKey={azureApiKey}
             setAzureApiKey={setAzureApiKey}
-            azureRegion={azureRegion}
             setAzureRegion={setAzureRegion}
-            azureVoice={azureVoice}
             setAzureVoice={setAzureVoice}
-            elevenlabsApiKey={elevenlabsApiKey}
             setElevenlabsApiKey={setElevenlabsApiKey}
-            elevenlabsVoiceId={elevenlabsVoiceId}
             setElevenlabsVoiceId={setElevenlabsVoiceId}
-            elevenlabsModelId={elevenlabsModelId}
             setElevenlabsModelId={setElevenlabsModelId}
             />
             </Suspense>
@@ -1371,21 +1244,12 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         {activeTab === 'chat' && (
           <div className="rv-chat-layout">
             <ConversationFace
-              profile={activeProfile}
-              currentMorph={currentMorph}
-              expression={expression}
-              isSpeaking={isSpeaking}
-              audioLevel={audioLevel}
-              activeWord={activeWord}
+              {...conversationFace}
               spokenText={conversationUtterance}
               stage={conversationStage}
               presenting={presentRobot}
               onPresentingChange={setPresentRobot}
               onFullscreenVoiceTarget={setFullscreenVoiceTarget}
-              appearance={conversationAppearance}
-              onAppearanceChange={handleConversationAppearanceChange}
-              faceOnly={faceOnlyMode}
-              onFaceOnlyChange={setFaceOnlyMode}
               toolActivity={conversationToolActivity}
               latestPhoto={latestConversationPhoto}
               onDismissPhoto={() => setLatestConversationPhoto(null)}
@@ -1396,16 +1260,9 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
               <VoiceChat
                 fullscreenVoiceTarget={fullscreenVoiceTarget}
                 groqCredentials={orderedGroqCredentials}
-                onGroqCredentialStateChange={handleGroqCredentialStateChange}
+                {...conversationVoice}
                 aiServerStatus={serverCapabilities?.ai}
-                groqVoice={groqVoice}
                 ttsServerStatus={ttsServerStatus}
-                azureApiKey={azureApiKey}
-                azureRegion={azureRegion}
-                azureVoice={azureVoice}
-                elevenlabsApiKey={elevenlabsApiKey}
-                elevenlabsVoiceId={elevenlabsVoiceId}
-                elevenlabsModelId={elevenlabsModelId}
                 volume={volume}
                 onOpenStudio={openStudioFromChat}
                 onStageChange={handleConversationStageChange}
@@ -1470,15 +1327,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
           <div className="rv-lab-layout">
             <Suspense fallback={<div className="py-16 text-center text-sm text-slate-400">Carregando rosto...</div>}>
               <RobotFace
-                profile={activeProfile}
+                {...face}
                 activeViseme={activeViseme}
-                currentMorph={currentMorph}
-                expression={expression}
-                isSpeaking={isSpeaking}
-                audioLevel={audioLevel}
-                activeWord={activeWord}
-                faceOnly={faceOnlyMode}
-                onFaceOnlyChange={setFaceOnlyMode}
                 className="min-w-0 max-w-full xl:sticky xl:top-[5.5rem] xl:min-h-[560px]"
                 onEyeClick={() => {
                   setExpression((prev) => (prev === 'glitch' ? 'happy' : 'glitch'));
@@ -1505,23 +1355,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             onClose={() => setExportText(null)}
             text={exportText}
             profile={activeProfile}
-            pitch={pitch}
-            rate={rate}
-            audioFilter={audioFilter}
-            ttsEngine={ttsEngine}
+            {...studioVoice}
             groqCredentials={orderedGroqCredentials}
-            onGroqCredentialStateChange={handleGroqCredentialStateChange}
-            groqVoice={groqVoice}
-            groqModel={groqModel}
-            openaiApiKey={openaiApiKey}
-            openaiVoice={openaiVoice}
-            openaiModel={openaiModel}
-            elevenlabsApiKey={elevenlabsApiKey}
-            elevenlabsVoiceId={elevenlabsVoiceId}
-            elevenlabsModelId={elevenlabsModelId}
-            azureApiKey={azureApiKey}
-            azureRegion={azureRegion}
-            azureVoice={azureVoice}
           />
         </Suspense>
       )}

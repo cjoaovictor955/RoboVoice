@@ -5,8 +5,7 @@ import path from "path";
 import dotenv from "dotenv";
 import { getNodeAudioCore } from "./server/nodeAudioCore";
 import { installDesktop, reportDesktopStart } from "./desktop/server.mjs";
-import { GROQ_MODELS } from "./src/utils/groqConfig";
-import { planSpeech } from "./server/speechRequest";
+import { planProvider, planSpeech, providerText } from "./server/speechRequest";
 import {
   GroqUpstreamError,
   fetchGroqSpeechChunk,
@@ -109,7 +108,6 @@ async function sendExternalTtsUpstreamError(
   provider: "OpenAI" | "ElevenLabs" | "Azure",
   response: Response,
 ): Promise<express.Response> {
-  const providerWithArticle = provider === "Azure" ? "do Azure Speech" : `da ${provider}`;
   const retryAfter = response.headers.get("retry-after");
   if (retryAfter) res.set("Retry-After", retryAfter);
   try {
@@ -118,46 +116,21 @@ async function sendExternalTtsUpstreamError(
     // A resposta de erro já será descartada; falhas ao cancelar o fluxo não mudam a orientação ao usuário.
   }
 
-  if (response.status === 401) {
-    return res.status(401).json({
-      error: `A chave ${providerWithArticle} é inválida ou foi revogada.`,
-      code: `${provider.toLowerCase()}_invalid_api_key`,
-    });
-  }
-  if (response.status === 403) {
-    return res.status(403).json({
-      error: `A conta ${providerWithArticle} não tem permissão para usar esta voz ou modelo.`,
-      code: `${provider.toLowerCase()}_access_denied`,
-    });
-  }
-  if (response.status === 429) {
-    return res.status(429).json({
-      error: `O limite de uso ${providerWithArticle} foi atingido. Aguarde e tente novamente.`,
-      code: `${provider.toLowerCase()}_rate_limit`,
-    });
-  }
-  if (response.status >= 400 && response.status < 500) {
-    return res.status(400).json({
-      error: `A ${provider} rejeitou a configuração de voz enviada. Revise o modelo e a voz.`,
-      code: `${provider.toLowerCase()}_invalid_request`,
-    });
-  }
-  return res.status(502).json({
-    error: `O serviço da ${provider} está indisponível no momento. Tente novamente.`,
-    code: `${provider.toLowerCase()}_unavailable`,
-  });
+  const { status, ...body } = planProvider("error", { provider, status: response.status });
+  return res.status(status).json(body);
 }
 
 async function readLimitedAudioResponse(response: Response): Promise<Buffer | null> {
   const declaredLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_EXTERNAL_TTS_AUDIO_BYTES) {
+  const type = response.headers.get("content-type")?.toLowerCase() || "";
+  if ((!type.startsWith("audio/") && !type.startsWith("application/octet-stream"))
+    || (Number.isFinite(declaredLength) && declaredLength > MAX_EXTERNAL_TTS_AUDIO_BYTES)) {
     await response.body?.cancel().catch(() => undefined);
     return null;
   }
-  if (!response.body) return Buffer.alloc(0);
-
+  if (!response.body) return null;
   const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
+  const chunks: Uint8Array[] = [];
   let byteLength = 0;
   while (true) {
     const { done, value } = await reader.read();
@@ -167,60 +140,41 @@ async function readLimitedAudioResponse(response: Response): Promise<Buffer | nu
       await reader.cancel().catch(() => undefined);
       return null;
     }
-    chunks.push(Buffer.from(value));
+    chunks.push(value);
   }
-  return Buffer.concat(chunks, byteLength);
+  return byteLength ? Buffer.concat(chunks, byteLength) : null;
 }
 
-function isExpectedExternalAudioResponse(response: Response, byteLength: number): boolean {
-  const contentType = response.headers.get("content-type")?.toLowerCase() || "";
-  return byteLength > 0
-    && byteLength <= MAX_EXTERNAL_TTS_AUDIO_BYTES
-    && (contentType.startsWith("audio/") || contentType.startsWith("application/octet-stream"));
-}
+const upstream = {
+  groq: [GroqUpstreamError, "O serviço de voz encontrou um erro interno. Tente novamente."],
+  ai_chat: [AIChatUpstreamError, "O serviço de conversa encontrou um erro interno. Tente novamente."],
+  web_search: [WebSearchUpstreamError, "A pesquisa na Web encontrou um erro interno. Tente novamente."],
+} as const;
 
-function sendGroqError(res: express.Response, error: unknown) {
-  if (res.destroyed || res.headersSent) return res;
-  if (error instanceof GroqUpstreamError) {
-    if (error.retryAfter) res.set("Retry-After", error.retryAfter);
-    return res.status(error.status).json({
-      error: error.message,
-      code: error.code,
-      ...(error.actionUrl ? { actionUrl: error.actionUrl } : {}),
-    });
-  }
-
-  console.error("Falha interna no serviço de voz do Groq:", error);
-  return res.status(500).json({
-    error: "O serviço de voz encontrou um erro interno. Tente novamente.",
-    code: "groq_internal_error",
-  });
-}
-
-function sendAIChatError(res: express.Response, error: unknown) {
-  if (res.destroyed || res.headersSent) return res;
-  if (error instanceof AIChatUpstreamError) {
-    if (error.retryAfter) res.set("Retry-After", error.retryAfter);
-    return res.status(error.status).json({ error: error.message, code: error.code });
-  }
-  console.error("Falha interna no serviço de conversa multi-nuvem:", error);
-  return res.status(500).json({
-    error: "O serviço de conversa encontrou um erro interno. Tente novamente.",
-    code: "ai_chat_internal_error",
-  });
-}
-
-function sendWebSearchError(res: express.Response, error: unknown) {
-  if (res.destroyed || res.headersSent) return res;
-  if (error instanceof WebSearchUpstreamError) {
-    if (error.retryAfter) res.set("Retry-After", error.retryAfter);
-    return res.status(error.status).json({ error: error.message, code: error.code });
-  }
-  console.error("Falha interna na pesquisa Web:", error);
-  return res.status(500).json({
-    error: "A pesquisa na Web encontrou um erro interno. Tente novamente.",
-    code: "web_search_internal_error",
-  });
+function providerRoute(
+  service: keyof typeof upstream,
+  timeoutMs: number,
+  run: (req: express.Request, res: express.Response, signal: AbortSignal) => Promise<express.Response>,
+): express.RequestHandler {
+  const [UpstreamError, message] = upstream[service];
+  return async (req, res) => {
+    const scope = createRequestAbortScope(req, res, timeoutMs);
+    try {
+      await run(req, res, scope.signal);
+    } catch (error) {
+      if (res.destroyed || res.headersSent) return;
+      if (error instanceof UpstreamError) {
+        if (error.retryAfter) res.set("Retry-After", error.retryAfter);
+        const actionUrl = error instanceof GroqUpstreamError ? error.actionUrl : undefined;
+        res.status(error.status).json({ error: error.message, code: error.code, actionUrl });
+      } else {
+        console.error("Falha interna", service, error instanceof Error ? error.name : "desconhecida");
+        res.status(500).json({ error: message, code: service + "_internal_error" });
+      }
+    } finally {
+      scope.dispose();
+    }
+  };
 }
 
 function createRequestAbortScope(
@@ -243,24 +197,6 @@ function createRequestAbortScope(
       res.removeListener("close", abortIfOpen);
     },
   };
-}
-
-function hasExpectedAudioSignature(buffer: Buffer, mimeType: string): boolean {
-  if (mimeType === "audio/webm") {
-    return buffer.length >= 4 && buffer.subarray(0, 4).equals(Buffer.from([0x1A, 0x45, 0xDF, 0xA3]));
-  }
-  if (mimeType === "audio/ogg") return buffer.toString("ascii", 0, 4) === "OggS";
-  if (mimeType === "audio/wav" || mimeType === "audio/x-wav") {
-    return buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WAVE";
-  }
-  if (mimeType === "audio/mp4" || mimeType === "audio/m4a" || mimeType === "audio/x-m4a") {
-    return buffer.toString("ascii", 4, 8) === "ftyp";
-  }
-  if (mimeType === "audio/mpeg" || mimeType === "audio/mp3") {
-    return buffer.toString("ascii", 0, 3) === "ID3"
-      || (buffer.length >= 2 && buffer[0] === 0xFF && (buffer[1] & 0xE0) === 0xE0);
-  }
-  return false;
 }
 
 async function startServer() {
@@ -292,11 +228,13 @@ async function startServer() {
     limits: { fileSize: 15 * 1024 * 1024, files: 1 },
     fileFilter: (_req, file, callback) => {
       const baseMimeType = file.mimetype.toLowerCase().split(";", 1)[0].trim();
-      const allowedTypes = new Set([
-        "audio/webm", "audio/ogg", "audio/mp4", "audio/m4a", "audio/x-m4a",
-        "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav",
-      ]);
-      if (allowedTypes.has(baseMimeType)) return callback(null, true);
+      let allowed: boolean;
+      try {
+        allowed = planProvider("recording", { mime: baseMimeType });
+      } catch {
+        return callback(new Error("Não foi possível validar a gravação."));
+      }
+      if (allowed) return callback(null, true);
       return callback(new Error("Envie uma gravação de áudio válida."));
     },
   }).single("audio");
@@ -464,7 +402,7 @@ async function startServer() {
     res.json(readServerCapabilities(process.env).ai);
   });
 
-  app.post("/api/ai/respond", async (req, res) => {
+  app.post("/api/ai/respond", providerRoute("ai_chat", 80_000, async (req, res, signal) => {
     const providerId = req.body?.provider;
     if (!isAIProviderId(providerId)) {
       return res.status(400).json({ error: "Selecione um provedor de IA suportado.", code: "ai_provider_invalid" });
@@ -483,29 +421,22 @@ async function startServer() {
       return res.status(400).json({ error: "O modelo selecionado não é suportado nesta nuvem.", code: "ai_model_invalid" });
     }
     const tools = isRecordLike(req.body?.tools) ? req.body.tools : {};
-    const abortScope = createRequestAbortScope(req, res, 80_000);
-    try {
-      const result = await generateAIChatReply({
-        provider: providerId,
-        apiKey: key,
-        model,
-        messages: req.body?.messages,
-        systemPrompt: req.body?.systemPrompt,
-        knowledge: req.body?.knowledge,
-        enableWebSearch: tools.webSearch === true,
-        enableCamera: tools.camera === true,
-        toolHistory: req.body?.toolHistory,
-        signal: abortScope.signal,
-      });
-      return res.json(result);
-    } catch (error) {
-      return sendAIChatError(res, error);
-    } finally {
-      abortScope.dispose();
-    }
-  });
+    const result = await generateAIChatReply({
+      provider: providerId,
+      apiKey: key,
+      model,
+      messages: req.body?.messages,
+      systemPrompt: req.body?.systemPrompt,
+      knowledge: req.body?.knowledge,
+      enableWebSearch: tools.webSearch === true,
+      enableCamera: tools.camera === true,
+      toolHistory: req.body?.toolHistory,
+      signal,
+    }, fields => planProvider("dialog", fields));
+    return res.json(result);
+  }));
 
-  app.post("/api/tools/web-search", async (req, res) => {
+  app.post("/api/tools/web-search", providerRoute("web_search", 25_000, async (req, res, signal) => {
     const key = resolveApiKey(req.body?.apiKey, process.env.BRAVE_SEARCH_API_KEY);
     if (!key) {
       return res.status(400).json({
@@ -517,18 +448,11 @@ async function startServer() {
     if (!query.trim()) {
       return res.status(400).json({ error: "Digite o que deve ser pesquisado.", code: "brave_query_missing" });
     }
-    const abortScope = createRequestAbortScope(req, res, 25_000);
-    try {
-      const results = await searchBraveWeb({ apiKey: key, query, signal: abortScope.signal });
-      return res.json({ results });
-    } catch (error) {
-      return sendWebSearchError(res, error);
-    } finally {
-      abortScope.dispose();
-    }
-  });
+    const results = await searchBraveWeb({ apiKey: key, query, signal });
+    return res.json({ results });
+  }));
 
-  app.post("/api/voice-chat/groq/transcribe", parseVoiceRecording, async (req, res) => {
+  app.post("/api/voice-chat/groq/transcribe", parseVoiceRecording, providerRoute("groq", 70_000, async (req, res, signal) => {
     const key = resolveApiKey(req.body?.apiKey, process.env.GROQ_API_KEY);
     if (!key) {
       return res.status(400).json({
@@ -552,31 +476,25 @@ async function startServer() {
       });
     }
     const recordingMimeType = req.file.mimetype.toLowerCase().split(";", 1)[0].trim();
-    if (!hasExpectedAudioSignature(req.file.buffer, recordingMimeType)) {
+    const header = Array.from(req.file.buffer.subarray(0, 12));
+    if (!planProvider("recording", { mime: recordingMimeType, header })) {
       return res.status(400).json({
         error: "O conteúdo da gravação não corresponde a um formato de áudio aceito.",
         code: "voice_recording_signature_invalid",
       });
     }
 
-    const abortScope = createRequestAbortScope(req, res, 70_000);
-    try {
-      const text = await transcribeGroqRecording({
-        apiKey: key,
-        audio: req.file.buffer,
-        mimeType: recordingMimeType,
-        signal: abortScope.signal,
-        model: transcriptionModel,
-      });
-      return res.json({ text });
-    } catch (error) {
-      return sendGroqError(res, error);
-    } finally {
-      abortScope.dispose();
-    }
-  });
+    const text = await transcribeGroqRecording({
+      apiKey: key,
+      audio: req.file.buffer,
+      mimeType: recordingMimeType,
+      signal,
+      model: transcriptionModel,
+    });
+    return res.json({ text });
+  }));
 
-  app.post("/api/voice-chat/groq/respond", async (req, res) => {
+  app.post("/api/voice-chat/groq/respond", providerRoute("groq", 70_000, async (req, res, signal) => {
     const key = resolveApiKey(req.body?.apiKey, process.env.GROQ_API_KEY);
     if (!key) {
       return res.status(400).json({
@@ -600,18 +518,11 @@ async function startServer() {
       });
     }
 
-    const abortScope = createRequestAbortScope(req, res, 70_000);
-    try {
-      const result = await generateGroqVoiceReply({ apiKey: key, model, messages, signal: abortScope.signal });
-      return res.json(result);
-    } catch (error) {
-      return sendGroqError(res, error);
-    } finally {
-      abortScope.dispose();
-    }
-  });
+    const result = await generateGroqVoiceReply({ apiKey: key, model, messages, signal });
+    return res.json(result);
+  }));
 
-  app.post("/api/tts/groq/validate", async (req, res) => {
+  app.post("/api/tts/groq/validate", providerRoute("groq", 55_000, async (req, res, signal) => {
     const key = resolveApiKey(req.body?.apiKey, process.env.GROQ_API_KEY);
     if (!key) {
       return res.status(400).json({
@@ -620,65 +531,50 @@ async function startServer() {
       });
     }
 
-    const abortScope = createRequestAbortScope(req, res, 55_000);
-    try {
-      const modelIds = await validateGroqAccess(key, abortScope.signal);
-      const supportedIds = new Set(GROQ_MODELS.map((model) => model.id));
-      const availableModels = modelIds.filter((modelId) => supportedIds.has(modelId));
-      if (availableModels.length === 0) {
-        return res.status(403).json({
-          error: "A chave é válida, mas nenhum modelo Orpheus está disponível para esta conta.",
-          code: "groq_tts_unavailable",
-        });
-      }
-      return res.json({ ok: true, availableModels });
-    } catch (error) {
-      return sendGroqError(res, error);
-    } finally {
-      abortScope.dispose();
+    const modelIds = await validateGroqAccess(key, signal);
+    const availableModels = planProvider("models", { models: modelIds.filter((id) => typeof id === "string") });
+    if (availableModels.length === 0) {
+      return res.status(403).json({
+        error: "A chave é válida, mas nenhum modelo Orpheus está disponível para esta conta.",
+        code: "groq_tts_unavailable",
+      });
     }
-  });
+    return res.json({ ok: true, availableModels });
+  }));
 
   // Groq Text-to-Speech Proxy
-  app.post("/api/tts/groq", async (req, res) => {
-    const abortScope = createRequestAbortScope(req, res, 120_000);
-    try {
-      const key = resolveApiKey(req.body?.apiKey, process.env.GROQ_API_KEY);
-      if (!key) return res.status(400).json({
-        error: "Informe uma chave da API do Groq na tela ou configure GROQ_API_KEY no servidor.",
-        code: "groq_missing_api_key",
-      });
-      const plan = planSpeech("groq", req.body || {});
-      if ("error" in plan) return res.status(400).json(plan);
-      if (!("chunks" in plan)) throw new Error("Plano Orpheus inválido.");
-      const { model, voice, speed, chunks } = plan;
-      const wavChunks: Buffer[] = [];
-      for (const chunk of chunks) {
-        wavChunks.push(await fetchGroqSpeechChunk({
-          apiKey: key,
-          model,
-          voice,
-          input: chunk,
-          speed,
-          signal: abortScope.signal,
-        }));
-      }
-
-      const audioBuffer = mergeWavBuffers(wavChunks, wavChunks.length > 1 ? getNodeAudioCore() : null);
-      res.set({
-        "Content-Type": "audio/wav",
-        "Content-Length": audioBuffer.length.toString(),
-        "Cache-Control": "no-cache",
-        "X-Groq-Chunk-Count": chunks.length.toString(),
-      });
-
-      return res.send(audioBuffer);
-    } catch (error) {
-      return sendGroqError(res, error);
-    } finally {
-      abortScope.dispose();
+  app.post("/api/tts/groq", providerRoute("groq", 120_000, async (req, res, signal) => {
+    const key = resolveApiKey(req.body?.apiKey, process.env.GROQ_API_KEY);
+    if (!key) return res.status(400).json({
+      error: "Informe uma chave da API do Groq na tela ou configure GROQ_API_KEY no servidor.",
+      code: "groq_missing_api_key",
+    });
+    const plan = planSpeech("groq", req.body || {});
+    if ("error" in plan) return res.status(400).json(plan);
+    if (!("chunks" in plan)) throw new Error("Plano Orpheus inválido.");
+    const { model, voice, speed, chunks } = plan;
+    const wavChunks: Buffer[] = [];
+    for (const chunk of chunks) {
+      wavChunks.push(await fetchGroqSpeechChunk({
+        apiKey: key,
+        model,
+        voice,
+        input: chunk,
+        speed,
+        signal,
+      }));
     }
-  });
+
+    const audioBuffer = mergeWavBuffers(wavChunks, wavChunks.length > 1 ? getNodeAudioCore() : null);
+    res.set({
+      "Content-Type": "audio/wav",
+      "Content-Length": audioBuffer.length.toString(),
+      "Cache-Control": "no-cache",
+      "X-Groq-Chunk-Count": chunks.length.toString(),
+    });
+
+    return res.send(audioBuffer);
+  }));
 
   app.post("/api/tts/elevenlabs/voices", async (req, res) => {
     const abortScope = createRequestAbortScope(req, res, 25_000);
@@ -703,20 +599,15 @@ async function startServer() {
           code: "elevenlabs_invalid_voice_catalog",
         });
       }
-      const voices = payload.voices.slice(0, 100).flatMap((voice): Array<Record<string, string>> => {
-        if (!isRecordLike(voice)
-          || typeof voice.voice_id !== "string"
-          || !/^[A-Za-z0-9_-]{5,100}$/u.test(voice.voice_id)
-          || typeof voice.name !== "string"
-          || !voice.name.trim()) return [];
-        const labels = isRecordLike(voice.labels) ? voice.labels : {};
-        return [{
-          id: voice.voice_id,
-          name: voice.name.trim().slice(0, 100),
-          category: typeof voice.category === "string" ? voice.category.slice(0, 40) : "voice",
-          gender: typeof labels.gender === "string" ? labels.gender.slice(0, 30) : "",
-          accent: typeof labels.accent === "string" ? labels.accent.slice(0, 60) : "",
-        }];
+      const voices = planProvider("catalog", {
+        voices: payload.voices.slice(0, 100).map((voice: unknown) => {
+          if (!isRecordLike(voice)) return {};
+          const labels = isRecordLike(voice.labels) ? voice.labels : {};
+          return {
+            id: providerText(voice.voice_id), name: providerText(voice.name), category: providerText(voice.category),
+            gender: providerText(labels.gender), accent: providerText(labels.accent),
+          };
+        }),
       });
       res.set("Cache-Control", "no-store");
       return res.json({ voices });
@@ -769,7 +660,7 @@ async function startServer() {
         }
         if (!response.ok) return await sendExternalTtsUpstreamError(res, name, response);
         const audio = await readLimitedAudioResponse(response);
-        if (!audio || !isExpectedExternalAudioResponse(response, audio.byteLength)) {
+        if (!audio) {
           return res.status(502).json({
             error: service[0].toUpperCase() + service.slice(1) + " devolveu uma resposta de áudio inválida ou grande demais.",
             code: id + "_invalid_audio",

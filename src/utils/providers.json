@@ -1,0 +1,124 @@
+{
+  "groq": {
+    "name": "Groq Cloud",
+    "shortName": "Groq",
+    "description": "Resposta de baixa latência e transcrição Whisper no mesmo provedor.",
+    "freeTier": "Plano gratuito com limites de requisições e tokens.",
+    "apiKeyUrl": "https://console.groq.com/keys",
+    "pricingUrl": "https://groq.com/pricing",
+    "docsUrl": "https://console.groq.com/docs/overview",
+    "environmentVariable": "GROQ_API_KEY",
+    "models": [
+      {
+        "id": "openai/gpt-oss-20b",
+        "name": "GPT-OSS 20B",
+        "description": "Mais rápido e econômico para conversa por voz",
+        "supportsTools": true,
+        "supportsVision": false,
+        "badge": "Recomendado"
+      },
+      {
+        "id": "openai/gpt-oss-120b",
+        "name": "GPT-OSS 120B",
+        "description": "Respostas mais elaboradas, com um pouco mais de latência",
+        "supportsTools": true,
+        "supportsVision": false,
+        "badge": "Maior qualidade"
+      },
+      {
+        "id": "qwen/qwen3.8-27b",
+        "name": "Qwen 3.8 27B",
+        "description": "Modelo multilíngue com ferramentas e análise de imagens",
+        "supportsTools": true,
+        "supportsVision": true,
+        "badge": "Prévia",
+        "preview": true
+      }
+    ],
+    "defaultModel": "openai/gpt-oss-20b",
+    "transcriptions": [
+      {
+        "id": "whisper-large-v3-turbo",
+        "name": "Whisper Large V3 Turbo",
+        "description": "Mais rápido e econômico para conversa contínua"
+      },
+      {
+        "id": "whisper-large-v3",
+        "name": "Whisper Large V3",
+        "description": "Maior precisão para gravações difíceis"
+      }
+    ]
+  },
+  "cerebras": {
+    "name": "Cerebras Inference",
+    "shortName": "Cerebras",
+    "description": "Inferência muito rápida em uma API compatível com o formato OpenAI.",
+    "freeTier": "Plano gratuito disponível; alguns modelos públicos podem ter limites temporariamente reduzidos.",
+    "apiKeyUrl": "https://cloud.cerebras.ai/",
+    "pricingUrl": "https://www.cerebras.ai/pricing",
+    "docsUrl": "https://inference-docs.cerebras.ai/quickstart",
+    "environmentVariable": "CEREBRAS_API_KEY",
+    "models": [
+      {
+        "id": "gpt-oss-120b",
+        "name": "GPT-OSS 120B",
+        "description": "Modelo público da Cerebras com suporte oficial a chamadas de ferramentas.",
+        "supportsTools": true
+      },
+      {
+        "id": "zai-glm-4.7",
+        "name": "GLM 4.7 (Preview)",
+        "description": "Modelo público de raciocínio com ferramentas; a cota gratuita pode ser reduzida em alta demanda.",
+        "supportsTools": true
+      }
+    ],
+    "defaultModel": "gpt-oss-120b"
+  },
+  "openrouter": {
+    "name": "OpenRouter",
+    "shortName": "OpenRouter",
+    "description": "Roteia a conversa entre modelos gratuitos disponíveis no momento.",
+    "freeTier": "Free Models Router sem cobrança, normalmente limitado a 50 solicitações diárias em contas sem créditos.",
+    "apiKeyUrl": "https://openrouter.ai/settings/keys",
+    "pricingUrl": "https://openrouter.ai/docs/faq",
+    "docsUrl": "https://openrouter.ai/docs/quickstart",
+    "environmentVariable": "OPENROUTER_API_KEY",
+    "models": [
+      {
+        "id": "openrouter/free",
+        "name": "Free Models Router",
+        "description": "Seleciona automaticamente um modelo gratuito compatível com a solicitação.",
+        "supportsTools": true,
+        "supportsVision": true
+      }
+    ],
+    "defaultModel": "openrouter/free"
+  },
+  "gemini": {
+    "name": "Google Gemini",
+    "shortName": "Gemini",
+    "description": "Modelos multimodais rápidos do Google AI Studio, incluindo análise da foto.",
+    "freeTier": "Cota gratuita do Gemini Developer API, sujeita a limites por modelo e região.",
+    "apiKeyUrl": "https://aistudio.google.com/app/apikey",
+    "pricingUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+    "docsUrl": "https://ai.google.dev/gemini-api/docs/openai",
+    "environmentVariable": "GEMINI_API_KEY",
+    "models": [
+      {
+        "id": "gemini-3.5-flash-lite",
+        "name": "Gemini 3.5 Flash-Lite",
+        "description": "Modelo econômico e multimodal para conversa e ferramentas.",
+        "supportsTools": true,
+        "supportsVision": true
+      },
+      {
+        "id": "gemini-3.7-flash",
+        "name": "Gemini 3.7 Flash",
+        "description": "Mais capacidade para raciocínio e análise multimodal.",
+        "supportsTools": true,
+        "supportsVision": true
+      }
+    ],
+    "defaultModel": "gemini-3.5-flash-lite"
+  }
+}

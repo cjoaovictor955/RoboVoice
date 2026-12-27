@@ -1,6 +1,9 @@
-//! Planejamento local de voz. Sem rede, arquivos, chaves, temporizadores ou estado de sessão.
+//! Planejamento local de voz e pesquisa. Sem rede, chaves, temporizadores ou estado de sessão.
 use serde_json::{json, Value};
 use std::{cell::RefCell, sync::OnceLock};
+
+mod dialog;
+mod providers;
 
 const ENGLISH: &str = "canopylabs/orpheus-v1-english";
 const MAX_INPUT: usize = 64 * 1024;
@@ -169,11 +172,7 @@ fn plan(req: &Value) -> Value {
         "elevenlabs" => {
             let voice = field("voice", "21m00Tcm4TlvDq8ikWAM");
             let model = field("model", "eleven_multilingual_v2");
-            if !(5..=100).contains(&voice.len())
-                || !voice
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-            {
+            if !providers::eleven_id(voice) {
                 return error("O identificador da voz ElevenLabs é inválido.", "");
             }
             if !listed(&voices()["elevenModels"], model) {
@@ -218,7 +217,17 @@ thread_local! {
 
 #[no_mangle]
 pub extern "C" fn reserve(size: usize) -> *mut u8 {
-    if size == 0 || size > MAX_INPUT {
+    allocate(size, MAX_INPUT)
+}
+
+#[no_mangle]
+pub extern "C" fn reserve_provider(size: usize) -> *mut u8 {
+    // O limite JSON do Express, mais espaço para os metadados da operação.
+    allocate(size, 2 * 1024 * 1024 + 1024)
+}
+
+fn allocate(size: usize, limit: usize) -> *mut u8 {
+    if size == 0 || size > limit {
         return std::ptr::null_mut();
     }
     BUFFER.with_borrow_mut(|bytes| {
@@ -229,11 +238,25 @@ pub extern "C" fn reserve(size: usize) -> *mut u8 {
 
 #[no_mangle]
 pub extern "C" fn prepare() -> usize {
-    BUFFER.with_borrow_mut(|bytes| {
-        let result = match serde_json::from_slice::<Value>(bytes) {
+    transform(|bytes| {
+        if bytes.len() > MAX_INPUT {
+            return None;
+        }
+        Some(match serde_json::from_slice::<Value>(bytes) {
             Ok(req) => plan(&req),
             Err(_) => error("Solicitação de voz inválida.", "invalid_request"),
-        };
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn prepare_provider() -> usize {
+    transform(|bytes| providers::plan(&serde_json::from_slice(bytes).ok()?))
+}
+
+fn transform(run: impl FnOnce(&[u8]) -> Option<Value>) -> usize {
+    BUFFER.with_borrow_mut(|bytes| {
+        let Some(result) = run(bytes) else { return 0 };
         bytes.clear();
         if serde_json::to_writer(&mut *bytes, &result).is_err() {
             return 0;
@@ -250,6 +273,14 @@ pub extern "C" fn output() -> *const u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_requests_have_separate_limits() {
+        assert!(!reserve_provider(2 * 1024 * 1024).is_null());
+        assert!(reserve_provider(3 * 1024 * 1024).is_null());
+        assert!(reserve_provider(0).is_null());
+        assert!(reserve(65537).is_null());
+    }
 
     #[test]
     fn limits_are_checked_before_rendering() {

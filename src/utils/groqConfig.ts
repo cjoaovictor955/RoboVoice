@@ -72,7 +72,10 @@ export function isGroqVoiceCompatible(modelId: string, voiceId: string): boolean
 }
 
 export function countCharacters(value: string): number {
-  return Array.from(value).length;
+  if (!/[\uD800-\uDBFF]/.test(value)) return value.length;
+  let count = 0;
+  for (const _ of value) count++;
+  return count;
 }
 
 /**

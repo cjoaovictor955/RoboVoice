@@ -4,7 +4,6 @@ import type { ConversationStage } from './VoiceChat';
 import type { AvatarProfile, Expression, VisemeMorphTarget } from '../types';
 import type {
   ConversationAppearance,
-  ConversationEyeStyle,
   ConversationGestureStyle,
   FaceEditor,
 } from '../utils/conversationAppearance';
@@ -16,7 +15,8 @@ import {
 } from '../utils/faceBehavior';
 import type { AuraGesture, AuraSpeechMood } from '../utils/faceBehavior';
 import { colorWithAlpha, facePalette, faceSides, partBindings } from '../utils/conversationAppearance';
-import { faceGeometry } from '../utils/faceCore';
+import { ArticulatedMouth, useBlink } from './FaceFeatures';
+import { faceFrame } from '../utils/faceCore';
 
 export interface GesturePreviewRequest {
   gesture: AuraGesture;
@@ -136,19 +136,7 @@ function ContextGesture({
       exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.68, x: 14, y: 10 }}
       transition={{ duration: reduceMotion ? 0 : gesture === 'greet' ? 1.35 : 0.72, ease: 'easeOut' }}
     >
-      <div
-        className={`relative h-28 w-24 sm:h-32 sm:w-28 ${robotic ? 'rounded-2xl border p-1.5' : hologram ? 'overflow-hidden rounded-[2rem] border border-dashed p-1 opacity-90' : ''}`}
-        style={{
-          filter: `drop-shadow(0 0 10px ${colorWithAlpha(accent, 0.6)}) drop-shadow(0 0 24px ${colorWithAlpha(secondaryAccent, 0.32)})`,
-          borderColor: robotic || hologram ? colorWithAlpha(accent, hologram ? 0.48 : 0.28) : undefined,
-          background: robotic
-            ? `linear-gradient(145deg,${colorWithAlpha(accent, 0.08)},rgba(2,6,16,.45))`
-            : hologram
-              ? `repeating-linear-gradient(0deg,${colorWithAlpha(accent, 0.09)} 0 1px,transparent 1px 5px)`
-              : undefined,
-          clipPath: robotic ? 'polygon(12% 0,88% 0,100% 12%,100% 88%,88% 100%,12% 100%,0 88%,0 12%)' : undefined,
-        }}
-      >
+      <div className="rv-prime-gesture" data-gesture-style={gestureStyle}>
         <span className="relative z-10 block h-full w-full"><GestureGlyph gesture={gesture} accent={accent} secondaryAccent={secondaryAccent} /></span>
         {robotic && <><span className="absolute left-1 top-1 h-1.5 w-1.5 rounded-full bg-current" style={{ color: accent }} /><span className="absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full bg-current" style={{ color: secondaryAccent }} /></>}
         {hologram && <motion.span className="absolute inset-x-1 top-0 z-20 h-px bg-white/55" animate={{ y: [0, 112, 0], opacity: [0, 0.9, 0] }} transition={{ duration: 1.8, repeat: Infinity, ease: 'linear' }} />}
@@ -176,7 +164,6 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
 }) => {
   const reduceMotion = useReducedMotion();
   const gradientId = useId().replace(/:/gu, '');
-  const [isBlinking, setIsBlinking] = useState(false);
   const [gesture, setGesture] = useState<AuraGesture>('none');
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
   const gestureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -189,7 +176,6 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
   const mood: AuraMood = isThinking ? 'thinking' : isListening ? 'focused' : isSpeaking ? (speechMood ?? 'talking') : expression;
   const geometry = FACE_GEOMETRY[appearance.faceShape];
   const hologram = appearance.shellStyle === 'hologram';
-  const porcelain = appearance.shellStyle === 'porcelain';
   const editablePartProps = partBindings(appearance.faceParts, accent, faceEditor, true);
 
   const showGesture = useCallback((nextGesture: AuraGesture) => {
@@ -220,33 +206,7 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
     if (gestureTimerRef.current) clearTimeout(gestureTimerRef.current);
   }, []);
 
-  useEffect(() => {
-    if (behavior === 0) {
-      setIsBlinking(false);
-      return;
-    }
-    let blinkTimer: ReturnType<typeof setTimeout> | null = null;
-    let reopenTimer: ReturnType<typeof setTimeout> | null = null;
-    let cancelled = false;
-    const schedule = () => {
-      const base = Math.max(2_000, profile.blinkInterval * 1_000);
-      blinkTimer = setTimeout(() => {
-        if (cancelled) return;
-        setIsBlinking(true);
-        reopenTimer = setTimeout(() => {
-          if (cancelled) return;
-          setIsBlinking(false);
-          schedule();
-        }, 105);
-      }, (base * (0.72 + Math.random() * 0.58)) / Math.max(0.55, behavior));
-    };
-    schedule();
-    return () => {
-      cancelled = true;
-      if (blinkTimer) clearTimeout(blinkTimer);
-      if (reopenTimer) clearTimeout(reopenTimer);
-    };
-  }, [behavior, profile.blinkInterval]);
+  const isBlinking = useBlink('prime', behavior, profile.blinkInterval);
 
   useEffect(() => {
     if (behavior === 0 || isListening) {
@@ -276,52 +236,33 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
   }, [behavior, isListening, isSpeaking, isThinking]);
 
   const mouth = useMemo(() =>
-    faceGeometry('prime', mood, currentMorph, level, appearance.mouthScale, isSpeaking, false),
-    [appearance.mouthScale, currentMorph, isSpeaking, level, mood]);
+    faceFrame('prime', mood, currentMorph, level, appearance.mouthScale, isSpeaking, false, glow, isListening),
+    [appearance.mouthScale, currentMorph, isSpeaking, level, mood, glow, isListening]);
   const eyeScaleY = isBlinking ? .055 : mouth.eyeScale;
 
   const renderEye = (side: 'left' | 'right') => {
     const left = side === 'left';
-    const style: ConversationEyeStyle = appearance.eyeStyle;
+    const style = appearance.eyeStyle;
     const digital = style === 'digital' || style === 'pixel';
-    const anime = style === 'anime';
     const minimal = style === 'minimal';
-    const capsule = style === 'capsule';
-    const eyeShape = minimal ? 'h-8 w-[4.6rem] rounded-[45%]' : anime ? 'h-[3.35rem] w-[4.7rem] rounded-[50%_50%_42%_42%]' : capsule ? 'h-10 w-[4.8rem] rounded-full' : digital ? 'h-11 w-[4.6rem] rounded-xl' : 'h-12 w-[4.65rem] rounded-[47%]';
-    const pupilShape = minimal ? 'h-1.5 w-12 rounded-full' : digital ? 'h-5 w-9 rounded-md' : anime ? 'h-9 w-7 rounded-[48%]' : capsule ? 'h-3 w-10 rounded-full' : 'h-7 w-7 rounded-full';
     const gazeAnimation = isThinking
       ? { x: gaze.x, y: gaze.y, scale: 0.96 }
       : isListening
         ? { x: 0, y: 0, scale: 1.08 }
-        : { x: gaze.x, y: gaze.y, scale: isSpeaking ? 1.03 + level * 0.06 : 1 };
+        : { x: gaze.x, y: gaze.y, scale: mouth.pupilScale };
     const sideEyeScaleY = eyeScaleY * (mood === 'thinking' ? (left ? 0.84 : 0.96) : 1);
 
     return (
       <div className="relative flex w-[5.25rem] items-center justify-center" style={{ transform: `scale(${appearance.eyeScale})` }}>
         <motion.div
-          className={`relative flex items-center justify-center overflow-hidden border ${eyeShape}`}
-          style={{
-            borderColor: colorWithAlpha(left ? accent : secondaryAccent, minimal ? 0 : 0.42),
-            background: minimal ? 'transparent' : porcelain
-              ? 'radial-gradient(circle at 50% 45%,rgba(15,23,42,.88),rgba(2,6,23,.98))'
-              : `radial-gradient(circle at 50% 44%,${colorWithAlpha(left ? accent : secondaryAccent, 0.17)},rgba(2,6,16,.96) 72%)`,
-            boxShadow: minimal ? 'none' : `inset 0 0 18px rgba(0,0,0,.55), 0 0 ${12 * glow}px ${colorWithAlpha(left ? accent : secondaryAccent, 0.2 * glow)}`,
-          }}
+          className="rv-prime-eye" data-lens={style} data-side={side}
           animate={{ scaleY: sideEyeScaleY, rotate: mood === 'thinking' ? (left ? -2 : 2) : 0 }}
           transition={{ duration: isBlinking ? 0.055 : 0.2, ease: 'easeOut' }}
         >
           {!minimal && <span className="absolute inset-x-1 top-0 h-[25%] rounded-b-[50%] bg-gradient-to-b from-black/55 to-transparent" />}
           {!minimal && <span className={`absolute inset-x-1 bottom-0 rounded-t-[55%] bg-gradient-to-t from-black/55 to-transparent transition-all ${mood === 'happy' || mood === 'confident' ? 'h-[25%]' : mood === 'focused' || mood === 'caring' ? 'h-[17%]' : 'h-[10%]'}`} />}
           <motion.span
-            className={`relative ${pupilShape}`}
-            style={{
-              background: digital
-                ? `repeating-linear-gradient(90deg,${accent} 0 5px,${secondaryAccent} 5px 8px,transparent 8px 10px)`
-                : minimal
-                  ? `linear-gradient(90deg,${secondaryAccent},#fff,${accent})`
-                  : `radial-gradient(circle at 34% 28%,#fff 0 8%,${left ? accent : secondaryAccent} 18%,${left ? secondaryAccent : accent} 62%,#020617 68%)`,
-              boxShadow: `0 0 ${18 * glow}px ${colorWithAlpha(left ? accent : secondaryAccent, 0.7 * glow)}`,
-            }}
+            className="rv-face-iris"
             animate={behavior === 0 ? undefined : gazeAnimation}
             transition={{ duration: isThinking ? 0.45 : isListening ? 0.3 : 0.32, ease: 'easeOut' }}
           >
@@ -347,7 +288,8 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
         : { rotate: [0, 0.55 * behavior, 0, -0.45 * behavior, 0], y: [0, -2.3 * behavior, 0], scale: 1 };
 
   return (
-    <div className="relative flex h-[350px] w-[344px] items-start justify-center">
+    <div className="relative flex h-[350px] w-[344px] items-start justify-center" data-material={appearance.shellStyle}
+      style={{ ...facePalette(accent, secondaryAccent), '--rv-light': glow } as React.CSSProperties}>
       {appearance.showHalo && appearance.faceParts.halo.visible && (
         <motion.div
           aria-hidden="true"
@@ -368,8 +310,8 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
 
       {appearance.showShoulders && appearance.faceParts.shoulders.visible && (
         <div aria-hidden="true" data-face-part="shoulders" className="absolute bottom-0 left-1/2 h-24 w-[330px] max-w-full overflow-hidden" {...editablePartProps('shoulders')}>
-          <div className="absolute bottom-[-55px] left-1/2 h-36 w-[330px] -translate-x-1/2 rounded-[50%_50%_18%_18%] border border-white/10" style={{ background: porcelain ? `radial-gradient(circle at 50% 0,${colorWithAlpha(accent, 0.18)},transparent 30%),linear-gradient(145deg,#dbe4ed,#718096 52%,#202b3a)` : `radial-gradient(circle at 50% 0,${colorWithAlpha(accent, 0.12)},transparent 32%),linear-gradient(155deg,rgba(27,38,53,.92),rgba(3,7,14,.98))`, boxShadow: 'inset 0 1px rgba(255,255,255,.12)' }} />
-          <div className="absolute bottom-10 left-1/2 h-12 w-16 -translate-x-1/2 rounded-b-2xl border-x border-white/10" style={{ background: porcelain ? `linear-gradient(90deg,#526173,${colorWithAlpha(accent, 0.2)},#526173)` : `linear-gradient(90deg,rgba(3,7,14,.98),${colorWithAlpha(accent, 0.12)},rgba(3,7,14,.98))` }} />
+          <div className="rv-prime-shoulders" />
+          <div className="rv-prime-neck" />
           <motion.span className="absolute bottom-[11px] left-1/2 h-2 w-2 -translate-x-1/2 rounded-full" style={{ backgroundColor: accent, boxShadow: `0 0 18px ${accent}` }} animate={behavior === 0 ? undefined : { opacity: [0.35, 1, 0.35], scale: [0.8, 1.15, 0.8] }} transition={{ duration: 2.4, repeat: Infinity }} />
         </div>
       )}
@@ -405,11 +347,6 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
           style={{
             borderRadius: geometry.radius,
             clipPath: geometry.clip,
-            borderColor: hologram ? colorWithAlpha(accent, 0.55) : 'rgba(255,255,255,.14)',
-            ...facePalette(accent, secondaryAccent),
-            boxShadow: hologram
-              ? `inset 0 0 34px ${colorWithAlpha(accent, 0.1)},0 0 ${38 * glow}px ${colorWithAlpha(accent, 0.17)}`
-              : `inset 0 1px rgba(255,255,255,.16),inset 16px 0 38px ${colorWithAlpha(accent, 0.055)},inset -16px 0 38px ${colorWithAlpha(secondaryAccent, 0.05)},inset 0 -38px 75px rgba(0,0,0,.5),0 28px 70px rgba(0,0,0,.52),0 0 ${45 * glow}px ${colorWithAlpha(accent, 0.1)}`,
           }}
         >
           <div aria-hidden="true" className="absolute inset-[8px] rounded-[inherit] border border-white/[0.055]" />
@@ -417,17 +354,7 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
           <div aria-hidden="true" className="absolute left-[8%] top-[18%] h-[56%] w-px bg-gradient-to-b from-transparent via-white/12 to-transparent" />
           <div aria-hidden="true" className="absolute right-[8%] top-[18%] h-[56%] w-px bg-gradient-to-b from-transparent via-white/8 to-transparent" />
 
-          <div
-            aria-hidden="true"
-            className="absolute inset-x-[6%] top-[21%] h-[39%] rounded-[42%] border"
-            style={{
-              borderColor: colorWithAlpha(accent, porcelain ? 0.18 : 0.1),
-              background: porcelain
-                ? 'linear-gradient(180deg,rgba(255,255,255,.12),rgba(30,41,59,.08))'
-                : `linear-gradient(180deg,rgba(1,4,10,.28),${colorWithAlpha(accent, 0.035)},rgba(1,4,10,.12))`,
-              boxShadow: `inset 0 12px 28px rgba(0,0,0,.12),0 1px rgba(255,255,255,.04)`,
-            }}
-          />
+          <div aria-hidden="true" className="rv-prime-visor" />
           <div aria-hidden="true" className="absolute inset-x-[18%] bottom-[5%] h-[29%] rounded-[42%_42%_34%_34%] border border-white/[0.045] bg-gradient-to-b from-transparent to-black/10" />
           <span aria-hidden="true" className="absolute bottom-[8%] left-[12%] h-[29%] w-px -rotate-[14deg] bg-gradient-to-b from-transparent via-white/10 to-transparent" />
           <span aria-hidden="true" className="absolute bottom-[8%] right-[12%] h-[29%] w-px rotate-[14deg] bg-gradient-to-b from-transparent via-white/10 to-transparent" />
@@ -450,22 +377,15 @@ export const AuraPrimeFace: React.FC<AuraPrimeFaceProps> = ({
           <span aria-hidden="true" className="absolute right-[18%] top-[51%] h-4 w-12 rounded-full blur-lg" style={{ backgroundColor: colorWithAlpha(secondaryAccent, cheeks) }} />
           {appearance.faceParts.nose.visible && <span aria-hidden="true" data-face-part="nose" className="absolute left-1/2 top-[48%] flex h-9 w-8 justify-center" {...editablePartProps('nose')}><span className="h-full w-px bg-gradient-to-b from-white/25 to-transparent" /></span>}
 
-          {appearance.faceParts.mouth.visible && <svg viewBox="0 0 180 82" data-face-part="mouth" className="absolute left-1/2 top-[57%] h-[82px] w-[72%] overflow-visible" aria-hidden="true" {...editablePartProps('mouth')}>
-            <defs>
-              <linearGradient id={`${gradientId}-mouth`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={accent} /><stop offset="1" stopColor={secondaryAccent} /></linearGradient>
-              <filter id={`${gradientId}-glow`} x="-70%" y="-140%" width="240%" height="380%"><feGaussianBlur stdDeviation={(2.5 + level * 1.8) * glow} result="blur" /><feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
-              <clipPath id={`${gradientId}-clip`}><path d={mouth.path} /></clipPath>
-            </defs>
-            <path d={mouth.path} fill="rgba(1,4,10,.96)" stroke={`url(#${gradientId}-mouth)`} strokeWidth={isSpeaking ? 3.5 : 3} filter={`url(#${gradientId}-glow)`} />
-            <rect x={90 - mouth.width * 0.31} y={mouth.top + 1.4} width={mouth.width * 0.62} height={Math.min(7, mouth.height * 0.23)} rx="3" fill={`rgba(255,255,255,${isSpeaking ? Math.min(0.72, currentMorph.teeth * 0.66) : 0})`} clipPath={`url(#${gradientId}-clip)`} />
-            <ellipse cx="90" cy={mouth.top + mouth.height * 0.76} rx={mouth.width * 0.23} ry={Math.max(1, mouth.height * 0.12)} fill={colorWithAlpha('#fb7185', isSpeaking ? 0.32 : 0)} clipPath={`url(#${gradientId}-clip)`} />
-          </svg>}
+          {appearance.faceParts.mouth.visible && <ArticulatedMouth prime frame={mouth} id={gradientId}
+            primary={accent} secondary={secondaryAccent} className="absolute left-1/2 top-[57%] h-[82px] w-[72%] overflow-visible"
+            {...editablePartProps('mouth')} />}
 
           <div aria-hidden="true" className="absolute bottom-[7%] left-1/2 flex -translate-x-1/2 items-end gap-1">
-            {Array.from({ length: 9 }).map((_, index) => {
-              const distance = Math.abs(index - 4);
-              return <motion.span key={index} className="w-[3px] rounded-full" style={{ backgroundColor: index % 2 ? secondaryAccent : accent }} animate={{ height: isSpeaking ? 3 + level * (15 - distance * 1.8) : 3, opacity: isSpeaking ? 0.35 + level * 0.6 : 0.2 }} transition={{ duration: 0.1 }} />;
-            })}
+            {Array.from(mouth.bars, (height, index) => (
+              <motion.span key={index} className="w-[3px] rounded-full" style={{ backgroundColor: index % 2 ? secondaryAccent : accent }}
+                animate={{ height, opacity: mouth.opacity }} transition={{ duration: .1 }} />
+            ))}
           </div>
 
         </div>

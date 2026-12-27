@@ -1,14 +1,13 @@
 import type { AudioCore } from '../src/utils/audioCore';
 import { getNodeAudioCore } from './nodeAudioCore';
 
-// Wire layout of Wave in audio-core/src/wav.rs. Only the fixed-size headers
-// cross this boundary. The existing PCM methods stream samples separately.
+// Wire layout of Wave in audio-core/src/wav.rs.
 const enum Field {
   FileLength, Cursor, FormatStart, FormatLength, DataStart, ChunkLength,
   AudioLength, DataCount, Channels, Rate, Align, Leading, Trailing, Written,
   Start, End, Overlap, Window, OutputLength, DataOffset, Count,
 }
-const enum Op { Begin, Chunk, Format, Plan, Header, Gain }
+const enum Op { Format = 2, Plan, Header, Scan = 6, Gather }
 const errors = [
   '',
   'A resposta recebida do Groq não contém um arquivo WAV válido.',
@@ -21,33 +20,29 @@ const errors = [
 ];
 const empty = new Uint8Array();
 
-function step(core: AudioCore, state: Uint32Array, op: Op, bytes: Uint8Array = empty) {
-  const status = core.wavStep(state, bytes, op);
+function step(core: AudioCore, state: Uint32Array, op: Op, bytes: Uint8Array = empty, output?: Buffer) {
+  const status = core.wavStep(state, bytes, op, output);
   if (status) throw new Error(errors[status] ?? 'Falha interna ao processar o WAV.');
 }
 
 function readWave(core: AudioCore, file: Buffer) {
   if (file.length > 0xffff_ffff) throw new RangeError(errors[7]);
-  const state = new Uint32Array(Field.Count);
-  state[Field.FileLength] = file.length;
-  // A second pass is only necessary for fragmented audio. This avoids keeping
-  // a Buffer object per chunk when the provider sends many tiny data blocks.
+  // A regular WAV takes one small probe. Only fragmented audio needs a
+  // second pass, with 64 KiB windows instead of one call per RIFF chunk.
   function scan(destination?: Buffer) {
-    step(core, state, Op.Begin, file.subarray(0, 12));
-    let first = 0;
-    while (state[Field.Cursor] + 8 <= file.length) {
+    const state = new Uint32Array(Field.Count);
+    state[Field.FileLength] = file.length;
+    let written = 0;
+    do {
       const offset = state[Field.Cursor];
-      step(core, state, Op.Chunk, file.subarray(offset, offset + 8));
-      const start = state[Field.DataStart];
-      if (start) {
-        const length = state[Field.ChunkLength];
-        if (destination) file.copy(destination, state[Field.AudioLength] - length, start, start + length);
-        else first = start;
-      }
-    }
-    return first;
+      const size = !destination && !offset ? 64 : 65_536;
+      step(core, state, destination ? Op.Gather : Op.Scan, file.subarray(offset, offset + size), destination?.subarray(written));
+      written += state[Field.End];
+    } while (state[Field.Cursor] + 8 <= file.length || (destination && state[Field.ChunkLength]));
+    return state;
   }
-  const first = scan();
+  const state = scan();
+  const first = state[Field.Start];
   const start = state[Field.FormatStart];
   const format = file.subarray(start, start + state[Field.FormatLength]);
   step(core, state, Op.Format, format.subarray(0, 16));
@@ -56,7 +51,6 @@ function readWave(core: AudioCore, file: Buffer) {
   }
   const audio = Buffer.alloc(state[Field.AudioLength]);
   scan(audio);
-  step(core, state, Op.Format, format.subarray(0, 16));
   return { state, format, audio };
 }
 
@@ -72,7 +66,6 @@ export function mergeWavBuffers(wavBuffers: Buffer[], core: AudioCore | null = n
   }
 
   let written = 0;
-  let maxOverlap = 0;
   for (const [index, wave] of waves.entries()) {
     const { state, audio } = wave;
     const channels = state[Field.Channels];
@@ -82,7 +75,6 @@ export function mergeWavBuffers(wavBuffers: Buffer[], core: AudioCore | null = n
     step(engine, state, Op.Plan);
     wave.audio = audio.subarray(state[Field.Start], state[Field.End]);
     written = state[Field.Written];
-    maxOverlap = Math.max(maxOverlap, state[Field.Overlap]);
   }
 
   const last = waves[waves.length - 1].state;
@@ -93,33 +85,21 @@ export function mergeWavBuffers(wavBuffers: Buffer[], core: AudioCore | null = n
   header.copy(output, 0, 0, 20);
   format.copy(output, 20);
   header.copy(output, offset - 8, 20);
-  const seam = Buffer.alloc(maxOverlap);
-  const levels = new Uint32Array(Field.Count);
-  const rms = new Float64Array(levels.buffer);
   let previous = 0;
   for (const { state, audio } of waves) {
     const end = offset + state[Field.Written];
-    const destination = output.subarray(end - audio.length, end);
+    const start = end - audio.length;
     const overlap = state[Field.Overlap];
-    if (overlap) destination.copy(seam, 0, 0, overlap);
     const window = waves.length > 1 ? state[Field.Window] : 0;
-    let gain = 1;
-    if (window && previous) {
-      rms[0] = previous;
-      rms[1] = engine.rms(audio.subarray(0, window));
-      step(engine, levels, Op.Gain);
-      gain = rms[0];
-    }
+    const head = window && previous ? window : overlap;
+    const gain = head ? engine.crossfade(output.subarray(start, start + overlap),
+      audio.subarray(0, head), state[Field.Channels], window ? previous : 0) : 1;
+    const destination = output.subarray(start + overlap, end);
     if (gain === 1) {
-      audio.copy(destination);
+      audio.copy(destination, 0, overlap);
       previous = window ? engine.rms(destination.subarray(-window)) : 0;
     } else {
-      previous = engine.gainInto(audio, destination, gain, window);
-    }
-    if (overlap) {
-      const left = seam.subarray(0, overlap);
-      engine.crossfade(left, destination.subarray(0, overlap), state[Field.Channels]);
-      left.copy(destination);
+      previous = engine.gainInto(audio.subarray(overlap), destination, gain, window);
     }
   }
   return output;

@@ -217,6 +217,57 @@ npm.cmd start
 
 ### Migração gradual para Rust e C++
 
+**Experimental 3 · o que mudou**
+
+- Ao exportar uma fala, o C++ converte as amostras em PCM16. Para WAVs com vários blocos, o Rust lê os cabeçalhos e prepara as emendas. Se o navegador recusar o WebAssembly, a aplicação mantém os caminhos de áudio e texto compatíveis.
+- Na exportação JSON, o Rust grava as palavras em blocos de até 128 KiB. Se uma palavra exceder a janela de 8.192 unidades UTF-16, a interface continua do primeiro caractere pendente. O arquivo perde a indentação e preserva os campos, índices e tempos estimados.
+- Ao importar fontes de conhecimento, a aplicação valida os seis arquivos permitidos antes da leitura, lê só o prefixo necessário e limita a soma a 32 mil caracteres. Na fala, o Rust trata endereços, marcadores e pausas. O navegador continua tratando emojis e ênfase.
+- O servidor seleciona os campos do histórico antes de chamar o Rust. O núcleo só associa resultados válidos às chamadas autorizadas, limita o texto e verifica o formato das fotos. A conversa direta no Pages aplica as mesmas regras. No Windows, a compilação valida os modelos de `src/utils/providers.json` e gera a tabela usada pelo executável nativo.
+- A conversão das formas do rosto em pixels e o desenho dos controles permanecem no navegador. O Rust calcula as posições, as escalas e as curvas. O editor avançado mantém o Canvas durante o arraste.
+
+**Medições locais da Experimental 2 para a 3**
+
+| Operação | Anterior | Atual |
+| --- | ---: | ---: |
+| PCM16 mono, 480.023 quadros | 2,144 ms | 1,059 ms |
+| PCM16 estéreo, 480.023 quadros | 4,067 ms | 2,287 ms |
+| PCM16 em seis canais, 480.023 quadros | 11,774 ms | 6,679 ms |
+| Emenda de oito WAVs de 240 mil quadros | 6,189 ms | 4,705 ms |
+| WAV com 10 mil fragmentos sintéticos | 3,230 ms | 0,183 ms |
+| Criação do JSON de 50 mil palavras | 36,36 ms | 9,27 ms |
+| Fala de um texto com 220 links | 0,296 ms | 0,317 ms |
+| URL com 18 mil pontos seguidos de uma letra | 241,88 ms | 0,15 ms |
+| 11 mil colchetes e um link incompleto | 107,83 ms | 0,24 ms |
+
+As medianas de áudio usam 32 pares alternados após seis aquecimentos no Node 24.18. Os ensaios de JSON e fala usam 13 e 7 pares, respectivamente, após três aquecimentos, com coleta de lixo antes de cada medição. A criação do JSON inclui a mudança para o formato compacto. A fala comum com links ficou um pouco mais lenta. Os casos extremos são sintéticos. Estes tempos não incluem rede, microfone nem a gravação do arquivo em disco.
+
+**Abertura e uso no Chrome 159**
+
+Comparamos os dois sites estáticos locais em quatro rodadas por versão, alternando a ordem, sem cache e com o service worker bloqueado. Usamos a sequência de abertura do `scripts/measureStudio.cjs` até o Estúdio, tela de 800 × 480, CPU limitada a 12× e heap de 46 MiB. A folha de estilos principal passou de 197.893 para 146.120 bytes antes de compressão. O navegador também baixa os estilos das telas abertas.
+
+| Mediana das quatro rodadas | Experimental 2 | Experimental 3 |
+| --- | ---: | ---: |
+| Abertura até renderizar a primeira tela | 2.906,5 ms | 2.515 ms |
+| Abertura do Estúdio | 730 ms | 642,5 ms |
+| Tempo até o quadro seguinte durante a digitação, 38ª de 40 amostras ordenadas | 23 ms | 28 ms |
+
+A digitação ficou mais lenta nessa amostra. A variação entre rodadas foi de 20 a 39 ms antes e de 23 a 36 ms depois. O resultado depende da carga do computador e não garante esses tempos em outro aparelho.
+
+**Ajustes no perfil de tablet**
+
+No Chrome 159 usamos 480 × 320, heap JavaScript de 24 MiB e CPU simulada a 32×. Cada rodada mede 120 quadros em repouso e 80 alterações do controle. O teste confirma também a persistência do valor final. As colunas mostram os FPS nas três rodadas, na ordem de execução.
+
+| Controle | Repouso | Durante o ajuste |
+| --- | ---: | ---: |
+| Escala dos olhos | 80,3 / 51,6 / 27,1 | 40,4 / 16 / 53,7 |
+| Íris no modo avançado | 17,8 / 20,2 / 72,8 | 16,6 / 15,5 / 25,7 |
+
+A prévia não sustentou 30 FPS em todas as rodadas. O limite de heap vale para JavaScript. A simulação não reproduz toda a RAM, a GPU ou os bloqueios de um tablet físico. Para repetir com o servidor local do projeto e Chrome instalado, defina `PLAYWRIGHT_CORE` com o caminho de `playwright-core` e execute `node scripts/measureFace.cjs 32 --tablet` e `node scripts/measureFace.cjs 32 --tablet --advanced`.
+
+**Cobertura da prévia**
+
+Passaram 188 testes do projeto. Comparamos 12.500 textos com a versão anterior, com e sem WebAssembly, e 549 históricos dentro do limite de 2 MiB no servidor e na rota direta. Os testes de integração usaram provedores simulados. No Windows passaram 36 testes regulares e oito testes opcionais com os componentes nativos. Verificamos o aplicativo extraído e a tela de senha do Modo Teste. O acesso autenticado ao MCP ficou fora desta rodada. No Android conferimos a assinatura, a interface JNI e as bibliotecas das três arquiteturas. Falta validar em um tablet físico.
+
 **Experimental 2 · mudanças e testes**
 
 - O Rust calcula as expressões, a posição dos olhos, a geometria da boca e os LEDs. A interface continua renderizando enquanto o WebAssembly é carregado. Sem ele, o navegador mantém os cálculos de compatibilidade.
@@ -259,18 +310,20 @@ Os testes locais do Android rodaram na JVM do Windows. Em 9.680 perguntas, as re
 
 No Windows, a mediana de CPU para rolar seis perfis padrão e 50 personalizados passou de 1,19 para 0,43 ms por quadro em 800 × 480. O teste compara a preparação da grade e a conversão das formas em triângulos. A etapa de exibição na GPU fica fora da medição.
 
-A comparação do README usa os tamanhos dos objetos Git nas três versões publicadas. O gráfico do GitHub pode levar algum tempo para atualizar.
+A comparação do README usa os tamanhos dos objetos Git nas quatro versões publicadas. O gráfico do GitHub pode levar algum tempo para atualizar.
 
-| Código | 5.0.1 | Experimental 1 | Experimental 2 |
-| --- | ---: | ---: | ---: |
-| Rust, C e C++ | 378.230 bytes | 423.034 bytes | 450.467 bytes |
-| TypeScript classificado | 1.006.295 bytes | 1.019.568 bytes | 962.476 bytes |
-| TypeScript em `src/`, `server/` e `server.ts`, incluindo declarações | 904.777 bytes | 901.242 bytes | 830.502 bytes |
-| Todas as linguagens classificadas | 1.730.019 bytes | 1.802.089 bytes | 1.797.159 bytes |
+| Código | 5.0.1 | Experimental 1 | Experimental 2 | Experimental 3 |
+| --- | ---: | ---: | ---: | ---: |
+| Rust, C e C++ | 378.230 bytes | 423.034 bytes | 450.467 bytes | 497.169 bytes |
+| TypeScript classificado | 1.006.295 bytes | 1.019.568 bytes | 962.476 bytes | 927.742 bytes |
+| TypeScript em `src/`, `server/` e `server.ts`, incluindo declarações | 904.777 bytes | 901.242 bytes | 830.502 bytes | 782.739 bytes |
+| Todas as linguagens classificadas | 1.730.019 bytes | 1.802.089 bytes | 1.797.159 bytes | 1.842.586 bytes |
 
-Entre as duas prévias, o código nativo aumentou 27.433 bytes. A redução de 70.740 bytes de TypeScript na aplicação inclui a eliminação de lógica repetida, o agrupamento de estilos em CSS e o catálogo compartilhado de vozes em JSON. O CSS cresceu 23.204 bytes. O catálogo ocupa 7.771 bytes. A redução líquida do TypeScript classificado, contando também os testes, foi de 57.092 bytes.
+Entre a primeira e a segunda prévias, o código nativo aumentou 27.433 bytes. A redução de 70.740 bytes de TypeScript na aplicação inclui a eliminação de lógica repetida, o agrupamento de estilos em CSS e o catálogo compartilhado de vozes em JSON. O CSS cresceu 23.204 bytes. O catálogo ocupa 7.771 bytes. A redução líquida do TypeScript classificado, contando também os testes, foi de 57.092 bytes.
 
-Para reproduzir, use `git ls-tree -rl` com `1c350fe`, `v5.1.0-experimental.1` e `v5.1.0-experimental.2`. Exclua a saída publicada em `docs/`. Some os arquivos `.ts` e `.tsx`, exceto `.d.ts`, para o TypeScript classificado. Some `.rs` para Rust, `.cpp` e os cabeçalhos `voice_fx.h` e `voice_media.h` para C++ e `rvdsp.h` para C. O denominador inclui ainda `.js`, `.mjs`, `.cjs`, `.java`, `.ps1`, `.css`, `.html`, `.cmd` e `.sh`. Divida os bytes de cada grupo pelo total da coluna e multiplique por 100 antes de arredondar.
+Da segunda para a terceira prévia, o código em Rust, C e C++ cresceu 46.702 bytes. A aplicação perdeu 47.763 bytes de TypeScript. A redução líquida no repositório, contando os testes, foi de 34.734 bytes (−3,61%). O CSS cresceu 33.459 bytes. Parte dos dados de modelos e ferramentas passou para JSON. Os percentuais descrevem a composição dos fontes. O tempo de execução é medido à parte.
+
+Para reproduzir, use `git ls-tree -rl` com `1c350fe`, `v5.1.0-experimental.1`, `v5.1.0-experimental.2` e `v5.1.0-experimental.3`. Exclua a saída publicada em `docs/`. Some os arquivos `.ts` e `.tsx`, exceto `.d.ts`, para o TypeScript classificado. Some `.rs` para Rust, `.cpp` e os cabeçalhos `voice_fx.h` e `voice_media.h` para C++ e `rvdsp.h` para C. O denominador inclui ainda `.js`, `.mjs`, `.cjs`, `.java`, `.ps1`, `.css`, `.html`, `.cmd` e `.sh`. Divida os bytes de cada grupo pelo total da coluna e multiplique por 100 antes de arredondar.
 
 As interfaces continuam no React para a web, no egui para o Windows e nas APIs de visualização do Android. O projeto troca os cálculos por trás das telas em etapas (Strangler Fig). O objetivo é reduzir trabalho e uso de memória no aparelho. A porcentagem de cada linguagem no repositório não mede esses custos.
 

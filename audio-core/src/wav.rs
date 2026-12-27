@@ -1,5 +1,5 @@
 //! Streaming RIFF reader and PCM16 splice planner. The host retains the payload,
-//! passing only one header at a time, even for very large or fragmented WAVs.
+//! lending small windows for the scanner and the PCM splice.
 
 #[repr(u32)]
 enum Error {
@@ -91,6 +91,43 @@ impl Wave {
         Ok(())
     }
 
+    // Scan jumps over payloads. Gather compacts fragmented data into the front
+    // of a borrowed window, carrying an unfinished chunk across calls.
+    fn scan(&mut self, bytes: &mut [u8], gather: bool) -> Result {
+        let base = self.cursor;
+        if base == 0 {
+            self.begin(bytes.get(..12).ok_or(Error::InvalidRiff)?)?;
+        }
+        self.end = 0;
+        loop {
+            let offset = (self.cursor - base) as usize;
+            if gather && self.chunk_len != 0 {
+                let count = (self.chunk_len as usize).min(bytes.len() - offset);
+                bytes.copy_within(offset..offset + count, self.end as usize);
+                self.end += count as u32;
+                self.cursor += count as u32;
+                self.chunk_len -= count as u32;
+                if self.chunk_len != 0 {
+                    return Ok(());
+                }
+                // Every chunk starts at an even offset. A final odd chunk can
+                // omit its pad byte when the provider uses a stream marker.
+                self.cursor = self.cursor.saturating_add(self.cursor % 2);
+                continue;
+            }
+            let Some(header) = bytes.get(offset..).and_then(|rest| rest.get(..8)) else {
+                return Ok(());
+            };
+            self.chunk(header)?;
+            if self.data_start != 0 {
+                self.start = self.data_start;
+                if gather {
+                    self.cursor = self.data_start;
+                }
+            }
+        }
+    }
+
     fn format(&mut self, bytes: &[u8]) -> Result {
         if self.fmt_start == 0 || self.data_count == 0 {
             return Err(Error::MissingChunks);
@@ -176,18 +213,55 @@ impl Wave {
     }
 }
 
-fn gain(state: &mut [f64; 10]) {
-    let [previous, next, ..] = *state;
+fn gain(previous: f64, next: f64) -> f64 {
     let ratio = if previous > 80.0 && next > 80.0 {
         (previous / next).clamp(0.88, 1.14)
     } else {
         1.0
     };
-    state[0] = if (ratio - 1.0).abs() >= 0.01 {
+    if (ratio - 1.0).abs() >= 0.01 {
         ratio
     } else {
         1.0
+    }
+}
+
+/// Adjust the overlapping head before mixing, then return the gain to use
+/// over the rest of this segment. The tail RMS never includes the overlap.
+///
+/// # Safety
+/// The caller lends one aligned PCM16 block of overlap + head samples,
+/// with the destination seam followed by the source's opening RMS window.
+#[no_mangle]
+pub unsafe extern "C" fn wav_join(
+    input: *mut i16,
+    overlap: usize,
+    head: usize,
+    channels: usize,
+    previous: f64,
+) -> f64 {
+    if !(1..=8).contains(&channels)
+        || !overlap.is_multiple_of(channels)
+        || overlap > head
+        || head > 192_000 * 8
+    {
+        return 0.0;
+    }
+    // SAFETY: both subregions are bounded by the supplied PCM block.
+    let right = unsafe { input.add(overlap) };
+    let ratio = if previous > 80.0 && head != 0 {
+        let squared = unsafe { crate::pcm_squared_sum(right, head) };
+        gain(previous, libm::sqrt(squared / head as f64))
+    } else {
+        1.0
     };
+    if overlap != 0 {
+        if ratio != 1.0 {
+            unsafe { crate::pcm_gain_tail_squared_sum(right, overlap, ratio, 0) };
+        }
+        unsafe { crate::pcm_crossfade(input, right, overlap / channels, channels) };
+    }
+    ratio
 }
 
 /// # Safety
@@ -195,12 +269,13 @@ fn gain(state: &mut [f64; 10]) {
 /// and a separate writable region of `len` bytes in the same Wasm memory.
 #[no_mangle]
 pub unsafe extern "C" fn wav_step(state: *mut u32, bytes: *mut u8, len: usize, op: u32) -> u32 {
-    if len > 28 {
+    if len > 65_536 {
         return Error::InvalidCall as u32;
     }
     if op == 5 {
         // SAFETY: the gain operation uses the same 80-byte slot as ten doubles.
-        gain(unsafe { &mut *state.cast::<[f64; 10]>() });
+        let levels = unsafe { &mut *state.cast::<[f64; 10]>() };
+        levels[0] = gain(levels[0], levels[1]);
         return 0;
     }
     // SAFETY: both regions are supplied by AudioCore.wavStep, without aliases.
@@ -212,6 +287,7 @@ pub unsafe extern "C" fn wav_step(state: *mut u32, bytes: *mut u8, len: usize, o
         2 => wave.format(bytes),
         3 => wave.plan(),
         4 => wave.header(bytes),
+        6 | 7 => wave.scan(bytes, op == 7),
         _ => Err(Error::InvalidCall),
     };
     result.err().map_or(0, |error| error as u32)

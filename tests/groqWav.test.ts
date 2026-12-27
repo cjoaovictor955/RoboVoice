@@ -191,3 +191,31 @@ test('valida os extremos de frequência e de canais sem truncar o produto da tax
   overflow.writeUInt32LE((192_000 * 65_535) >>> 0, 28);
   assert.throws(() => mergeWavBuffers([overflow]), /inválido/);
 });
+
+test('reúne dados que atravessam janelas de 64 KiB sem incluir o preenchimento RIFF', () => {
+  const wave = createPcmWav(Array.from({ length: 110_007 }, (_, i) => (i % 65536) - 32768));
+  const data = wave.subarray(44);
+  const fragmented = riff(
+    riffChunk('fmt ', wave.subarray(20, 36)),
+    riffChunk('data', data.subarray(0, 65_487)),
+    riffChunk('JUNK', Buffer.alloc(11)),
+    riffChunk('data', data.subarray(65_487, -3)),
+    riffChunk('data', data.subarray(-3)),
+  );
+  const original = Buffer.from(fragmented);
+  assert.deepEqual(mergeWavBuffers([fragmented]), wave);
+  assert.deepEqual(fragmented, original);
+  fragmented.writeUInt32LE(42, fragmented.length - 8);
+  assert.throws(() => mergeWavBuffers([fragmented]), /incompleta/);
+});
+
+test('a emenda aplica o ganho também à sobreposição antes de misturar', () => {
+  const first = createPcmWav(Array(1200).fill(10_000), 8000);
+  const second = createPcmWav(Array(1200).fill(-20_000), 8000);
+  const merged = mergeWavBuffers([first, second]);
+  for (let i = 0; i < 80; i++) {
+    const mix = (i + 1) / 81;
+    assert.equal(merged.readInt16LE(44 + 2 * (1120 + i)), Math.round(10_000 * (1 - mix) - 17_600 * mix));
+  }
+  assert.equal(merged.readInt16LE(44 + 2 * 1200), -17_600);
+});

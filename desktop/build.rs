@@ -35,7 +35,45 @@ fn windows_icon() {
     println!("cargo:rustc-link-arg-bins={}", resource.display());
 }
 
+fn chat_models() {
+    let catalog = "../src/utils/providers.json";
+    println!("cargo:rerun-if-changed={catalog}");
+    let providers: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(catalog).expect("Catálogo da IA ausente"))
+            .expect("Catálogo da IA inválido");
+    let mut output = String::from("pub const CHAT: [(&str, &str, &str); 4] = [\n");
+    // A ordem também indexa o cofre de chaves já instalado.
+    for (id, endpoint) in [
+        ("groq", "https://api.groq.com/openai/v1/chat/completions"),
+        ("cerebras", "https://api.cerebras.ai/v1/chat/completions"),
+        (
+            "openrouter",
+            "https://openrouter.ai/api/v1/chat/completions",
+        ),
+        (
+            "gemini",
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        ),
+    ] {
+        let service = &providers[id];
+        let label = service["shortName"].as_str().expect("Nome da IA ausente");
+        let default = service["defaultModel"].as_str().expect("Modelo ausente");
+        let models = service["models"]
+            .as_array()
+            .expect("Lista de modelos ausente");
+        assert!(
+            !default.is_empty() && models.iter().any(|v| v["id"] == default),
+            "Modelo padrão desconhecido para {id}"
+        );
+        output.push_str(&format!("({label:?}, {default:?}, {endpoint:?}),\n"));
+    }
+    output.push_str("];\n");
+    let path = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("chat_models.rs");
+    fs::write(path, output).expect("Falha ao gerar modelos de IA");
+}
+
 fn main() {
+    chat_models();
     windows_icon();
     voice_build::build_voice();
     photo_build::build_photo();

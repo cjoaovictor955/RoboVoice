@@ -111,3 +111,31 @@ test('o detector Rust preserva o estado do microfone ao migrar do caminho compat
   }
   assert.deepEqual(states, [0, 0, 1, 1, 2]);
 });
+
+test('converte PCM mono e multicanal, inclusive blocos parciais e entradas não finitas', () => {
+  for (const count of [1, 3, 8]) {
+    const channels = Array.from({ length: count }, (_, c) =>
+      Float32Array.from({ length: 32_771 }, (_, i) => i < 3 ? [NaN, Infinity, -Infinity][i] : Math.sin(i * 0.27 + c)));
+    const expected = new Uint8Array(2 * count * channels[0].length);
+    const output = new Uint8Array(expected.length);
+    encodePcm16Js(channels, expected, true);
+    core.encodePcm16(channels, output, true);
+    assert.deepEqual(output, expected);
+  }
+  assert.throws(() => core.encodePcm16([new Float32Array(2), new Float32Array(1)], new Uint8Array(8), true), RangeError);
+});
+
+test('o ganho satura, desempata para cima e rejeita parâmetros inválidos antes de escrever', () => {
+  const values = Int16Array.from({ length: 65_536 }, (_, i) => i - 32_768);
+  const input = new Uint8Array(values.buffer);
+  const result = new Int16Array(values.length);
+  const bytes = new Uint8Array(result.buffer);
+  for (const gain of [0.5, 1.14, 1.5]) {
+    core.gainInto(input, bytes, gain, 0);
+    assert.deepEqual(result, values.map(sample => Math.min(32767, Math.max(-32768, Math.round(sample * gain)))));
+  }
+  const before = result.slice();
+  assert.throws(() => core.gainInto(input, bytes, Infinity, 0), RangeError);
+  assert.throws(() => core.gainInto(input, bytes, 1, 3), RangeError);
+  assert.deepEqual(result, before);
+});

@@ -1,0 +1,1 @@
+function i(t,n){if(t.length<=n)return t;let o=0;for(let e=0;e<n&&o<t.length;e+=1){const r=t.codePointAt(o)??0;o+=r>65535?2:1}return t.slice(0,o)}function c(t,n){return i(t.trim(),n)}function f(t){return typeof t=="string"?t.replace(/[\uD800-\uDFFF]/gu,"�"):void 0}export{c as a,f as p,i as t};

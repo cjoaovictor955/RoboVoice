@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getNodeAudioCore } from '../server/nodeAudioCore';
-import { segmentSpeechText } from '../src/utils/browserSpeech';
+import { importKnowledgeFiles } from '../src/utils/knowledge';
+import { prepareTextForSpeech, segmentSpeechText } from '../src/utils/browserSpeech';
 import { createLocalDemoReply } from '../src/utils/tabletVoice';
 import { inferAuraGestureFromSpeech, inferAuraMoodFromSpeech } from '../src/utils/faceBehavior';
 
@@ -38,4 +39,48 @@ test('a divisão nativa conserva as pausas e os índices UTF-16 até o texto lim
   }
   assert.equal(core.speechContext('a'.repeat(32769)), null);
   assert.ok(core.segments('uma frase. outra frase.', 12)?.length);
+});
+
+test('Rust preserva a fala de links e pausas, inclusive divisões CRLF e Unicode', () => {
+  const text = '![imagem](https://example.org) [CEP](http://example.org/a) [incompleto](x) ';
+  assert.equal(core.scanText(text, 0, 'links')?.text, 'imagem CEP [incompleto](x)');
+  for (const value of ['Ponto https://example.org/.!?,:', '# Título\n1. Um\n- dois\n>> texto',
+    '[um](https://link) http://site/<x>', 'http://. (HTTPſ://Exemplo!)\n      ◦ 📍',
+    '## Um\u2028  > Dois\r\n1234) teste', '\ufeffhttps://olá..!', 'http:// \n++++', 'http://.'.repeat(600)]) {
+    assert.equal(prepareTextForSpeech(value, core), prepareTextForSpeech(value, null));
+  }
+  const tokens = ['um', 'três', '.', ' ', '\r', '\r\n', '\n', '\u2000', '\u00a0', '!', '😀', 'ç', '\t', '\ufeff', '\ud800'];
+  let seed = 43;
+  for (let i = 0; i < 50; i++) {
+    let value = text.repeat(i);
+    for (let n = 0; n < 800; n++) {
+      seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+      value += tokens[seed % tokens.length];
+    }
+    assert.equal(prepareTextForSpeech(value, core), prepareTextForSpeech(value, null));
+  }
+  assert.equal(prepareTextForSpeech('Fim' + ' '.repeat(25_000) + '!', core), 'Fim!');
+});
+
+test('importação valida o lote e lê só o prefixo necessário para 32 mil caracteres', async () => {
+  let reads = 0;
+  class Source extends File {
+    override slice(start?: number, end?: number) {
+      assert.ok(end && end < 130_000);
+      reads++;
+      return super.slice(start, end);
+    }
+    override text(): Promise<string> { throw Error('leitura integral'); }
+  }
+  const large = new Source(['🎤'.repeat(250_000)], 'a.txt');
+  const files = Array<File>(6).fill(large);
+  await assert.rejects(importKnowledgeFiles('', [...files.slice(1), new File([], 'b.exe')], core), /b.exe/);
+  assert.equal(reads, 0);
+  for (const engine of [core, null]) {
+    const prefix = 'Já existe\n\nFONTE: a.txt\n';
+    const result = await importKnowledgeFiles('Já existe', files, engine);
+    assert.equal(result.truncated, true);
+    assert.equal(result.knowledge, prefix + '🎤'.repeat(32000 - prefix.length));
+  }
+  assert.equal(reads, 2);
 });

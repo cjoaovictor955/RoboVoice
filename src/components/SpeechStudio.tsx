@@ -1,8 +1,10 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import './SpeechStudio.css';
+import React, { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, Bot, Check, ChevronDown, Cloud, Copy, Download, FileText, Flame,
   Globe, Pause, Play, Sliders, Square, Volume2, X, Zap,
 } from 'lucide-react';
+import { useClipboard } from '../utils/useClipboard';
 import { WorkspaceHeading } from './WorkspaceHeading';
 import StudioVoiceTuning, { type TuningProps } from './StudioVoiceTuning';
 import type { StudioCloudProps } from './StudioCloudVoices';
@@ -54,7 +56,7 @@ const StudioIntro = React.memo(function StudioIntro({ setText }: Pick<SpeechStud
           aria-expanded={showExamples}
           aria-controls="studio-examples"
           onClick={() => setShowExamples(!showExamples)}
-          className="flex min-h-11 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 text-xs font-semibold text-slate-200 hover:bg-white/[0.06]"
+          className="rv-studio-examples"
         >
           <FileText className="h-4 w-4 text-cyan-300" />
           Frases de exemplo
@@ -69,7 +71,7 @@ const StudioIntro = React.memo(function StudioIntro({ setText }: Pick<SpeechStud
                 key={sample.title}
                 type="button"
                 onClick={() => setText(sample.text)}
-                className="min-h-11 rounded-xl border border-cyan-300/15 bg-cyan-300/5 px-3 py-2 text-xs text-cyan-100 hover:bg-cyan-300/10"
+                className="rv-studio-example"
                 title={sample.text}
               >
                 {sample.title}
@@ -121,7 +123,7 @@ function SystemVoice({
         id="select-voice"
         value={selectedVoiceURI}
         onChange={(e) => setSelectedVoiceURI(e.target.value)}
-        className="min-h-11 w-full min-w-0 rounded-xl border border-white/15 bg-slate-950/50 px-3 py-2 text-sm text-slate-100 focus:border-cyan-400"
+        className="rv-studio-system-voice"
       >
         {availableVoices.length === 0 && <option value="">Nenhuma voz disponível no momento</option>}
         {groups.map(({ label, voices }) => voices.length > 0 && (
@@ -147,7 +149,7 @@ const VoicePanel = React.memo(function VoicePanel({
 }: VoicePanelState) {
   const [cloudOpened, setCloudOpened] = useState(ttsEngine !== 'webspeech');
   return (
-    <section className="flex min-w-0 flex-col gap-4 border-t border-white/10 pt-4">
+    <section className="rv-studio-voice-panel">
       <div role="group" aria-label="Motor de voz" className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
         {engines.map(({ id, name, Icon }) => (
           <button
@@ -195,11 +197,11 @@ const TuningPanel = React.memo(function TuningPanel(props: TuningProps) {
   const [open, setOpen] = useState(false);
   return (
     <details
-      className="group overflow-hidden rounded-2xl border border-white/10 bg-white/[0.025]"
+      className="group rv-studio-tuning"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 marker:hidden hover:bg-white/[0.025]">
-        <span className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+      <summary className="rv-studio-summary">
+        <span className="rv-studio-heading">
           <Sliders className="h-4 w-4 shrink-0 text-cyan-300" /> Ajustes de voz e expressão
         </span>
         <span className="flex items-center gap-2 text-xs text-slate-400">
@@ -218,7 +220,7 @@ const TuningPanel = React.memo(function TuningPanel(props: TuningProps) {
 function WordTracker({ wordsList, activeWordIndex }: Pick<SpeechStudioProps, 'wordsList' | 'activeWordIndex'>) {
   const start = Math.max(0, Math.min(activeWordIndex - 4, wordsList.length - 9));
   return (
-    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-cyan-300/20 bg-cyan-300/5 p-3 text-xs">
+    <div className="rv-studio-tracker">
       <span className="mr-1 font-medium text-cyan-200">Sincronia · {Math.max(0, activeWordIndex + 1)}/{wordsList.length}</span>
       {wordsList.slice(start, start + 9).map((word, offset) => {
         const index = start + offset;
@@ -290,31 +292,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
     sync();
     return draft.subscribe(sync);
   }, [draft]);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const copyFailedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => () => {
-    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-    if (copyFailedTimerRef.current) clearTimeout(copyFailedTimerRef.current);
-  }, []);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(draft.getText());
-      setCopyFailed(false);
-      setCopied(true);
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setCopied(false);
-      setCopyFailed(true);
-      if (copyFailedTimerRef.current) clearTimeout(copyFailedTimerRef.current);
-      copyFailedTimerRef.current = setTimeout(() => setCopyFailed(false), 2500);
-    }
-  };
-
+  const { copiedId: copied, copyErrorId: copyFailed, handleCopy } = useClipboard();
   const insertedDirection = useRef<string | null>(null);
   const activeDirection = groq
     ? GROQ_EMOTION_TAGS.find(({ tag }) => snapshot.startsWith(tag))?.tag
@@ -329,19 +307,15 @@ export const SpeechStudio = React.memo(function SpeechStudio({
     setText(insertedDirection.current ?? body);
   }, [activeDirection, setText]);
 
-  const groqCharacterCount = useMemo(() => {
-    if (ttsEngine !== 'groq') return 0;
-    // Only surrogate pairs need the slower code point count used by the API.
-    return /[\uD800-\uDBFF]/.test(trimmed) ? countCharacters(trimmed) : trimmed.length;
-  }, [trimmed, ttsEngine]);
+  const groqCharacterCount = useMemo(() => countCharacters(trimmed), [trimmed]);
   const overLimit = groqCharacterCount > GROQ_MAX_TOTAL_CHARS;
   const busy = isSpeaking || isSynthesizing;
   return (
-    <div className="rv-panel flex w-full min-w-0 flex-col gap-4 p-4 sm:gap-5 sm:p-6">
+    <div className="rv-panel rv-studio-panel">
       <StudioIntro setText={setText} />
-      <div className="rounded-2xl border border-white/15 bg-slate-950/40 focus-within:border-cyan-300/60">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 border-b border-white/10 px-3 sm:px-4">
-          <label htmlFor="speech-input" className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-200">
+      <div className="rv-studio-script">
+        <div className="rv-studio-toolbar">
+          <label htmlFor="speech-input" className="rv-studio-label">
             Roteiro
             {ttsEngine === 'groq' && (
               <span id="studio-limit" className={`text-xs font-normal tabular-nums ${overLimit ? 'text-rose-300' : 'text-slate-400'}`}>
@@ -354,15 +328,15 @@ export const SpeechStudio = React.memo(function SpeechStudio({
               type="button"
               onClick={() => setText('')}
               disabled={!hasText}
-              className="min-h-11 text-xs text-slate-300 hover:text-rose-300 disabled:opacity-50"
+              className="rv-studio-clear"
             >
               Limpar
             </button>
             <button
               type="button"
-              onClick={() => void handleCopy()}
+              onClick={() => void handleCopy('script', draft.getText())}
               disabled={!hasText}
-              className="flex min-h-11 items-center gap-1.5 text-xs text-slate-300 hover:text-white disabled:opacity-50"
+              className="rv-studio-copy"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
               {copied ? 'Copiado!' : copyFailed ? 'Falha ao copiar' : 'Copiar'}
@@ -378,7 +352,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
           aria-invalid={overLimit}
           aria-describedby={overLimit ? 'studio-limit-error' : undefined}
           placeholder="Digite o que o robô vai falar…"
-          className="block min-h-24 w-full resize-y rounded-b-2xl bg-transparent px-3 py-3 text-base leading-relaxed text-slate-50 placeholder:text-slate-400 focus:outline-hidden sm:px-4"
+          className="rv-studio-input"
         />
       </div>
       {overLimit && (
@@ -398,10 +372,10 @@ export const SpeechStudio = React.memo(function SpeechStudio({
               onClick={onSpeak}
               disabled={isSynthesizing || !canSpeak || overLimit}
               aria-busy={isSynthesizing}
-              className="rv-studio-play flex flex-1 justify-center sm:flex-none min-h-11 items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold disabled:opacity-40"
+              className="rv-studio-play rv-studio-start"
             >
               {isSynthesizing ? (
-                <span className="w-4 h-4 border-2 border-black/70 border-t-transparent rounded-full animate-spin" />
+                <span className="rv-studio-loading" />
               ) : (
                 <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               )}
@@ -411,7 +385,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
             <button
               type="button"
               onClick={onResume}
-              className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm tracking-wide shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-colors cursor-pointer"
+              className="rv-studio-resume"
             >
               <Play className="w-4 h-4 fill-black" />
               Continuar Fala
@@ -420,7 +394,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
             <button
               type="button"
               onClick={onPause}
-              className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm tracking-wide shadow-[0_0_20px_rgba(245,158,11,0.4)] transition-colors cursor-pointer"
+              className="rv-studio-pause"
             >
               <Pause className="w-4 h-4 fill-black" />
               Pausar
@@ -431,7 +405,7 @@ export const SpeechStudio = React.memo(function SpeechStudio({
             <button
               type="button"
               onClick={onStop}
-              className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-sm font-semibold transition-colors cursor-pointer"
+              className="rv-studio-stop"
             >
               <Square className="w-4 h-4 fill-rose-300" />
               {isSynthesizing && !isSpeaking ? 'Cancelar geração' : 'Parar'}
@@ -444,14 +418,14 @@ export const SpeechStudio = React.memo(function SpeechStudio({
           type="button"
           onClick={onExportClick}
           disabled={busy || !canSpeak}
-          className="flex min-h-11 w-full items-center justify-center gap-2 px-4 py-2.5 sm:w-auto rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+          className="rv-studio-export"
         >
           <Download className="w-4 h-4 text-cyan-400" />
           Exportar Áudio (.MP3 / .WAV)
         </button>
       </div>
       {ttsError && (
-        <div role="alert" className="flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+        <div role="alert" className="rv-studio-error">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{ttsError}</span>
           <button

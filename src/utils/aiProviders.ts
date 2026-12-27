@@ -1,6 +1,5 @@
+import providers from './providers.json' with { type: 'json' };
 import {
-  GROQ_CHAT_MODELS,
-  GROQ_DEFAULT_CHAT_MODEL,
   GROQ_QWEN_CHAT_MODEL,
   GroqChatMessage,
   normalizeGroqChatMessages,
@@ -35,104 +34,8 @@ export interface AIProviderDefinition {
   defaultModel: string;
 }
 
-const GROQ_MODELS: AIModelOption[] = GROQ_CHAT_MODELS.map((model) => ({
-  id: model.id,
-  name: model.name,
-  description: model.description,
-  supportsTools: true,
-  supportsVision: model.id === GROQ_QWEN_CHAT_MODEL,
-}));
-
-export const AI_PROVIDERS: readonly AIProviderDefinition[] = [
-  {
-    id: 'groq',
-    name: 'Groq Cloud',
-    shortName: 'Groq',
-    description: 'Resposta de baixa latência e transcrição Whisper no mesmo provedor.',
-    freeTier: 'Plano gratuito com limites de requisições e tokens.',
-    apiKeyUrl: 'https://console.groq.com/keys',
-    pricingUrl: 'https://groq.com/pricing',
-    docsUrl: 'https://console.groq.com/docs/overview',
-    environmentVariable: 'GROQ_API_KEY',
-    models: GROQ_MODELS,
-    defaultModel: GROQ_DEFAULT_CHAT_MODEL,
-  },
-  {
-    id: 'cerebras',
-    name: 'Cerebras Inference',
-    shortName: 'Cerebras',
-    description: 'Inferência muito rápida em uma API compatível com o formato OpenAI.',
-    freeTier: 'Plano gratuito disponível; alguns modelos públicos podem ter limites temporariamente reduzidos.',
-    apiKeyUrl: 'https://cloud.cerebras.ai/',
-    pricingUrl: 'https://www.cerebras.ai/pricing',
-    docsUrl: 'https://inference-docs.cerebras.ai/quickstart',
-    environmentVariable: 'CEREBRAS_API_KEY',
-    models: [
-      {
-        id: 'gpt-oss-120b',
-        name: 'GPT-OSS 120B',
-        description: 'Modelo público da Cerebras com suporte oficial a chamadas de ferramentas.',
-        supportsTools: true,
-      },
-      {
-        id: 'zai-glm-4.7',
-        name: 'GLM 4.7 (Preview)',
-        description: 'Modelo público de raciocínio com ferramentas; a cota gratuita pode ser reduzida em alta demanda.',
-        supportsTools: true,
-      },
-    ],
-    defaultModel: 'gpt-oss-120b',
-  },
-  {
-    id: 'openrouter',
-    name: 'OpenRouter',
-    shortName: 'OpenRouter',
-    description: 'Roteia a conversa entre modelos gratuitos disponíveis no momento.',
-    freeTier: 'Free Models Router sem cobrança, normalmente limitado a 50 solicitações diárias em contas sem créditos.',
-    apiKeyUrl: 'https://openrouter.ai/settings/keys',
-    pricingUrl: 'https://openrouter.ai/docs/faq',
-    docsUrl: 'https://openrouter.ai/docs/quickstart',
-    environmentVariable: 'OPENROUTER_API_KEY',
-    models: [
-      {
-        id: 'openrouter/free',
-        name: 'Free Models Router',
-        description: 'Seleciona automaticamente um modelo gratuito compatível com a solicitação.',
-        supportsTools: true,
-        supportsVision: true,
-      },
-    ],
-    defaultModel: 'openrouter/free',
-  },
-  {
-    id: 'gemini',
-    name: 'Google Gemini',
-    shortName: 'Gemini',
-    description: 'Modelos multimodais rápidos do Google AI Studio, incluindo análise da foto.',
-    freeTier: 'Cota gratuita do Gemini Developer API, sujeita a limites por modelo e região.',
-    apiKeyUrl: 'https://aistudio.google.com/app/apikey',
-    pricingUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
-    docsUrl: 'https://ai.google.dev/gemini-api/docs/openai',
-    environmentVariable: 'GEMINI_API_KEY',
-    models: [
-      {
-        id: 'gemini-3.5-flash-lite',
-        name: 'Gemini 3.5 Flash-Lite',
-        description: 'Modelo econômico e multimodal para conversa e ferramentas.',
-        supportsTools: true,
-        supportsVision: true,
-      },
-      {
-        id: 'gemini-3.7-flash',
-        name: 'Gemini 3.7 Flash',
-        description: 'Mais capacidade para raciocínio e análise multimodal.',
-        supportsTools: true,
-        supportsVision: true,
-      },
-    ],
-    defaultModel: 'gemini-3.5-flash-lite',
-  },
-] as const;
+export const AI_PROVIDERS: readonly AIProviderDefinition[] =
+  AI_PROVIDER_IDS.map(id => ({ id, ...providers[id] }));
 
 export const AI_MAX_SYSTEM_PROMPT_CHARS = 8_000;
 export const AI_MAX_KNOWLEDGE_CHARS = 32_000;
@@ -234,10 +137,10 @@ export function sanitizeAssistantPreferences(value: unknown): AssistantPreferenc
     knowledge: typeof value.knowledge === 'string'
       ? truncateUnicode(value.knowledge, AI_MAX_KNOWLEDGE_CHARS)
       : '',
-    enableWebSearch: typeof value.enableWebSearch === 'boolean' ? value.enableWebSearch : defaults.enableWebSearch,
-    enableCamera: typeof value.enableCamera === 'boolean' ? value.enableCamera : defaults.enableCamera,
-    autoSavePhotos: typeof value.autoSavePhotos === 'boolean' ? value.autoSavePhotos : defaults.autoSavePhotos,
-    autoSaveConversation: typeof value.autoSaveConversation === 'boolean' ? value.autoSaveConversation : defaults.autoSaveConversation,
+    enableWebSearch: value.enableWebSearch === true,
+    enableCamera: value.enableCamera === true,
+    autoSavePhotos: value.autoSavePhotos === true,
+    autoSaveConversation: value.autoSaveConversation === true,
   };
 }
 

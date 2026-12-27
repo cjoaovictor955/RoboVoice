@@ -12,3 +12,8 @@ export function takeCodePoints(value: string, max: number): string {
 export function truncateUnicode(value: string, max: number): string {
   return takeCodePoints(value.trim(), max);
 }
+
+// JSON no JavaScript admite substitutos UTF-16 isolados. O Rust exige escalares Unicode.
+export function providerText(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD') : undefined;
+}

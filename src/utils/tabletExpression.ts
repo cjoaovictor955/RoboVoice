@@ -1,3 +1,4 @@
+import type { FaceDetails } from './faceDetails';
 import { getBrowserAudioCore } from './browserAudioCore';
 import type { ConversationStage } from '../components/VoiceChat';
 import type { Expression, VisemeMorphTarget } from '../types';
@@ -45,4 +46,21 @@ export function tabletLips(morph: VisemeMorphTarget, level: number, core = getBr
   const opening = open * (35 + 7 * Math.max(0, Math.min(1, level)));
   const bend = 8 + morph.curve * 13;
   return { halfWidth, opening, bend, teeth: Math.min(1, Math.max(0, morph.teeth)) };
+}
+
+export function tabletSmile(morph: VisemeMorphTarget, level: number, d: FaceDetails, scale: number, core = getBrowserAudioCore()) {
+  const frame = new Float64Array([0, morph.openY, morph.scaleX, morph.roundness, morph.curve, morph.teeth, level,
+    d.jaw, d.smile, d.lipWeight, d.lipWidth, scale]);
+  if (!core?.runKernel('face', frame)) {
+    const { halfWidth, opening, bend } = tabletLips(morph, level, null);
+    const gap = opening * d.jaw / 100;
+    const center = 2 * d.smile - 3;
+    const weight = 4.5 * d.lipWeight / 100;
+    frame.set([halfWidth, bend - gap * .64, bend + gap * .96, center - weight - .5, center + weight - .5,
+      weight, scale * d.lipWidth / 100, gap]);
+  }
+  const [w, top, bottom, upper, lower, thickness, stretch, gap] = frame;
+  return { thickness, stretch, open: gap > 3,
+    grin: `M-56 -3 Q0 ${upper} 56 -3 Q59 -3 57 0 Q0 ${lower} -57 0 Q-59 -3 -56 -3Z`,
+    lip: `M ${-w} 0 Q 0 ${top} ${w} 0 Q 0 ${bottom} ${-w} 0 Z` };
 }

@@ -1,5 +1,16 @@
 # Histórico do RoboVoice Studio
 
+## [5.1.0-experimental.3](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.3)
+
+**Experimental.** A versão estável continua sendo a [5.0.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1).
+
+- O Estúdio converte áudio PCM16 e ajusta o ganho em C++. O Rust processa WAV fragmentado e exporta roteiros em páginas JSON com as mesmas palavras, índices e tempos. O JSON passou a ser compacto.
+- A fala usa Rust para tratar links, listas e pausas. A importação da base de conhecimento valida todos os arquivos e interrompe a leitura quando o conteúdo chega a 32 mil caracteres.
+- A geometria da boca, das pupilas e dos indicadores de voz passou para o núcleo Rust. Perfis, histórico e configurações de voz agora compartilham controles e estilos carregados por tela.
+- O servidor usa Rust na preparação do histórico de ferramentas, das solicitações e dos resultados de busca. Corrigimos erros 500 causados por campos extras e texto Unicode incompleto no histórico.
+- A compilação nativa do Windows valida os modelos no catálogo usado pela web. O APK usa o código 512 e mantém o pacote experimental separado da versão estável.
+- O TypeScript classificado passou de 53,56% para 50,35%. Rust, C e C++ juntos passaram de 25,07% para 26,98%. [Critérios e ensaios](GUIA.md#migração-gradual-para-rust-e-c).
+
 ## [5.1.0-experimental.2](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.2)
 
 **Prévia experimental.** A [5.0.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1) continua estável.

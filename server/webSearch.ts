@@ -1,3 +1,5 @@
+import { planProvider, providerText } from './speechRequest';
+
 const BRAVE_SEARCH_ENDPOINT = 'https://api.search.brave.com/res/v1/web/search';
 const WEB_SEARCH_TIMEOUT_MS = 20_000;
 
@@ -18,11 +20,6 @@ export class WebSearchUpstreamError extends Error {
     super(message);
     this.name = 'WebSearchUpstreamError';
   }
-}
-
-function cleanText(value: unknown, maxChars: number): string {
-  if (typeof value !== 'string') return '';
-  return Array.from(value.replace(/<[^>]*>/gu, ' ').replace(/\s+/gu, ' ').trim()).slice(0, maxChars).join('');
 }
 
 function safeHttpUrl(value: unknown): string {
@@ -50,7 +47,7 @@ export async function searchBraveWeb(params: {
   query: string;
   signal?: AbortSignal;
 }): Promise<BraveWebResult[]> {
-  const query = cleanText(params.query, 300);
+  const query = planProvider('query', { query: providerText(params.query) ?? '' });
   if (!query) throw new WebSearchUpstreamError('A consulta de pesquisa está vazia.', 400, 'brave_query_missing');
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort(params.signal?.reason);
@@ -92,13 +89,13 @@ export async function searchBraveWeb(params: {
       web?: { results?: Array<{ title?: unknown; url?: unknown; description?: unknown; age?: unknown }> };
     };
     const results = Array.isArray(payload.web?.results) ? payload.web.results : [];
-    return results.slice(0, 6).flatMap((result): BraveWebResult[] => {
-      const title = cleanText(result.title, 240);
-      const urlValue = safeHttpUrl(result.url);
-      if (!title || !urlValue) return [];
-      const description = cleanText(result.description, 700);
-      const age = cleanText(result.age, 80);
-      return [{ title, url: urlValue, description, ...(age ? { age } : {}) }];
+    return planProvider('results', {
+      results: results.slice(0, 6).map((result) => ({
+        url: safeHttpUrl(result?.url),
+        title: providerText(result?.title),
+        description: providerText(result?.description),
+        age: providerText(result?.age),
+      })),
     });
   } catch (error) {
     if (error instanceof WebSearchUpstreamError) throw error;

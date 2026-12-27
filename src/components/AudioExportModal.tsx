@@ -1,3 +1,4 @@
+import './AudioExportModal.css';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   X,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import { AvatarProfile, AudioFilterType, TTSEngineType } from '../types';
 import {
+  timedTranscript,
   audioBufferToMp3Blob,
   audioBufferToWavBlob,
   audioBlobToBuffer,
@@ -24,6 +26,8 @@ import {
   synthesizeElevenLabsAudio,
   synthesizeAzureAudio,
 } from '../utils/ttsService';
+import { countCharacters } from '../utils/groqConfig';
+import { loadBrowserAudioCore } from '../utils/browserAudioCore';
 import confetti from 'canvas-confetti';
 import type { GroqCredential, GroqCredentialAttemptState } from '../utils/groqCredentials';
 import { lockBodyScroll } from '../utils/modalAccessibility';
@@ -145,16 +149,33 @@ export const AudioExportModal: React.FC<AudioExportModalProps> = ({
 
   if (!isOpen) return null;
   const overLimit = ttsEngine === 'groq' && selectedFormat !== 'json'
-    && Array.from(text.trim()).length > GROQ_MAX_TOTAL_CHARS;
+    && countCharacters(text.trim()) > GROQ_MAX_TOTAL_CHARS;
 
-  const convertAiAudio = async (source: Blob, format: 'mp3' | 'wav'): Promise<{ blob: Blob; extension: 'mp3' | 'wav' }> => {
-    const decoded = await audioBlobToBuffer(source);
-    const processed = await applyAudioFilter(decoded, exportFilter);
-    if (format === 'wav') return { blob: await audioBufferToWavBlob(processed), extension: 'wav' };
-
-    const encoded = await audioBufferToMp3Blob(processed, 192);
-    if (encoded.type.includes('wav')) return { blob: encoded, extension: 'wav' };
-    return { blob: encoded, extension: 'mp3' };
+  const renderAudio = async () => {
+    const input = { input: text, speed: rate };
+    let source: Blob;
+    switch (ttsEngine) {
+      case 'groq':
+        source = await synthesizeGroqAudio({
+          ...input, credentials: groqCredentials, onCredentialStateChange: onGroqCredentialStateChange,
+          model: groqModel, voice: groqVoice,
+        });
+        break;
+      case 'azure':
+        source = await synthesizeAzureAudio({ ...input, apiKey: azureApiKey, region: azureRegion, voice: azureVoice });
+        break;
+      case 'openai':
+        source = await synthesizeOpenAIAudio({ ...input, apiKey: openaiApiKey, model: openaiModel, voice: openaiVoice });
+        break;
+      case 'elevenlabs':
+        source = await synthesizeElevenLabsAudio({
+          text, apiKey: elevenlabsApiKey, voiceId: elevenlabsVoiceId, modelId: elevenlabsModelId,
+        });
+        break;
+      case 'webspeech':
+        return generateRoboticAudioBuffer(text, pitch, rate, exportFilter);
+    }
+    return applyAudioFilter(await audioBlobToBuffer(source), exportFilter);
   };
 
   const handleExport = async () => {
@@ -168,102 +189,21 @@ export const AudioExportModal: React.FC<AudioExportModalProps> = ({
       const sanitizedName = profile.name.replace(/[^a-zA-Z0-9_-]/g, '');
       let exportedFormat: 'mp3' | 'wav' | 'json' = selectedFormat;
 
+      let blob: Blob;
       if (selectedFormat === 'json') {
-        // Export Timed Transcript
-        const words = text.trim().split(/\s+/).filter(Boolean);
-        const jsonContent = {
+        const { name, eyeStyle, mouthStyle } = profile;
+        blob = timedTranscript({
           app: 'RoboVoice Studio',
           timestamp: new Date().toISOString(),
-          profile: {
-            name: profile.name,
-            eyeStyle: profile.eyeStyle,
-            mouthStyle: profile.mouthStyle,
-            pitch,
-            rate,
-            filter: exportFilter,
-          },
+          profile: { name, eyeStyle, mouthStyle, pitch, rate, filter: exportFilter },
           text,
-          words: words.map((w, idx) => ({
-            index: idx,
-            word: w,
-            estimatedStartSec: Number(((idx * 0.38) / rate).toFixed(3)),
-          })),
-        };
-
-        const blob = new Blob([JSON.stringify(jsonContent, null, 2)], {
-          type: 'application/json',
-        });
-        triggerDownload(blob, `robovoice-${sanitizedName}-${timestamp}.json`);
+        }, await loadBrowserAudioCore());
       } else {
-        let finalBlob: Blob | null = null;
-        let ext = selectedFormat;
-
-        if (ttsEngine === 'groq') {
-          const sourceBlob = await synthesizeGroqAudio({
-            credentials: groqCredentials,
-            onCredentialStateChange: onGroqCredentialStateChange,
-            model: groqModel,
-            voice: groqVoice,
-            input: text,
-            speed: rate,
-          });
-          const converted = await convertAiAudio(sourceBlob, selectedFormat);
-          finalBlob = converted.blob;
-          ext = converted.extension;
-          exportedFormat = converted.extension;
-        } else if (ttsEngine === 'azure') {
-          const sourceBlob = await synthesizeAzureAudio({
-            apiKey: azureApiKey,
-            region: azureRegion,
-            voice: azureVoice,
-            input: text,
-            speed: rate,
-          });
-          const converted = await convertAiAudio(sourceBlob, selectedFormat);
-          finalBlob = converted.blob;
-          ext = converted.extension;
-          exportedFormat = converted.extension;
-        } else if (ttsEngine === 'openai') {
-          const sourceBlob = await synthesizeOpenAIAudio({
-            apiKey: openaiApiKey,
-            model: openaiModel,
-            voice: openaiVoice,
-            input: text,
-            speed: rate,
-          });
-          const converted = await convertAiAudio(sourceBlob, selectedFormat);
-          finalBlob = converted.blob;
-          ext = converted.extension;
-          exportedFormat = converted.extension;
-        } else if (ttsEngine === 'elevenlabs') {
-          const sourceBlob = await synthesizeElevenLabsAudio({
-            apiKey: elevenlabsApiKey,
-            voiceId: elevenlabsVoiceId,
-            modelId: elevenlabsModelId,
-            text,
-          });
-          const converted = await convertAiAudio(sourceBlob, selectedFormat);
-          finalBlob = converted.blob;
-          ext = converted.extension;
-          exportedFormat = converted.extension;
-        } else {
-          // Generate Audio Buffer with Formant Synthesis & Applied Audio Filters
-          const audioBuffer = await generateRoboticAudioBuffer(text, pitch, rate, exportFilter);
-
-          if (selectedFormat === 'mp3') {
-            finalBlob = await audioBufferToMp3Blob(audioBuffer, 192);
-            ext = finalBlob.type.includes('wav') ? 'wav' : 'mp3';
-            exportedFormat = ext;
-          } else {
-            finalBlob = await audioBufferToWavBlob(audioBuffer);
-            ext = 'wav';
-          }
-        }
-
-        if (finalBlob) {
-          triggerDownload(finalBlob, `robovoice-${sanitizedName}-${timestamp}.${ext}`);
-        }
+        const buffer = await renderAudio();
+        blob = selectedFormat === 'mp3' ? await audioBufferToMp3Blob(buffer, 192) : await audioBufferToWavBlob(buffer);
+        exportedFormat = blob.type.includes('wav') ? 'wav' : 'mp3';
       }
+      triggerDownload(blob, `robovoice-${sanitizedName}-${timestamp}.${exportedFormat}`);
 
       playRobotBeep('success');
       if (!window.matchMedia('(prefers-reduced-motion: reduce), (pointer: coarse), (max-width: 768px)').matches) {
@@ -296,23 +236,23 @@ export const AudioExportModal: React.FC<AudioExportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 bg-black/80 backdrop-blur-md animate-fade-in">
+    <div className="rv-export-backdrop animate-fade-in">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
-        className="relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto bg-[#0D0D10] border border-white/10 rounded-3xl p-4 sm:p-8 shadow-2xl flex flex-col gap-4 sm:gap-6"
+        className="rv-export-dialog"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/5 pb-4">
+        <div className="rv-export-header">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
+            <div className="rv-export-icon">
               <Download className="w-5 h-5" />
             </div>
             <div>
-              <h3 id={titleId} className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+              <h3 id={titleId} className="rv-export-title">
                 Exportar Áudio & Transcrição
               </h3>
               <p id={descriptionId} className="text-xs text-slate-400">
@@ -326,14 +266,14 @@ export const AudioExportModal: React.FC<AudioExportModalProps> = ({
             onClick={onClose}
             disabled={isExporting}
             aria-label="Fechar janela de exportação"
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+            className="rv-export-close"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
         {/* Engine Banner */}
-        <div className="flex items-center gap-2 p-2.5 rounded-xl bg-white/5 border border-white/5 text-xs text-slate-300">
+        <div className="rv-export-note">
           <Zap className="w-4 h-4 text-amber-400 shrink-0" />
           <span>
             Motor selecionado: <b className="text-white capitalize">{ttsEngine}</b>
@@ -344,7 +284,7 @@ export const AudioExportModal: React.FC<AudioExportModalProps> = ({
 
         {/* Format Selection */}
         <div className="flex flex-col gap-2">
-          <span className="text-xs font-mono text-slate-400 uppercase tracking-widest">
+          <span className="rv-export-heading">
             Formato de arquivo
           </span>
           <div role="group" aria-label="Formato de arquivo" className="grid grid-cols-3 gap-2">
@@ -403,7 +343,7 @@ export const AudioExportModal: React.FC<AudioExportModalProps> = ({
 
         {/* Error Feedback */}
         {(errorMessage || overLimit) && (
-          <div role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs [overflow-wrap:anywhere]">
+          <div role="alert" className="rv-export-error">
             {overLimit ? `Reduza o texto para até ${GROQ_MAX_TOTAL_CHARS} caracteres ou baixe o roteiro JSON.` : errorMessage}
           </div>
         )}
@@ -414,7 +354,7 @@ export const AudioExportModal: React.FC<AudioExportModalProps> = ({
             type="button"
             onClick={onClose}
             disabled={isExporting}
-            className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+            className="rv-export-cancel"
           >
             Cancelar
           </button>
@@ -423,11 +363,11 @@ export const AudioExportModal: React.FC<AudioExportModalProps> = ({
             type="button"
             onClick={handleExport}
             disabled={isExporting || !!successMessage || overLimit || !text.trim()}
-            className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-bold text-xs shadow-[0_0_15px_rgba(6,182,212,0.4)] disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer"
+            className="rv-export-submit"
           >
             {isExporting ? (
               <>
-                <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                <div className="rv-export-spinner" />
                 Renderizando Áudio...
               </>
             ) : successMessage ? (

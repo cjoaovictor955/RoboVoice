@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AvatarProfile, Expression, VisemeMorphTarget } from '../types';
 import type { ConversationAppearance, EditableFacePartId } from '../utils/conversationAppearance';
 import { inferAuraMoodFromSpeech, motionStyleMultiplier, type AuraGesture } from '../utils/faceBehavior';
-import { tabletLips, tabletPose, touchGaze } from '../utils/tabletExpression';
+import { tabletSmile, tabletPose, touchGaze } from '../utils/tabletExpression';
 import type { ConversationStage } from './VoiceChat';
 import './TabletFace.css';
 
@@ -27,13 +27,7 @@ interface Props {
 
 function Smile({ morph, level, speaking, mouthId, primary, secondary, appearance, partProps }: Props) {
   const d = appearance.details;
-  const { halfWidth: w, opening: gap, bend } = tabletLips(morph, level);
-  const opening = gap * d.jaw / 100;
-  const center = 2 * d.smile - 3;
-  const thickness = 4.5 * d.lipWeight / 100;
-  const grin = `M-56 -3 Q0 ${center - thickness - .5} 56 -3 Q59 -3 57 0 Q0 ${center + thickness - .5} -57 0 Q-59 -3 -56 -3Z`;
-  const open = speaking && opening > 3;
-  const lip = `M ${-w} 0 Q 0 ${bend - opening * .64} ${w} 0 Q 0 ${bend + opening * .96} ${-w} 0 Z`;
+  const { stretch, thickness, grin, lip, open } = tabletSmile(morph, level, d, appearance.mouthScale);
   const ink = 'url(#' + mouthId + '-smile)';
   return <div className="rv-smile" data-face-part="mouth" {...partProps('mouth')}>
     <svg aria-hidden="true" viewBox="-80 -26 160 78" width="160" height="78" overflow="visible">
@@ -42,7 +36,7 @@ function Smile({ morph, level, speaking, mouthId, primary, secondary, appearance
           <stop stopColor={d.colors.mouth ?? primary} /><stop offset=".48" stopColor={d.colors.mouth ?? primary} /><stop offset="1" stopColor={d.colors.mouth ?? secondary} />
         </linearGradient>
       </defs>
-      <g transform={'scale(' + appearance.mouthScale * d.lipWidth / 100 + ',1)'} strokeLinecap="round" strokeLinejoin="round">
+      <g transform={'scale(' + stretch + ',1)'} strokeLinecap="round" strokeLinejoin="round">
         {speaking ? <path data-open={open} d={open ? lip : 'M -42 0 Q 0 9 42 0'}
           fill={open ? ink : 'none'} fillOpacity={d.lipFill / 100} stroke={ink} strokeWidth={thickness} /> :
           <g className="rv-smile-curve" fill={ink}>

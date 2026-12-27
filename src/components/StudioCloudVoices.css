@@ -1,0 +1,48 @@
+@reference "tailwindcss";
+
+@layer components {
+  .rv-cloud-key-row { @apply flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300; }
+  .rv-cloud-show-key { @apply absolute right-3 top-1/2 -translate-y-1/2 rounded text-slate-500 hover:text-white focus-visible:outline-2; }
+  .rv-cloud-choice-heading { @apply mb-1 flex flex-wrap items-center justify-between gap-1; }
+  .rv-cloud-notice { @apply flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-300/25 bg-cyan-300/5 p-3; }
+  .rv-cloud-notice-body { @apply min-w-0 flex-1 basis-56 text-sm leading-relaxed text-slate-200; }
+  .rv-cloud-local { @apply min-h-11 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50; }
+  .rv-cloud-groq-head { @apply flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 bg-amber-500/10 border border-amber-500/20 rounded-xl p-3; }
+  .rv-cloud-groq-link { @apply text-[11px] text-amber-400 hover:underline flex items-center gap-1 font-mono shrink-0; }
+  .rv-cloud-vault { @apply flex flex-col gap-3 rounded-2xl border border-white/10 bg-black/20 p-4 md:col-span-2; }
+  .rv-cloud-vault-head { @apply flex flex-col justify-between gap-2 sm:flex-row sm:items-center; }
+  .rv-cloud-vault-title { @apply flex items-center gap-2 text-sm font-semibold text-white; }
+  .rv-cloud-count { @apply rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-mono text-slate-400; }
+  .rv-cloud-empty { @apply rounded-xl border border-dashed border-white/10 p-3 text-xs text-slate-500 sm:col-span-2; }
+  .rv-cloud-choose { @apply min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-400; }
+  .rv-cloud-mask { @apply mt-1 block truncate font-mono text-[10px] text-slate-400; }
+  .rv-cloud-active { @apply rounded-full bg-amber-300 px-2 py-0.5 text-[9px] font-bold text-black; }
+  .rv-cloud-invalid { @apply rounded-full bg-rose-500/15 px-2 py-0.5 text-[9px] font-bold text-rose-300; }
+  .rv-cloud-remove { @apply rounded-lg p-2 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-300 focus-visible:outline-2 focus-visible:outline-rose-400; }
+  .rv-cloud-key-form { @apply grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,0.6fr)_minmax(0,1fr)_auto]; }
+  .rv-cloud-label { @apply rounded-xl border border-white/10 bg-[#0A0A0B] px-3.5 py-2.5 text-xs text-white outline-hidden focus:border-amber-500; }
+  .rv-cloud-secret { @apply w-full rounded-xl border border-white/10 bg-[#0A0A0B] px-3.5 py-2.5 pr-10 font-mono text-xs text-white outline-hidden focus:border-amber-500; }
+  .rv-cloud-reveal { @apply absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400; }
+  .rv-cloud-add { @apply flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-black transition hover:bg-amber-300 disabled:pointer-events-none disabled:opacity-40; }
+  .rv-cloud-check { @apply min-h-10 min-w-0 rounded-lg border border-amber-500/30 px-3 py-1.5 text-xs text-amber-300 [overflow-wrap:anywhere] transition-colors hover:bg-amber-500/10 disabled:pointer-events-none disabled:opacity-40 sm:max-w-[40%]; }
+  .rv-cloud-model-label { @apply text-[11px] font-mono text-slate-300 uppercase tracking-widest; }
+  .rv-cloud-model { @apply w-full bg-[#0A0A0B] border border-white/10 focus:border-amber-500 rounded-xl px-3.5 py-2.5 text-xs text-white outline-hidden cursor-pointer; }
+  .rv-cloud-model-link { @apply self-start text-[10px] text-amber-400 hover:text-amber-300 hover:underline flex items-center gap-1; }
+  .rv-cloud-languages { @apply flex items-center justify-between gap-3 rounded-xl bg-white/5 border border-white/5 px-3 py-2 text-[10px] text-slate-400; }
+  .rv-cloud-voice-label { @apply text-[11px] font-mono text-slate-300 uppercase tracking-widest flex items-center justify-between; }
+  .rv-cloud-voices { @apply grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.25rem),1fr))] gap-2; }
+  .rv-cloud-directions { @apply flex flex-col gap-1.5 p-3 rounded-xl bg-black/40 border border-white/5; }
+  .rv-cloud-direction-label { @apply text-[10px] font-mono text-amber-400 uppercase tracking-widest flex items-center gap-1.5; }
+  .rv-cloud-direction { @apply min-h-10 flex-wrap px-2.5 py-1 rounded-lg bg-white/5 hover:bg-amber-500/20 hover:text-amber-300 border border-white/10 hover:border-amber-500/30 text-slate-300 text-xs transition-all cursor-pointer flex items-center gap-1 aria-pressed:border-amber-400 aria-pressed:bg-amber-500/20; }
+  .rv-cloud-azure-head { @apply flex flex-col items-start justify-between gap-3 rounded-xl border border-sky-400/20 bg-sky-400/10 p-4 sm:flex-row sm:items-center; }
+  .rv-cloud-create { @apply inline-flex items-center gap-1 text-sky-300 hover:text-white; }
+  .rv-cloud-docs { @apply inline-flex items-center gap-1 text-slate-400 hover:text-white; }
+  .rv-cloud-openai-head { @apply flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3; }
+  .rv-cloud-openai-link { @apply text-[11px] text-emerald-400 hover:underline flex items-center gap-1 font-mono shrink-0; }
+  .rv-cloud-engine { @apply w-full bg-[#0A0A0B] border border-white/10 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-xs text-white outline-hidden cursor-pointer; }
+  .rv-cloud-grid { @apply grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2; }
+  .rv-cloud-eleven-head { @apply flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 bg-purple-500/10 border border-purple-500/20 rounded-xl p-3; }
+  .rv-cloud-eleven-link { @apply text-[11px] text-purple-400 hover:underline flex items-center gap-1 font-mono shrink-0; }
+  .rv-cloud-refresh { @apply inline-flex items-center gap-1.5 rounded-lg border border-purple-400/25 px-2.5 py-1.5 text-xs text-purple-200 hover:bg-purple-400/10 disabled:opacity-40; }
+  .rv-cloud-voice { @apply w-full bg-[#0A0A0B] border border-white/10 focus:border-purple-500 rounded-xl px-3.5 py-2.5 text-xs text-white outline-hidden cursor-pointer; }
+}

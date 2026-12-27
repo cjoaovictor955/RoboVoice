@@ -1,18 +1,18 @@
+import definitions from './tools.json' with { type: 'json' };
 import {
-  AIChatMessage,
   AIProviderId,
   AIToolCall,
   AIToolName,
-  AIToolRound,
   buildAssistantSystemPrompt,
   getAIModel,
   getAIProvider,
-  isAIModelSupported,
   normalizeAIChatMessages,
   truncateUnicode,
 } from '../src/utils/aiProviders';
 import { GROQ_QWEN_CHAT_MODEL } from '../src/utils/groqChatConfig';
+import { providerText } from '../src/utils/unicodeText';
 
+const validCallId = /^[A-Za-z0-9_.:-]{1,160}$/u;
 const AI_CHAT_TIMEOUT_MS = 70_000;
 const MAX_TOOL_RESULT_CHARS = 12_000;
 const MAX_IMAGE_DATA_URL_CHARS = 1_100_000;
@@ -24,13 +24,13 @@ const PROVIDER_ENDPOINTS: Record<AIProviderId, string> = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
 };
 
-type ProviderToolCall = {
-  id: string;
-  type: 'function';
-  function: { name: string; arguments: string };
-};
-
-type ProviderMessage = Record<string, unknown>;
+interface ToolContext {
+  rounds: ReturnType<typeof projectHistory>;
+  search: boolean;
+  photo: boolean;
+  vision: boolean;
+}
+type ToolPlanner = (fields: ToolContext) => Record<string, unknown>[];
 
 export class AIChatUpstreamError extends Error {
   constructor(
@@ -162,148 +162,69 @@ function parseToolCalls(
     } else if (isRecord(item.function.arguments)) {
       parsedArguments = item.function.arguments;
     }
-    const id = typeof item.id === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/u.test(item.id)
+    const id = typeof item.id === 'string' && validCallId.test(item.id)
       ? item.id
       : `tool-call-${index + 1}`;
     return [{ id, name, arguments: safeToolArguments(name, parsedArguments) }];
   });
 }
 
-function normalizeStoredToolCalls(value: unknown, enabledTools: Set<AIToolName>): AIToolCall[] {
-  if (!Array.isArray(value)) return [];
-  return value.slice(0, 3).flatMap((item): AIToolCall[] => {
-    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.name !== 'string') return [];
-    if (!/^[A-Za-z0-9_.:-]{1,160}$/u.test(item.id)) return [];
-    if ((item.name !== 'web_search' && item.name !== 'take_photo') || !enabledTools.has(item.name)) return [];
-    return [{
-      id: item.id,
-      name: item.name,
-      arguments: safeToolArguments(item.name, item.arguments),
-    }];
-  });
+// O histórico é externo. Não repasse objetos inteiros, mesmo em campos ignorados.
+// Mantenha posições inválidas para não promover a quarta chamada nem pular resultados.
+function projectHistory(value: unknown, allowImages: boolean) {
+  const firstThree = (items: unknown): Record<string, unknown>[] => Array.isArray(items)
+    ? Array.from(items.slice(0, 3), item => isRecord(item) ? item : {}) : [];
+  return firstThree(value).map(round => ({
+    calls: firstThree(round.calls).map(call => {
+      const id = providerText(call.id), name = providerText(call.name);
+      const args = call.arguments;
+      if (isRecord(args)) {
+        if (name === 'web_search') return { id, name, arguments: { query: providerText(args.query) } };
+        if (name === 'take_photo') return { id, name, arguments: { facing_mode: providerText(args.facing_mode) } };
+      }
+      return { id, name };
+    }),
+    results: firstThree(round.results).map(result => ({
+      callId: providerText(result.callId), name: providerText(result.name),
+      content: providerText(result.content),
+      imageDataUrl: allowImages && result.name === 'take_photo' ? providerText(result.imageDataUrl) : undefined,
+    })),
+  }));
 }
 
-function normalizeToolHistory(
-  value: unknown,
-  enabledTools: Set<AIToolName>,
-  supportsVision: boolean,
-): AIToolRound[] {
-  if (!Array.isArray(value)) return [];
-  return value.slice(0, 3).flatMap((rawRound): AIToolRound[] => {
-    if (!isRecord(rawRound)) return [];
-    const calls = normalizeStoredToolCalls(rawRound.calls, enabledTools);
-    if (calls.length === 0 || !Array.isArray(rawRound.results)) return [];
-    const callById = new Map(calls.map((call) => [call.id, call]));
-    const results = rawRound.results.slice(0, calls.length).flatMap((rawResult): AIToolRound['results'] => {
-      if (!isRecord(rawResult) || typeof rawResult.callId !== 'string') return [];
-      const call = callById.get(rawResult.callId);
-      if (!call || rawResult.name !== call.name || typeof rawResult.content !== 'string') return [];
-      const imageDataUrl = supportsVision
-        && call.name === 'take_photo'
-        && typeof rawResult.imageDataUrl === 'string'
-        && rawResult.imageDataUrl.length <= MAX_IMAGE_DATA_URL_CHARS
-        && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/u.test(rawResult.imageDataUrl)
-        ? rawResult.imageDataUrl
-        : undefined;
-      return [{
-        callId: call.id,
-        name: call.name,
-        content: truncateUnicode(rawResult.content, MAX_TOOL_RESULT_CHARS),
-        ...(imageDataUrl ? { imageDataUrl } : {}),
-      }];
+// O Pages conversa diretamente com o provedor e também precisa funcionar
+// sem o módulo local do servidor. Use os mesmos limites e vínculos do Rust.
+const directHistory: ToolPlanner = ({ rounds, search, photo, vision }) => {
+  const messages: Record<string, unknown>[] = [];
+  for (const round of rounds) {
+    const calls = round.calls.flatMap(item => {
+      if (!item.id || !validCallId.test(item.id)) return [];
+      const { name, id } = item;
+      if (!(name === 'web_search' && search || name === 'take_photo' && photo)) return [];
+      return [{ id, type: 'function', function: { name, arguments: JSON.stringify(safeToolArguments(name, item.arguments)) } }];
     });
-    return results.length === calls.length ? [{ calls, results }] : [];
-  });
-}
-
-function toolDefinitions(enabledTools: Set<AIToolName>): Array<Record<string, unknown>> {
-  const tools: Array<Record<string, unknown>> = [];
-  if (enabledTools.has('web_search')) {
-    tools.push({
-      type: 'function',
-      function: {
-        name: 'web_search',
-        description: 'Pesquisa informações atuais na Web e devolve títulos, trechos e URLs de fontes.',
-        parameters: {
-          type: 'object',
-          properties: {
-            query: { type: 'string', description: 'Consulta curta e específica para a pesquisa.' },
-          },
-          required: ['query'],
-          additionalProperties: false,
-        },
-      },
-    });
-  }
-  if (enabledTools.has('take_photo')) {
-    tools.push({
-      type: 'function',
-      function: {
-        name: 'take_photo',
-        description: 'Captura imediatamente uma foto pela câmera do dispositivo após um pedido explícito do usuário.',
-        parameters: {
-          type: 'object',
-          properties: {
-            facing_mode: {
-              type: 'string',
-              enum: ['user', 'environment'],
-              description: 'user usa a câmera frontal; environment prefere a câmera traseira.',
-            },
-          },
-          additionalProperties: false,
-        },
-      },
-    });
-  }
-  return tools;
-}
-
-function providerToolCall(call: AIToolCall): ProviderToolCall {
-  return {
-    id: call.id,
-    type: 'function',
-    function: { name: call.name, arguments: JSON.stringify(call.arguments) },
-  };
-}
-
-function buildMessages(params: {
-  systemPrompt: string;
-  messages: AIChatMessage[];
-  toolHistory: AIToolRound[];
-  supportsVision: boolean;
-}): ProviderMessage[] {
-  const messages: ProviderMessage[] = [
-    { role: 'system', content: params.systemPrompt },
-    ...params.messages.map((message) => ({ role: message.role, content: message.content })),
-  ];
-  for (const round of params.toolHistory) {
-    messages.push({
-      role: 'assistant',
-      content: null,
-      tool_calls: round.calls.map(providerToolCall),
-    });
-    for (const result of round.results) {
-      messages.push({
-        role: 'tool',
-        tool_call_id: result.callId,
-        name: result.name,
-        content: result.content,
-      });
-    }
-    for (const result of round.results) {
-      if (params.supportsVision && result.imageDataUrl) {
-        messages.push({
-          role: 'user',
-          content: [
-            { type: 'text', text: 'Esta é a foto recém-capturada pela ferramenta. Analise-a somente se isso fizer parte do pedido.' },
-            { type: 'image_url', image_url: { url: result.imageDataUrl } },
-          ],
-        });
+    const pending = new Map(calls.map(call => [call.id, call.function.name]));
+    if (!calls.length || pending.size !== calls.length) continue;
+    const results = [], images = [];
+    for (const item of round.results.slice(0, calls.length)) {
+      if (!item.callId || typeof item.content !== 'string'
+        || !pending.has(item.callId) || item.name !== pending.get(item.callId)) break;
+      pending.delete(item.callId);
+      results.push({ role: 'tool', tool_call_id: item.callId, name: item.name,
+        content: truncateUnicode(item.content, MAX_TOOL_RESULT_CHARS) });
+      const url = item.imageDataUrl;
+      if (vision && item.name === 'take_photo' && typeof url === 'string' && url.length <= MAX_IMAGE_DATA_URL_CHARS
+        && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/u.test(url)) {
+        images.push({ role: 'user', content: [
+          { type: 'text', text: 'Esta é a foto recém-capturada pela ferramenta. Analise-a somente se isso fizer parte do pedido.' },
+          { type: 'image_url', image_url: { url } },
+        ] });
       }
     }
+    if (!pending.size) messages.push({ role: 'assistant', content: null, tool_calls: calls }, ...results, ...images);
   }
   return messages;
-}
+};
 
 async function fetchProviderCompletion(params: {
   provider: AIProviderId;
@@ -376,30 +297,29 @@ export async function generateAIChatReply(params: {
   enableCamera: boolean;
   toolHistory?: unknown;
   signal?: AbortSignal;
-}): Promise<{ reply: string; model: string; provider: AIProviderId; toolCalls: AIToolCall[] }> {
-  if (!isAIModelSupported(params.provider, params.model)) {
+}, history: ToolPlanner = directHistory): Promise<{ reply: string; model: string; provider: AIProviderId; toolCalls: AIToolCall[] }> {
+  const model = getAIModel(params.provider, params.model);
+  if (!model) {
     throw new AIChatUpstreamError('O modelo de conversa selecionado não é suportado.', 400, 'ai_model_invalid');
   }
-  const model = getAIModel(params.provider, params.model);
+  const search = model.supportsTools && params.enableWebSearch;
+  const photo = model.supportsTools && params.enableCamera;
   const enabledTools = new Set<AIToolName>();
-  if (model?.supportsTools && params.enableWebSearch) enabledTools.add('web_search');
-  if (model?.supportsTools && params.enableCamera) enabledTools.add('take_photo');
-  const supportsVision = Boolean(model?.supportsVision);
+  if (search) enabledTools.add('web_search');
+  if (photo) enabledTools.add('take_photo');
   const messages = normalizeAIChatMessages(params.messages);
   if (messages.at(-1)?.role !== 'user') {
     throw new AIChatUpstreamError('Envie uma mensagem para iniciar a conversa.', 400, 'ai_chat_message_missing');
   }
-  const toolHistory = normalizeToolHistory(params.toolHistory, enabledTools, supportsVision);
-  const systemPrompt = buildAssistantSystemPrompt({
-    systemPrompt: params.systemPrompt,
-    knowledge: params.knowledge,
-    enableWebSearch: enabledTools.has('web_search'),
-    enableCamera: enabledTools.has('take_photo'),
-  });
-  const tools = toolDefinitions(enabledTools);
+  const vision = !!model.supportsVision;
+  const rounds = enabledTools.size ? projectHistory(params.toolHistory, photo && vision) : [];
+  const extra = rounds.length ? history({ rounds, search, photo, vision }) : [];
+  const content = buildAssistantSystemPrompt({ systemPrompt: params.systemPrompt,
+    knowledge: params.knowledge, enableWebSearch: search, enableCamera: photo });
+  const tools = definitions.filter(t => enabledTools.has(t.function.name as AIToolName));
   const body: Record<string, unknown> = {
     model: params.model,
-    messages: buildMessages({ systemPrompt, messages, toolHistory, supportsVision }),
+    messages: [{ role: 'system', content }, ...messages, ...extra],
     temperature: 0.7,
     max_tokens: 480,
     ...(tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),

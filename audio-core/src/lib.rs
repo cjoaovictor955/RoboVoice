@@ -5,6 +5,8 @@ mod face;
 mod intent;
 mod segments;
 mod synth;
+mod text;
+mod transcript;
 mod voice;
 mod wav;
 
@@ -273,6 +275,14 @@ pub extern "C" fn scratch_base() -> *const u8 {
     &raw const __heap_base
 }
 
+extern "C" {
+    fn rv_pcm16(input: *const f32, output: *mut i16, frames: usize, channels: usize);
+    fn rv_gain(input: *mut i16, count: usize, gain: f64, tail: usize) -> f64;
+}
+
+/// # Safety
+/// The host lends disjoint, aligned input and output buffers for frames *
+/// channels elements. The product must fit in the host scratch allocation.
 #[no_mangle]
 pub unsafe extern "C" fn encode_pcm16(
     input: *const f32,
@@ -281,14 +291,19 @@ pub unsafe extern "C" fn encode_pcm16(
     channels: usize,
     clip: bool,
 ) {
+    if frames == 0 || channels == 0 {
+        return;
+    }
+    if clip {
+        // SAFETY: rv_pcm16 uses the same element counts, alignment and lifetime.
+        return unsafe { rv_pcm16(input, output, frames, channels) };
+    }
     let input = slice::from_raw_parts(input, frames * channels);
     let output = slice::from_raw_parts_mut(output, frames * channels);
     let quantize = |sample: f32| {
-        let sample = if clip { sample.clamp(-1.0, 1.0) } else { sample } as f64;
+        let sample = f64::from(sample);
         let value = sample * if sample < 0.0 { 32768.0 } else { 32767.0 };
-        if clip {
-            value as i16
-        } else if value >= i32::MIN as f64 && value <= i32::MAX as f64 {
+        if value >= i32::MIN as f64 && value <= i32::MAX as f64 {
             value as i32 as i16
         } else {
             // Audio sent to the MP3 encoder used Int16Array conversion (wrapping).
@@ -344,17 +359,8 @@ pub unsafe extern "C" fn pcm_gain_tail_squared_sum(
     gain: f64,
     tail_samples: usize,
 ) -> f64 {
-    let input = slice::from_raw_parts_mut(input, samples);
-    let (head, tail) = input.split_at_mut(samples.saturating_sub(tail_samples));
-    for sample in head {
-        *sample = round_pcm(f64::from(*sample) * gain);
-    }
-    let mut squared = 0;
-    for sample in tail {
-        *sample = round_pcm(f64::from(*sample) * gain);
-        squared += squared_sample(*sample);
-    }
-    squared as f64
+    // SAFETY: the host lends an exclusive PCM block for this call.
+    unsafe { rv_gain(input, samples, gain, tail_samples.min(samples)) }
 }
 
 #[no_mangle]

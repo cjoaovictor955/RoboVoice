@@ -1,6 +1,9 @@
 //! In-place facial projection for the three conversation renderers.
 //! The host formats path coordinates (Legacy uses exactly two decimals).
 
+#[path = "face_frame.rs"]
+mod frame;
+
 const TABLET: usize = 7;
 const ARTICULATED: usize = 10;
 
@@ -117,7 +120,7 @@ fn articulated(input: [f64; ARTICULATED]) -> Option<[f64; ARTICULATED]> {
 /// in a single linear-memory region for the duration of this synchronous call.
 #[no_mangle]
 pub unsafe extern "C" fn face(data: *mut f64, len: usize) -> u32 {
-    if !matches!(len, TABLET | ARTICULATED)
+    if !matches!(len, TABLET | ARTICULATED | frame::SMILE | frame::FACE)
         || data.is_null()
         || !data.is_aligned()
         || data.addr() != crate::scratch_base().addr()
@@ -125,11 +128,14 @@ pub unsafe extern "C" fn face(data: *mut f64, len: usize) -> u32 {
     {
         return 0;
     }
-    // SAFETY: at most 80 aligned bytes, checked above. The host owns the
+    // SAFETY: at most 256 aligned bytes, checked above. The host owns the
     // scratch area exclusively and there are no callbacks or memory growth.
     let frame = unsafe { core::slice::from_raw_parts_mut(data, len) };
     if !frame.iter().all(|value| value.is_finite()) {
         return 0;
+    }
+    if matches!(len, frame::SMILE | frame::FACE) {
+        return u32::from(frame::project(frame).is_some());
     }
     if let Ok(input) = <[f64; TABLET]>::try_from(&*frame) {
         if input[0] != 0.0 {

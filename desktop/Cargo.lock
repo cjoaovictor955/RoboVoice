@@ -2504,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "robovoice-pc"
-version = "5.1.0-experimental.2"
+version = "5.1.0-experimental.3"
 dependencies = [
  "base64 0.22.1",
  "cc",

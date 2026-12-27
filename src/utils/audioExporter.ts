@@ -1,7 +1,34 @@
 import { AudioFilterType } from '../types';
-import { encodePcm16Js } from './audioCore';
+import { type AudioCore, encodePcm16Js } from './audioCore';
 import { loadBrowserAudioCore } from './browserAudioCore';
 import { SYNTH_BLOCK, type SynthSettings } from './synthPulse';
+
+export function timedTranscript<T extends { text: string; profile: { rate: number } }>(metadata: T, core: AudioCore | null) {
+  const { text, profile: { rate } } = metadata;
+  const parts: BlobPart[] = [JSON.stringify(metadata).slice(0, -1) + ',"words":['];
+  let offset = 0, index = 0;
+  while (core && offset < text.length) {
+    const input = text.slice(offset, offset + 8192);
+    const page = core.transcriptPage(input, index, rate, offset + input.length === text.length);
+    if (!page?.consumed) break;
+    if (page.blob.size) parts.push(page.blob);
+    offset += page.consumed;
+    index = page.next;
+  }
+  // Sem WASM ou com uma palavra maior que a página, retome no primeiro
+  // caractere pendente. Não crie um vetor com todas as palavras do roteiro.
+  let chunk = '';
+  for (const [word] of text.slice(offset).matchAll(/\S+/gu)) {
+    const estimatedStartSec = Number((index * 0.38 / rate).toFixed(3));
+    chunk += (index ? ',' : '') + JSON.stringify({ index, word, estimatedStartSec });
+    index++;
+    if (chunk.length >= 65536) {
+      parts.push(new Blob([chunk]));
+      chunk = '';
+    }
+  }
+  return new Blob([...parts, chunk, ']}'], { type: 'application/json' });
+}
 
 async function encodePcm16(channels: readonly Float32Array[], output: Uint8Array, clip: boolean) {
   const core = await loadBrowserAudioCore();
@@ -110,98 +137,49 @@ export async function audioBlobToBuffer(blob: Blob): Promise<AudioBuffer> {
   }
 }
 
-/**
- * Applies Cyber/Robot Audio Filter effects onto an AudioBuffer
- */
-export async function applyAudioFilter(
-  sourceBuffer: AudioBuffer,
-  filterType: AudioFilterType
-): Promise<AudioBuffer> {
-  if (filterType === 'natural') {
-    return sourceBuffer;
-  }
-
-  const ctx = new OfflineAudioContext(
-    sourceBuffer.numberOfChannels,
-    sourceBuffer.length,
-    sourceBuffer.sampleRate
-  );
-
+/** Usa os filtros do próprio navegador, inclusive sem WebAssembly. */
+export async function applyAudioFilter(sourceBuffer: AudioBuffer, filterType: AudioFilterType): Promise<AudioBuffer> {
+  if (filterType === 'natural') return sourceBuffer;
+  const { numberOfChannels, length, sampleRate } = sourceBuffer;
+  const ctx = new OfflineAudioContext(numberOfChannels, length, sampleRate);
   const source = ctx.createBufferSource();
   source.buffer = sourceBuffer;
 
+  function gain(value: number) {
+    const node = ctx.createGain();
+    node.gain.value = value;
+    return node;
+  }
+  function filter(type: BiquadFilterType, frequency: number) {
+    const node = ctx.createBiquadFilter();
+    node.type = type;
+    node.frequency.value = frequency;
+    return node;
+  }
+  function connect(...nodes: AudioNode[]) {
+    for (let i = 1; i < nodes.length; i++) nodes[i - 1].connect(nodes[i]);
+  }
+
   if (filterType === 'cyber_robot') {
-    // Ring modulator carrier + resonant bandpass
-    const bandpass = ctx.createBiquadFilter();
-    bandpass.type = 'bandpass';
-    bandpass.frequency.value = 1800;
-    bandpass.Q.value = 3.5;
-
-    const highpass = ctx.createBiquadFilter();
-    highpass.type = 'highpass';
-    highpass.frequency.value = 320;
-
-    const gain = ctx.createGain();
-    gain.gain.value = 1.3;
-
-    source.connect(bandpass);
-    bandpass.connect(highpass);
-    highpass.connect(gain);
-    gain.connect(ctx.destination);
+    const band = filter('bandpass', 1800);
+    band.Q.value = 3.5;
+    connect(source, band, filter('highpass', 320), gain(1.3), ctx.destination);
   } else if (filterType === 'metallic_echo') {
-    // Comb filter / metallic delay
     const delay = ctx.createDelay();
-    delay.delayTime.value = 0.028; // 28ms metallic resonance
-
-    const feedback = ctx.createGain();
-    feedback.gain.value = 0.45;
-
-    const wetGain = ctx.createGain();
-    wetGain.gain.value = 0.6;
-
-    const dryGain = ctx.createGain();
-    dryGain.gain.value = 0.8;
-
-    source.connect(dryGain);
-    dryGain.connect(ctx.destination);
-
-    source.connect(delay);
-    delay.connect(feedback);
-    feedback.connect(delay);
-    delay.connect(wetGain);
-    wetGain.connect(ctx.destination);
+    delay.delayTime.value = 0.028;
+    connect(source, gain(0.8), ctx.destination);
+    connect(source, delay, gain(0.45), delay);
+    connect(delay, gain(0.6), ctx.destination);
   } else if (filterType === 'deep_bass_ai') {
-    // Deep bass boost + low shelf
-    const lowShelf = ctx.createBiquadFilter();
-    lowShelf.type = 'lowshelf';
-    lowShelf.frequency.value = 220;
-    lowShelf.gain.value = 8.0;
-
+    const shelf = filter('lowshelf', 220);
+    shelf.gain.value = 8;
     const compressor = ctx.createDynamicsCompressor();
     compressor.threshold.value = -18;
     compressor.knee.value = 12;
     compressor.ratio.value = 6;
-
-    source.connect(lowShelf);
-    lowShelf.connect(compressor);
-    compressor.connect(ctx.destination);
+    connect(source, shelf, compressor, ctx.destination);
   } else if (filterType === 'radio_comm') {
-    // Walkie-talkie / tactical radio bandpass 400Hz - 3400Hz
-    const highpass = ctx.createBiquadFilter();
-    highpass.type = 'highpass';
-    highpass.frequency.value = 450;
-
-    const lowpass = ctx.createBiquadFilter();
-    lowpass.type = 'lowpass';
-    lowpass.frequency.value = 3200;
-
-    const gain = ctx.createGain();
-    gain.gain.value = 1.4;
-
-    source.connect(highpass);
-    highpass.connect(lowpass);
-    lowpass.connect(gain);
-    gain.connect(ctx.destination);
+    connect(source, filter('highpass', 450), filter('lowpass', 3200), gain(1.4), ctx.destination);
   }
 
   source.start(0);

@@ -15,11 +15,10 @@ import {
 } from 'lucide-react';
 import type { AvatarProfile, Expression } from '../types';
 import { dialPreview } from './workshopPreview';
-import { FaceWorkshop, TabletPreview } from './FaceWorkshop';
+import { EYE_STYLES, FaceWorkshop, TabletPreview } from './FaceWorkshop';
 import type {
   ConversationAppearance,
   ConversationBackground,
-  ConversationEyeStyle,
   ConversationFaceMode,
   ConversationFaceShape,
   ConversationGestureStyle,
@@ -67,15 +66,6 @@ const FACE_SHAPES: Array<{ id: ConversationFaceShape; name: string; silhouette: 
   { id: 'shield', name: 'Sentinela', silhouette: '[clip-path:polygon(15%_0,85%_0,100%_25%,80%_100%,20%_100%,0_25%)]' },
 ];
 
-const EYE_STYLES: Array<{ id: ConversationEyeStyle; name: string }> = [
-  { id: 'orb', name: 'Íris viva' },
-  { id: 'capsule', name: 'Cápsula' },
-  { id: 'minimal', name: 'Minimal' },
-  { id: 'digital', name: 'Digital' },
-  { id: 'anime', name: 'Anime' },
-  { id: 'pixel', name: 'Pixel' },
-];
-
 const SHELLS: Array<{ id: ConversationShellStyle; name: string; detail: string; surface: string }> = [
   { id: 'glass', name: 'Vidro neural', detail: 'Profundo e luminoso', surface: 'linear-gradient(145deg,#4b6174,#0b1320 58%,#02050b)' },
   { id: 'porcelain', name: 'Porcelana', detail: 'Claro e delicado', surface: 'linear-gradient(145deg,#f8fafc,#94a3b8 55%,#334155)' },
@@ -88,6 +78,11 @@ const MOTIONS: Array<{ id: FaceMotionStyle; name: string; detail: string }> = [
   { id: 'natural', name: 'Natural', detail: 'Presença equilibrada' },
   { id: 'expressive', name: 'Expressiva', detail: 'Reações mais marcantes' },
 ];
+
+const GESTURE_MODES = [
+  ['contextual', 'Gestos com intenção', 'Aparecem uma vez quando a fala comunica saudação, conquista, ideia ou acolhimento.'],
+  ['off', 'Somente rosto', 'Desativa a linguagem de mãos, mantendo olhar, sobrancelhas e postura.'],
+] as const;
 
 const GESTURE_STYLES: Array<{ id: ConversationGestureStyle; name: string; detail: string; sample: string }> = [
   { id: 'organic', name: 'Traço orgânico', detail: 'Curvas leves de luz',
@@ -227,25 +222,14 @@ function QuickPreview({ profile, appearance, live }: {
   </div>;
 }
 
-function RangeControl({
-  live,
-  field,
-  id,
-  label,
-  value,
-  minimum,
-  maximum,
-  onChange,
-}: {
-  id: string;
-  label: string;
+function RangeControl({ live, range, value, onChange }: {
+  range: typeof QUICK_RANGES[number];
   value: number;
   live: PreviewRef;
-  field: QuickKey;
-  minimum: number;
-  maximum: number;
   onChange: (value: number) => void;
 }) {
+  const [field, suffix, label, minimum, maximum] = range;
+  const id = 'appearance-' + suffix;
   const box = useRef<HTMLLabelElement>(null);
   const dial = useRef<ReturnType<typeof dialPreview>>(null);
   const slider = useRef<HTMLInputElement>(null);
@@ -319,14 +303,11 @@ function ToggleControl({ label, detail, checked, onChange }: {
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="group flex cursor-pointer items-center justify-between gap-4 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-3 transition hover:border-white/[0.13]">
-      <span>
-        <span className="block text-[11px] font-medium text-slate-200">{label}</span>
-        <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-300">{detail}</span>
-      </span>
-      <span className={`relative h-5 w-9 shrink-0 rounded-full border transition focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-cyan-300 ${checked ? 'border-cyan-300/60 bg-cyan-300/20' : 'border-white/15 bg-black/30'}`}>
-        <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="peer sr-only" />
-        <span className={`absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition ${checked ? 'left-[18px] bg-cyan-200 shadow-[0_0_12px_rgba(103,232,249,.7)]' : 'left-[2px] bg-slate-500'}`} />
+    <label className="rv-setting">
+      <span><span>{label}</span><span>{detail}</span></span>
+      <span className="rv-toggle" data-checked={checked}>
+        <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="sr-only" />
+        <span />
       </span>
     </label>
   );
@@ -445,7 +426,7 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/50 to-transparent" />
         <div className="flex min-w-0 items-center gap-3">
           {tablet ? (
-            <div aria-hidden="true" className="pointer-events-none h-12 w-[84px] shrink-0 overflow-hidden rounded-xl bg-black">
+            <div aria-hidden="true" className="pointer-events-none h-12 w-[84px] [contain:strict] shrink-0 overflow-hidden rounded-xl bg-black">
               <QuickPreview appearance={appearance} profile={profile} live={live}/>
             </div>
           ) : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-cyan-300/20 bg-cyan-300/[0.08] text-cyan-200"><Paintbrush className="h-4 w-4" /></span>}
@@ -497,11 +478,11 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
                 {PRESETS.map((preset) => {
                   const selected = presetMatches(appearance, preset.patch);
                   return (
-                    <button key={preset.id} type="button" onClick={() => update(preset.patch)} aria-pressed={selected} className={`group relative overflow-hidden rounded-2xl border p-2.5 text-left transition hover:-translate-y-0.5 ${selected ? 'border-cyan-300/50 bg-cyan-300/[0.07]' : 'border-white/[0.08] bg-white/[0.025] hover:border-cyan-300/35 hover:bg-cyan-300/[0.045]'}`}>
-                      {selected && <Check className="absolute right-3 top-3 z-10 h-3.5 w-3.5 text-cyan-100 drop-shadow-[0_0_5px_rgba(103,232,249,.8)]" />}
+                    <button key={preset.id} type="button" onClick={() => update(preset.patch)} aria-pressed={selected} className="rv-identity">
+                      {selected && <Check />}
                       <span className="mb-2 block h-10 rounded-xl border border-white/10" style={{ background: `radial-gradient(circle at 35% 35%,${preset.colors[0]},transparent 24%),radial-gradient(circle at 70% 70%,${preset.colors[1]},transparent 32%),#080c15` }} />
-                      <span className={`block text-xs font-semibold ${selected ? 'text-cyan-100' : 'text-slate-200 group-hover:text-white'}`}>{preset.name}</span>
-                      <span className="mt-0.5 block text-[11px] text-slate-400">{preset.detail}</span>
+                      <span>{preset.name}</span>
+                      <span className="rv-tile-detail">{preset.detail}</span>
                     </button>
                   );
                 })}
@@ -558,14 +539,13 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
               {tiles('motionStyle')}
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => update({ gestureMode: 'contextual' })} aria-pressed={appearance.gestureMode === 'contextual'} className={`rounded-2xl border p-3 text-left transition ${appearance.gestureMode === 'contextual' ? 'border-emerald-300/45 bg-emerald-300/[0.07]' : 'border-white/[0.08] bg-white/[0.025]'}`}>
-                <span className="flex items-center gap-2 text-xs font-semibold text-slate-200"><Sparkles className="h-3.5 w-3.5 text-emerald-200" /> Gestos com intenção</span>
-                <span className="mt-1 block text-[11px] leading-relaxed text-slate-300">Aparecem uma vez quando a fala comunica saudação, conquista, ideia ou acolhimento.</span>
-              </button>
-              <button type="button" onClick={() => update({ gestureMode: 'off' })} aria-pressed={appearance.gestureMode === 'off'} className={`rounded-2xl border p-3 text-left transition ${appearance.gestureMode === 'off' ? 'border-slate-300/35 bg-white/[0.06]' : 'border-white/[0.08] bg-white/[0.025]'}`}>
-                <span className="block text-xs font-semibold text-slate-200">Somente rosto</span>
-                <span className="mt-1 block text-[11px] leading-relaxed text-slate-300">Desativa a linguagem de mãos, mantendo olhar, sobrancelhas e postura.</span>
-              </button>
+              {GESTURE_MODES.map(([gestureMode, name, detail]) => (
+                <button key={gestureMode} type="button" onClick={() => update({ gestureMode })}
+                  aria-pressed={appearance.gestureMode === gestureMode} className="rv-gesture-mode">
+                  <span>{gestureMode === 'contextual' && <Sparkles className="h-3.5 w-3.5 text-emerald-200" />}{name}</span>
+                  <span>{detail}</span>
+                </button>
+              ))}
             </div>
             <p className="mb-2 mt-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">Acabamento da linguagem corporal</p>
             <div className="grid grid-cols-3 gap-2">
@@ -606,15 +586,13 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
             ))}
           </div>
           <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5">
-            {BACKGROUNDS.map((background) => {
-              const selected = appearance.background === background.id;
-              return (
-                <button key={background.id} type="button" onClick={() => update({ background: background.id })} aria-pressed={selected} className={`rounded-xl border p-1.5 transition ${selected ? 'border-cyan-300/55 bg-cyan-300/[0.06]' : 'border-white/[0.08] bg-white/[0.02] hover:border-white/20'}`}>
-                  <span className="block h-7 rounded-lg border border-white/10" style={{ background: background.preview }} />
-                  <span className={`mt-1 block truncate text-[11px] ${selected ? 'text-cyan-100' : 'text-slate-400'}`}>{background.name}</span>
-                </button>
-              );
-            })}
+            {BACKGROUNDS.map(({ id, preview, name }) => (
+              <button key={id} type="button" onClick={() => update({ background: id })}
+                aria-pressed={appearance.background === id} className="rv-background">
+                <span style={{ background: preview }} />
+                <span>{name}</span>
+              </button>
+            ))}
           </div>
         </section>
 
@@ -623,12 +601,12 @@ export const ConversationAppearancePanel: React.FC<ConversationAppearancePanelPr
             Ajustes finos <span className="text-lg font-light text-slate-400 transition group-open:rotate-45">+</span>
           </summary>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            {QUICK_RANGES.map(([field, id, label, minimum, maximum]) => (
-              <RangeControl key={field} field={field} id={'appearance-' + id} live={live} label={label}
-                value={appearance[field]} minimum={minimum} maximum={maximum} onChange={value => update({ [field]: value })} />
+            {QUICK_RANGES.map(range => (
+              <RangeControl key={range[0]} range={range} live={live} value={appearance[range[0]]}
+                onChange={value => update({ [range[0]]: value })} />
             ))}
           </div>
-          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {SWITCHES.map(([field, label, detail]) => (
               <ToggleControl key={field} label={label} detail={detail} checked={appearance[field]} onChange={value => update({ [field]: value })} />
             ))}

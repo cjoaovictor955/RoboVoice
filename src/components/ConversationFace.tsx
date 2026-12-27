@@ -57,7 +57,8 @@ import type { CapturedCameraPhoto, ConversationToolActivity } from '../utils/cam
 import { auraGestureDuration, type AuraGesture } from '../utils/faceBehavior';
 import { getExpressionEyeMod } from '../utils/phonemeEngine';
 import { lockBodyScroll } from '../utils/modalAccessibility';
-import { faceGeometry } from '../utils/faceCore';
+import { ArticulatedMouth, useBlink, useFaceFullscreen } from './FaceFeatures';
+import { faceFrame } from '../utils/faceCore';
 import { useFaceStageScale } from '../utils/useFaceStageScale';
 import type { GesturePreviewRequest } from './AuraPrimeFace';
 import { usePresentationScreen } from '../utils/usePresentationScreen';
@@ -113,15 +114,6 @@ const FACE_SHAPES = {
   shield: { width: 266, ratio: '266 / 282', radius: '52px 52px 96px 96px' },
 } as const;
 
-const EYE_CLASSES = {
-  capsule: ['h-10 w-20 rounded-full', 'h-3.5 w-12 rounded-full'],
-  minimal: ['h-10 w-20 rounded-[40%] border-transparent', 'h-2 w-14 rounded-full'],
-  digital: ['h-12 w-20 rounded-xl', 'h-5 w-10 rounded-md'],
-  anime: ['h-14 w-20 rounded-[50%_50%_42%_42%]', 'h-8 w-7 rounded-[48%]'],
-  pixel: ['h-12 w-20 rounded-md', 'h-6 w-9 rounded-sm'],
-  orb: ['h-12 w-20 rounded-[46%]', 'h-6 w-6 rounded-full'],
-} as const;
-
 const FACE_PART_LABELS: Record<EditableFacePartId, string> = {
   halo: 'Halo',
   shoulders: 'Ombros',
@@ -175,9 +167,8 @@ export const ConversationFace = React.memo(function ConversationFace({
   const faceViewportRef = useRef<HTMLDivElement>(null);
   const mouthClipId = useId().replace(/:/gu, '');
   const partSelectId = useId();
-  const [isBlinking, setIsBlinking] = useState(false);
-  const [nativeFullscreen, setNativeFullscreen] = useState(false);
-  const [cssFullscreen, setCssFullscreen] = useState(false);
+  const { isFullscreen, nativeFullscreen, cssFullscreen, setNativeFullscreen, setCssFullscreen, toggle } =
+    useFaceFullscreen(containerRef, presenting, onPresentingChange);
   const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
   const [previewGesture, setPreviewGesture] = useState<GesturePreviewRequest | null>(null);
   const [previewExpression, setPreviewExpression] = useState<Expression | null>(null);
@@ -190,7 +181,6 @@ export const ConversationFace = React.memo(function ConversationFace({
   const expressionPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const faceOnly = presenting || savedFaceOnly;
-  const isFullscreen = presenting || nativeFullscreen || cssFullscreen;
   const simple = faceOnly && appearance.lightweight;
   usePresentationScreen(isFullscreen);
   const faceScale = useFaceStageScale(stageAreaRef, faceViewportRef, isFullscreen ? (simple ? 4 : 2) : simple ? 1.38 : 1, isFullscreen);
@@ -381,25 +371,6 @@ export const ConversationFace = React.memo(function ConversationFace({
   }, []);
 
   useEffect(() => {
-    const handleFullscreenChange = () => {
-      const active = document.fullscreenElement === containerRef.current;
-      setNativeFullscreen(active);
-      if (!active && presenting) onPresentingChange?.(false);
-    };
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && !document.fullscreenElement) {
-        setNativeFullscreen(false);
-      }
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [presenting, onPresentingChange]);
-
-  useEffect(() => {
     if (!isFullscreen && !isAppearanceOpen) return;
     return lockBodyScroll();
   }, [isAppearanceOpen || isFullscreen]);
@@ -437,45 +408,15 @@ export const ConversationFace = React.memo(function ConversationFace({
     return () => window.removeEventListener('keydown', handleEditorKeys);
   }, [appearance, isDirectEditing, selectedPart]);
 
-  const toggleFullscreen = async (keepEditing = false) => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    if (isFullscreen) {
-      if (presenting) onPresentingChange?.(false);
-      setCssFullscreen(false);
-      if (nativeFullscreen && document.fullscreenElement && document.exitFullscreen) {
-        try {
-          await document.exitFullscreen();
-        } catch {
-          // O evento fullscreenchange mantém o estado correto se o navegador recusar a saída.
-        }
-      }
-      return;
-    }
-
-    // A tela cheia comum continua limpa. O caminho específico de edição
-    // preserva os controles para ajustar a face com mouse ou toque.
-    setIsAppearanceOpen(false);
-    if (!keepEditing) {
-      setIsDirectEditing(false);
-      setSelectedPart(null);
-    }
-
-    // Primeiro usamos a API nativa: em Android, desktop e PWAs ela também
-    // esconde a interface do navegador. iPad/iPhone e WebViews que recusarem
-    // recebem imediatamente o palco em um portal que cobre toda a viewport.
-    if (container.requestFullscreen) {
-      try {
-        await container.requestFullscreen({ navigationUI: 'hide' });
-        setNativeFullscreen(true);
-        setCssFullscreen(false);
-        return;
-      } catch {
-        // O fallback abaixo não depende do suporte nativo do dispositivo.
+  const toggleFullscreen = (keepEditing = false) => {
+    if (!isFullscreen) {
+      setIsAppearanceOpen(false);
+      if (!keepEditing) {
+        setIsDirectEditing(false);
+        setSelectedPart(null);
       }
     }
-    setCssFullscreen(true);
+    return toggle();
   };
 
   const startFullscreenEditing = () => {
@@ -497,79 +438,15 @@ export const ConversationFace = React.memo(function ConversationFace({
     }
   }, [presenting]);
 
-  useEffect(() => {
-    if (simple || motionIntensity === 0 || (!faceOnly && isEvolved)) {
-      setIsBlinking(false);
-      return;
-    }
-    let blinkTimer: ReturnType<typeof setTimeout> | undefined;
-    let openTimer: ReturnType<typeof setTimeout> | undefined;
-    let disposed = false;
-
-    const scheduleBlink = () => {
-      const delay = (2_800 + Math.random() * 2_400) / Math.max(0.55, motionIntensity);
-      blinkTimer = setTimeout(() => {
-        if (disposed) return;
-        setIsBlinking(true);
-        openTimer = setTimeout(() => {
-          if (disposed) return;
-          setIsBlinking(false);
-          scheduleBlink();
-        }, 125);
-      }, delay);
-    };
-
-    scheduleBlink();
-    return () => {
-      disposed = true;
-      if (blinkTimer) clearTimeout(blinkTimer);
-      if (openTimer) clearTimeout(openTimer);
-    };
-  }, [motionIntensity, faceOnly, isEvolved, simple]);
-
-  const renderConversationMouth = (className: string, editablePart?: EditableFacePartId) => {
-    const mouthGeometry = faceGeometry('legacy', visibleExpression, currentMorph, level, appearance.mouthScale, isSpeaking, stage === 'idle');
-    const editorProps = editablePart ? editableFacePartProps(editablePart) : {};
-    return <svg viewBox="0 0 180 94" data-face-part="mouth" className={className} aria-hidden="true" {...editorProps}>
-      <defs>
-        <linearGradient id={`${mouthClipId}-fill`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor={accent} stopOpacity="0.95" />
-          <stop offset="1" stopColor={secondaryAccent} stopOpacity="0.82" />
-        </linearGradient>
-        <filter id={`${mouthClipId}-glow`} x="-80%" y="-120%" width="260%" height="340%">
-          <feGaussianBlur stdDeviation={(2.8 + level * 1.8) * glow} result="blur" />
-          <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-        </filter>
-        <clipPath id={mouthClipId}>
-          <path d={mouthGeometry.path} />
-        </clipPath>
-      </defs>
-      <path
-        d={mouthGeometry.path}
-        fill="rgba(2, 6, 14, 0.96)"
-        stroke={`url(#${mouthClipId}-fill)`}
-        strokeWidth={isSpeaking ? 3.2 : 3}
-        filter={`url(#${mouthClipId}-glow)`}
-      />
-      <ellipse
-        cx="90"
-        cy={mouthGeometry.top + mouthGeometry.height * 0.72}
-        rx={mouthGeometry.width * 0.23}
-        ry={Math.max(1, mouthGeometry.height * 0.13)}
-        fill={colorWithAlpha('#fb7185', isSpeaking ? 0.34 : 0)}
-        clipPath={`url(#${mouthClipId})`}
-      />
-      <rect
-        x={90 - mouthGeometry.width * 0.34}
-        y={mouthGeometry.top + 1.5}
-        width={mouthGeometry.width * 0.68}
-        height={Math.min(7, mouthGeometry.height * 0.24)}
-        rx="3"
-        fill={`rgba(255,255,255,${isSpeaking ? Math.min(0.68, currentMorph.teeth * 0.62) : 0})`}
-        clipPath={`url(#${mouthClipId})`}
-      />
-    </svg>;
-  };
+  const legacy = !simple && (faceOnly || !isEvolved);
+  const isBlinking = useBlink('legacy', legacy ? motionIntensity : 0);
+  const mouth = legacy && (!faceOnly || appearance.faceParts.mouth.visible)
+    ? faceFrame('legacy', visibleExpression, currentMorph, level, appearance.mouthScale, isSpeaking,
+      stage === 'idle', glow, isListening)
+    : null;
+  const renderConversationMouth = (className: string, editablePart?: EditableFacePartId) =>
+    mouth && <ArticulatedMouth frame={mouth} id={mouthClipId} primary={accent} secondary={secondaryAccent}
+      className={className} {...(editablePart ? editableFacePartProps(editablePart) : {})} />;
 
   const renderEye = (side: 'left' | 'right') => {
     const isLeft = side === 'left';
@@ -581,48 +458,16 @@ export const ConversationFace = React.memo(function ConversationFace({
     const eyeStyle = !isEvolved && (appearance.eyeStyle === 'anime' || appearance.eyeStyle === 'pixel')
       ? 'orb'
       : appearance.eyeStyle;
-    const isMinimal = eyeStyle === 'minimal';
-    const isDigital = eyeStyle === 'digital';
-    const isAnime = eyeStyle === 'anime';
-    const isPixel = eyeStyle === 'pixel';
-    const [eyeClass, pupilClass] = EYE_CLASSES[eyeStyle];
-    const pupilBackground = isDigital
-      ? `repeating-linear-gradient(90deg, ${accent} 0 5px, ${secondaryAccent} 5px 8px, transparent 8px 10px)`
-      : isPixel
-        ? `repeating-linear-gradient(90deg, ${accent} 0 7px, ${secondaryAccent} 7px 11px)`
-        : isAnime
-          ? `radial-gradient(circle at 35% 28%, #ffffff 0 9%, ${accent} 13%, ${secondaryAccent} 58%, #020617 64%)`
-      : isMinimal
-        ? `linear-gradient(90deg, ${secondaryAccent}, ${accent}, ${secondaryAccent})`
-        : eyeStyle === 'capsule'
-          ? `linear-gradient(90deg, ${secondaryAccent}, #ffffff, ${accent})`
-          : `radial-gradient(circle at 38% 34%, #ffffff 0 7%, ${accent} 18%, ${secondaryAccent} 66%, rgba(3,7,18,0.95) 72%)`;
-
     return (
       <div className="flex w-20 shrink-0 items-center justify-center" style={{ transform: `scale(${appearance.eyeScale})` }}>
         <motion.div
           aria-hidden="true"
-          className={`relative flex items-center justify-center overflow-hidden border ${eyeClass}`}
-          style={{
-            borderColor: colorWithAlpha(accent, isMinimal ? 0 : 0.48),
-            background: isMinimal
-              ? 'transparent'
-              : isAnime
-                ? `linear-gradient(180deg, rgba(255,255,255,0.12), ${colorWithAlpha(accent, 0.08)} 52%, rgba(3,7,18,0.94))`
-                : `radial-gradient(circle at 50% 48%, ${colorWithAlpha(accent, 0.24)}, ${colorWithAlpha(accent, 0.055)} 58%, rgba(3,7,18,0.9) 100%)`,
-            boxShadow: isMinimal
-              ? 'none'
-              : `inset 0 0 ${24 * glow}px ${colorWithAlpha(accent, 0.16 * glow)}, 0 0 ${(12 + level * 12) * glow}px ${colorWithAlpha(accent, 0.22 * glow)}`,
-          }}
+          className="rv-classic-eye" data-lens={eyeStyle}
           animate={{ scaleY, rotate: rotation, y: isThinking && isLeft ? -2 * motionIntensity : 0 }}
           transition={{ duration: isBlinking ? 0.06 : 0.18, ease: 'easeOut' }}
         >
           <motion.div
-            className={`relative ${pupilClass}`}
-            style={{
-              background: pupilBackground,
-              boxShadow: `0 0 ${22 * glow}px ${colorWithAlpha(accent, 0.72 * glow)}`,
-            }}
+            className="rv-face-iris"
             animate={motionIntensity === 0 ? undefined : isThinking
               ? { x: [0, 5 * pupilTravel * motionIntensity, -3 * pupilTravel * motionIntensity, 0], scale: [1, 0.96, 1] }
               : isReactive
@@ -634,9 +479,9 @@ export const ConversationFace = React.memo(function ConversationFace({
               ease: 'easeInOut',
             }}
           >
-            {(eyeStyle === 'orb' || isAnime) && <span className="absolute left-[32%] top-[22%] h-1.5 w-1.5 rounded-full bg-white/90" />}
+            {(eyeStyle === 'orb' || eyeStyle === 'anime') && <span className="absolute left-[32%] top-[22%] h-1.5 w-1.5 rounded-full bg-white/90" />}
           </motion.div>
-          {!isMinimal && <span className="absolute inset-x-5 top-1 h-px rounded-full bg-white/15" />}
+          {eyeStyle !== 'minimal' && <span className="absolute inset-x-5 top-1 h-px rounded-full bg-white/15" />}
         </motion.div>
       </div>
     );
@@ -925,7 +770,9 @@ export const ConversationFace = React.memo(function ConversationFace({
           />
         ))}
 
-        <div ref={faceViewportRef} data-face-artwork className="relative z-10 flex shrink-0 origin-center items-center justify-center" style={{ scale: faceScale }}>
+        <div ref={faceViewportRef} data-face-artwork className="relative z-10 flex shrink-0 origin-center items-center justify-center" style={legacy
+          ? { ...facePalette(accent, secondaryAccent), scale: faceScale, '--rv-light': glow, '--rv-halo': (12 + level * 12) * glow + 'px' } as React.CSSProperties
+          : { scale: faceScale }}>
           {simple ? (
             renderTablet()
           ) : faceOnly ? (
@@ -1024,14 +871,10 @@ export const ConversationFace = React.memo(function ConversationFace({
               {renderConversationMouth('absolute left-1/2 top-[69%] h-[34%] w-[77%] -translate-x-1/2 -translate-y-1/2 overflow-visible')}
 
               <div className="absolute bottom-[9%] left-1/2 flex -translate-x-1/2 items-end gap-1" aria-hidden="true">
-                {Array.from({ length: 7 }).map((_, index) => {
-                  const distance = Math.abs(index - 3);
-                  return <span key={index} className="w-1 rounded-full transition-[height,opacity] duration-100" style={{
-                    height: 3 + (isReactive ? level * (14 - distance * 2) : 0),
-                    opacity: 0.28 + (isReactive ? level * 0.6 : 0),
-                    backgroundColor: accent,
-                  }} />;
-                })}
+                {mouth && Array.from(mouth.bars, (height, index) => (
+                  <span key={index} className="w-1 rounded-full transition-[height,opacity] duration-100"
+                    style={{ height, opacity: mouth.opacity, backgroundColor: accent }} />
+                ))}
               </div>
             </motion.div>
           )}

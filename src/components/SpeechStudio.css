@@ -1,0 +1,26 @@
+@reference "tailwindcss";
+
+@layer components {
+  .rv-studio-examples { @apply flex min-h-11 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 text-xs font-semibold text-slate-200 hover:bg-white/[0.06]; }
+  .rv-studio-example { @apply min-h-11 rounded-xl border border-cyan-300/15 bg-cyan-300/5 px-3 py-2 text-xs text-cyan-100 hover:bg-cyan-300/10; }
+  .rv-studio-system-voice { @apply min-h-11 w-full min-w-0 rounded-xl border border-white/15 bg-slate-950/50 px-3 py-2 text-sm text-slate-100 focus:border-cyan-400; }
+  .rv-studio-voice-panel { @apply flex min-w-0 flex-col gap-4 border-t border-white/10 pt-4; }
+  .rv-studio-tuning { @apply overflow-hidden rounded-2xl border border-white/10 bg-white/[0.025]; }
+  .rv-studio-summary { @apply flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 marker:hidden hover:bg-white/[0.025]; }
+  .rv-studio-heading { @apply flex items-center gap-2 text-xs font-semibold text-slate-200; }
+  .rv-studio-tracker { @apply flex flex-wrap items-center gap-1.5 rounded-xl border border-cyan-300/20 bg-cyan-300/5 p-3 text-xs; }
+  .rv-studio-panel { @apply flex w-full min-w-0 flex-col gap-4 p-4 sm:gap-5 sm:p-6; }
+  .rv-studio-script { @apply rounded-2xl border border-white/15 bg-slate-950/40 focus-within:border-cyan-300/60; }
+  .rv-studio-toolbar { @apply flex flex-wrap items-center justify-between gap-x-3 border-b border-white/10 px-3 sm:px-4; }
+  .rv-studio-label { @apply flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-200; }
+  .rv-studio-clear { @apply min-h-11 text-xs text-slate-300 hover:text-rose-300 disabled:opacity-50; }
+  .rv-studio-copy { @apply flex min-h-11 items-center gap-1.5 text-xs text-slate-300 hover:text-white disabled:opacity-50; }
+  .rv-studio-input { @apply block min-h-24 w-full resize-y rounded-b-2xl bg-transparent px-3 py-3 text-base leading-relaxed text-slate-50 placeholder:text-slate-400 focus:outline-hidden sm:px-4; }
+  .rv-studio-start { @apply flex flex-1 justify-center sm:flex-none min-h-11 items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold disabled:opacity-40; }
+  .rv-studio-loading { @apply w-4 h-4 border-2 border-black/70 border-t-transparent rounded-full animate-spin; }
+  .rv-studio-resume { @apply flex items-center gap-2 px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm tracking-wide shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-colors cursor-pointer; }
+  .rv-studio-pause { @apply flex items-center gap-2 px-6 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm tracking-wide shadow-[0_0_20px_rgba(245,158,11,0.4)] transition-colors cursor-pointer; }
+  .rv-studio-stop { @apply flex items-center gap-2 px-5 py-3 rounded-2xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-sm font-semibold transition-colors cursor-pointer; }
+  .rv-studio-export { @apply flex min-h-11 w-full items-center justify-center gap-2 px-4 py-2.5 sm:w-auto rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40; }
+  .rv-studio-error { @apply flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100; }
+}

@@ -1,3 +1,5 @@
+@reference "tailwindcss";
+
 @layer components {
   /* Prévia do avatar. Estados e cores dinâmicas permanecem no componente. */
   .rv-pixel-eye, .rv-led-eye, .rv-mouth-matrix, .rv-bars, .rv-equalizer {
@@ -60,6 +62,70 @@
   .rv-avatar-hud {
     @apply w-full flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.2em] text-slate-500 z-10 select-none;
   }
+
+  #robot-face-stage[data-atmosphere] { @apply bg-[#0A0A0B]; }
+  #robot-face-stage[data-atmosphere=grid_cyber] {
+    background-image: linear-gradient(to right,rgba(255,255,255,.03) 1px,transparent 1px),
+      linear-gradient(to bottom,rgba(255,255,255,.03) 1px,transparent 1px);
+    background-size: 28px 28px;
+  }
+  #robot-face-stage[data-atmosphere=hologram] { @apply bg-transparent bg-gradient-to-b from-cyan-950/20 via-[#0A0A0B] to-[#0D0D10]; }
+  #robot-face-stage[data-atmosphere=blueprint] { @apply bg-transparent bg-gradient-to-br from-emerald-950/20 via-[#0A0A0B] to-teal-950/20; }
+  .rv-avatar-eye { width: 120px; height: 90px; filter: var(--eye-shadow); }
+  .rv-avatar-brow {
+    @apply absolute -top-4 w-20 h-1.5 rounded-full transition-all duration-300;
+    background-color: var(--eye);
+    opacity: .85;
+  }
+  .rv-cyber-eye, .rv-retina-eye, .rv-retina-ring, .rv-pixel-eye { border-color: var(--eye); }
+  .rv-cyber-eye { background-color: var(--eye-dim); }
+  .rv-cyber-pupil {
+    @apply w-10 h-10 rounded-full flex items-center justify-center;
+    background-color: var(--eye);
+    box-shadow: 0 0 20px var(--eye);
+  }
+  .rv-retina-ring { @apply w-12 h-12 rounded-full border-2 flex items-center justify-center; }
+  .rv-retina-ring > div {
+    @apply w-5 h-5 rounded-full;
+    background-color: var(--eye);
+    box-shadow: 0 0 14px var(--eye);
+  }
+  .rv-anime-eye {
+    clip-path: polygon(0% 20%,90% 0%,100% 80%,15% 100%);
+    border: 2px solid var(--eye);
+    box-shadow: 0 0 16px var(--eye-edge);
+  }
+  #robot-eye-right .rv-anime-eye { clip-path: polygon(10% 0%,100% 20%,85% 100%,0% 80%); }
+  .rv-anime-eye > div {
+    @apply w-8 h-16 rounded-full;
+    background-color: var(--eye);
+    box-shadow: 0 0 18px var(--eye);
+  }
+  .rv-neon-pupil { filter: drop-shadow(0 0 8px var(--eye)); }
+  .rv-led-eye { border-color: var(--eye-edge); background-color: #05070c; }
+  .rv-pixel { background-color: #111; box-shadow: 0 0 4px var(--eye); }
+  .rv-pixel[data-lit=true] { background-color: var(--eye); }
+  .rv-led { background-color: var(--eye-dim); }
+  .rv-led[data-lit=true] { background-color: var(--eye); box-shadow: 0 0 6px var(--eye); }
+  .rv-dot { @apply w-2 h-2 rounded-xs transition-all duration-100; background-color: var(--mouth-dim); }
+  .rv-dot[data-lit=true] { background-color: var(--mouth); box-shadow: 0 0 6px var(--mouth); }
+  .rv-bars > div {
+    background-color: var(--mouth);
+    box-shadow: 0 0 10px var(--mouth);
+    clip-path: polygon(15% 0%,85% 0%,100% 100%,0% 100%);
+  }
+  .rv-equalizer > div { background-color: var(--mouth); box-shadow: 0 0 8px var(--mouth); }
+  .rv-aperture-rail {
+    @apply absolute h-0.5 w-full rounded-full opacity-60;
+    background-color: var(--mouth);
+    box-shadow: 0 0 12px var(--mouth);
+  }
+  .rv-aperture {
+    @apply rounded-full border-2 flex items-center justify-center;
+    border-color: var(--mouth);
+    box-shadow: 0 0 var(--mouth-glow) var(--mouth);
+  }
+  #robot-mouth-viseme svg { filter: drop-shadow(0 0 var(--mouth-glow) var(--mouth)); }
 
   /* Cartões e edição. Os seletores são limitados ao formulário do perfil. */
   .rv-profile-pair { @apply grid grid-cols-1 sm:grid-cols-2 gap-3; }

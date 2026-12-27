@@ -1,3 +1,5 @@
+@reference "tailwindcss";
+
 .rv-workshop {
   display: flex;
   flex-direction: column;
@@ -203,6 +205,9 @@
   position: absolute;
   pointer-events: none;
   max-width: none;
+  /* O canvas só existe durante o arraste. Isole a pintura do painel. */
+  contain: strict;
+  will-change: transform;
 }
 .rv-live-dial {
   inset: 0;
@@ -377,3 +382,95 @@
     max-width: 55%;
   }
 }
+
+@layer components {
+  .rv-panel-button {
+    @apply inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/12 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40;
+  }
+
+  .rv-setting {
+    @apply flex cursor-pointer items-center justify-between gap-4 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-3 transition hover:border-white/[0.13];
+  }
+  .rv-setting > span:first-child > span:first-child { @apply block text-[11px] font-medium text-slate-200; }
+  .rv-setting > span:first-child > span:last-child { @apply mt-0.5 block text-[11px] leading-relaxed text-slate-300; }
+  .rv-toggle {
+    @apply relative h-5 w-9 shrink-0 rounded-full border border-white/15 bg-black/30 transition focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-cyan-300;
+  }
+  .rv-toggle > span { @apply absolute left-[2px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full bg-slate-500 transition; }
+  .rv-toggle[data-checked=true] { @apply border-cyan-300/60 bg-cyan-300/20; }
+  .rv-toggle[data-checked=true] > span { @apply left-[18px] bg-cyan-200 shadow-[0_0_12px_rgba(103,232,249,.7)]; }
+  .rv-identity, .rv-gesture-mode { @apply rounded-2xl border border-white/[0.08] bg-white/[0.025] text-left transition; }
+  .rv-identity { @apply relative overflow-hidden p-2.5 hover:-translate-y-0.5; }
+  .rv-identity[aria-pressed=false]:hover { @apply border-cyan-300/35 bg-cyan-300/[0.045]; }
+  .rv-identity[aria-pressed=true] { @apply border-cyan-300/50 bg-cyan-300/[0.07]; }
+  .rv-identity svg { @apply absolute right-3 top-3 z-10 h-3.5 w-3.5 text-cyan-100 drop-shadow-[0_0_5px_rgba(103,232,249,.8)]; }
+  .rv-identity > span:nth-last-child(2) { @apply block text-xs font-semibold text-slate-200; }
+  .rv-identity[aria-pressed=true] > span:nth-last-child(2) { @apply text-cyan-100; }
+  .rv-identity[aria-pressed=false]:hover > span:nth-last-child(2) { @apply text-white; }
+  .rv-gesture-mode { @apply p-3; }
+  .rv-gesture-mode[aria-pressed=true]:first-child { @apply border-emerald-300/45 bg-emerald-300/[0.07]; }
+  .rv-gesture-mode[aria-pressed=true]:last-child { @apply border-slate-300/35 bg-white/[0.06]; }
+  .rv-gesture-mode > span:first-child { @apply flex items-center gap-2 text-xs font-semibold text-slate-200; }
+  .rv-gesture-mode > span:last-child { @apply mt-1 block text-[11px] leading-relaxed text-slate-300; }
+  .rv-background { @apply rounded-xl border border-white/[0.08] bg-white/[0.02] p-1.5 text-slate-400 transition; }
+  .rv-background[aria-pressed=true] { @apply border-cyan-300/55 bg-cyan-300/[0.06] text-cyan-100; }
+  .rv-background[aria-pressed=false]:hover { @apply border-white/20; }
+  .rv-background > span:first-child { @apply block h-7 rounded-lg border border-white/10; }
+  .rv-background > span:last-child { @apply mt-1 block truncate text-[11px]; }
+  .rv-choice {
+    @apply rounded-2xl border border-white/[0.08] bg-white/[0.025] text-left transition disabled:cursor-not-allowed disabled:opacity-30;
+  }
+  .rv-choice[aria-pressed="false"]:hover { @apply border-white/20; }
+  .rv-choice[aria-pressed="true"] { @apply border-cyan-300/55 bg-cyan-300/[0.08]; }
+  .rv-choice.rv-generation {
+    @apply relative px-3 py-3 text-slate-400;
+  }
+  .rv-generation[aria-pressed="false"]:hover { @apply text-white; }
+  .rv-generation[aria-pressed="true"] {
+    @apply bg-cyan-300/[0.09] text-cyan-50 shadow-[inset_0_0_20px_rgba(34,211,238,.04)];
+  }
+  .rv-choice.rv-design, .rv-choice.rv-eyes { @apply text-center text-slate-300; }
+  .rv-design[aria-pressed="true"] { @apply text-cyan-100; }
+  .rv-design[aria-pressed="false"]:hover, .rv-eyes[aria-pressed="false"]:hover { @apply text-slate-200; }
+  .rv-eyes[aria-pressed="true"] { @apply border-violet-300/55 bg-violet-300/[0.08] text-violet-100; }
+  .rv-design > span:first-child {
+    @apply mx-auto mb-1.5 block h-8 w-7 border;
+    border-color: rgba(255,255,255,.18);
+    background: rgba(255,255,255,.025);
+  }
+  .rv-design[aria-pressed="true"] > span:first-child {
+    border-color: rgba(103,232,249,.7);
+    background: linear-gradient(145deg,rgba(34,211,238,.2),rgba(139,92,246,.08));
+  }
+
+  .rv-tile-title { @apply block font-semibold text-slate-300; }
+  .rv-choice:not(.rv-gesture) .rv-tile-title { @apply text-xs; }
+  .rv-choice[aria-pressed="true"] .rv-tile-title { @apply text-cyan-100; }
+  .rv-tile-detail { @apply mt-0.5 block text-[11px] text-slate-400; }
+  .rv-choice.rv-motion svg { @apply mb-2 h-4 w-4 text-slate-400; }
+  .rv-motion[aria-pressed="true"] svg { @apply text-cyan-200; }
+  .rv-gesture[aria-pressed="true"] { @apply border-violet-300/45 bg-violet-300/[0.07]; }
+  .rv-gesture[aria-pressed="true"] .rv-tile-title { @apply text-violet-100; }
+  .rv-motion .rv-tile-detail, .rv-gesture .rv-tile-detail { @apply hidden sm:block; }
+  .rv-motion .rv-tile-detail { @apply leading-relaxed; }
+
+  .rv-preview-reaction {
+    @apply min-h-11 rounded-xl border border-white/[0.08] bg-black/15 py-2 text-[11px] transition;
+  }
+  .rv-palettes label {
+    @apply flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2.5 text-xs text-slate-300;
+  }
+  .rv-palettes input { @apply h-8 w-11 cursor-pointer rounded-lg border-0 bg-transparent p-0; }
+}
+
+.rv-quick[data-live] input, .rv-quick[data-live] > span > span:last-child {
+  opacity: 0;
+  content-visibility: hidden;
+}
+.rv-quick[data-live] input { appearance: none; }
+.rv-quick:focus-within .rv-live-dial { outline: 2px solid #67e8f9; outline-offset: -2px; border-radius: 16px; }
+header [data-resizing] .rv-tablet * {
+  animation: none !important;
+  transition: none !important;
+}
+header [data-resizing] .rv-eyelid, header [data-resizing] .rv-smile svg { will-change: transform, scale; }

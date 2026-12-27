@@ -2,6 +2,30 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WebSearchUpstreamError, searchBraveWeb } from '../server/webSearch';
 
+test('limita título, descrição e idade por pontos de código e mantém o primeiro grupo de seis', async (t) => {
+  const url = 'https://example.org/';
+  const symbols = '📷'.repeat(701);
+  const valid = { title: symbols, description: symbols, age: symbols, url };
+  const invalid = { ...valid, url: 'data:text/plain,x' };
+  const fixture = [valid, invalid, invalid, invalid, invalid, invalid, valid];
+  let query = '';
+  t.mock.method(globalThis, 'fetch', async (input: URL) => {
+    query = input.searchParams.get('q') || '';
+    return Response.json({ web: { results: fixture } });
+  });
+  const results = await searchBraveWeb({ apiKey: 'test', query: '   <a>🌙</a>   x  < y\uD800' });
+  assert.equal(query, '🌙 x < y\uFFFD');
+  assert.deepEqual(results, [{ title: '📷'.repeat(240), description: '📷'.repeat(700), age: '📷'.repeat(80), url }]);
+});
+
+test('não envia uma pesquisa vazia após retirar marcação', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  await assert.rejects(searchBraveWeb({ apiKey: 'test', query: ' <p></p> ' }), {
+    code: 'brave_query_missing', status: 400,
+  });
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test('normaliza resultados seguros devolvidos pelo Brave Search', async () => {
   const originalFetch = globalThis.fetch;
   let token = '';

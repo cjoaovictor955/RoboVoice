@@ -1,6 +1,8 @@
 interface AudioCoreExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   scratch_base(): number;
+  transcript_page(base: number, length: number, index: number, rate: number, last: number): number;
+  text_scan(base: number, units: number, limit: number, operation: number): number;
   synth_block(out: number, capacity: number, frames: number, count: number, index: number, period: number, hz: number): number;
   synth_pulse(params: number, output: number, length: number): void;
   speech_context(input: number, length: number): number;
@@ -10,7 +12,7 @@ interface AudioCoreExports extends WebAssembly.Exports {
   pcm_silence_edge(input: number, frames: number, channels: number, fromEnd: number): number;
   pcm_squared_sum(input: number, samples: number): number;
   pcm_gain_tail_squared_sum(input: number, samples: number, gain: number, tailSamples: number): number;
-  pcm_crossfade(left: number, right: number, frames: number, channels: number): void;
+  wav_join(input: number, overlap: number, head: number, channels: number, previous: number): number;
   speech_plan(input: number, spans: number, motion: number, length: number, rate: number, conversation: number): number;
   mic_energy(samples: number, length: number): number;
   voice_frame(samples: number, length: number, bins: number): number;
@@ -23,12 +25,16 @@ const SILENCE_PROBE_BYTES = 8 * 1024;
 const PAGE_BYTES = 65_536;
 
 export function decodeAudioCore(base64: string): Uint8Array<ArrayBuffer> {
-  return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+  const decoded = atob(base64);
+  const bytes = new Uint8Array(decoded.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
+  return bytes;
 }
 
 export class AudioCore {
   private readonly engine: AudioCoreExports;
   private readonly base: number;
+  private textDecoder?: TextDecoder;
 
   constructor(module: WebAssembly.Module) {
     this.engine = new WebAssembly.Instance(module).exports as AudioCoreExports;
@@ -56,8 +62,8 @@ export class AudioCore {
     return true;
   }
 
-  wavStep(state: Uint32Array, bytes: Uint8Array, op: number): number {
-    if (state.length !== 20 || bytes.length > 28) throw new RangeError('Estado de WAV inválido.');
+  wavStep(state: Uint32Array, bytes: Uint8Array, op: number, output?: Uint8Array): number {
+    if (state.length !== 20 || bytes.length > PAGE_BYTES) throw new RangeError('Estado de WAV inválido.');
     const memory = this.scratch(state.byteLength + bytes.length);
     const shared = new Uint32Array(memory, this.base, state.length);
     const data = new Uint8Array(memory, this.base + state.byteLength, bytes.length);
@@ -66,6 +72,8 @@ export class AudioCore {
     const status = this.engine.wav_step(this.base, data.byteOffset, data.length, op);
     state.set(shared);
     if (op === 4) bytes.set(data);
+    // Gather puts the packed byte count in Wave.end.
+    if (!status && op === 7) output?.set(data.subarray(0, state[15]));
     return status;
   }
 
@@ -96,6 +104,47 @@ export class AudioCore {
       if (error instanceof RangeError) return null;
       throw error;
     }
+  }
+
+  transcriptPage(text: string, index: number, rate: number, last: boolean) {
+    if (!text.length || text.length > 8192 || typeof this.engine.transcript_page !== 'function') return null;
+    const memory = this.optionalMemory(8 + text.length * 2 + BLOCK_BYTES);
+    if (!memory) return null;
+    const data = new Uint16Array(memory, this.base + 8, text.length);
+    for (let i = 0; i < text.length; i++) data[i] = text.charCodeAt(i);
+    const size = this.engine.transcript_page(this.base, text.length, index, rate, +last);
+    if (!size || size > BLOCK_BYTES + 1) return null;
+    const [consumed, next] = new Uint32Array(memory, this.base, 2);
+    // Blob captura o conteúdo antes da próxima reutilização da memória linear.
+    const blob = new Blob([new Uint8Array(memory, data.byteOffset + data.byteLength, size - 1)]);
+    return { consumed, next, blob };
+  }
+
+  scanText(text: string, limit: number, mode: 'prefix' | 'links' | 'pauses' = 'prefix') {
+    const size = text.length, scan = this.engine.text_scan;
+    if (!size || size > 131_072 || typeof scan !== 'function') return null;
+    const memory = this.optionalMemory(8 + Math.ceil(size / 2) * 4 + (mode === 'links' ? size * 4 : 0));
+    if (!memory) return null;
+    const data = new Uint16Array(memory, this.base + 8, size);
+    for (let i = 0; i < size; i++) data[i] = text.charCodeAt(i);
+    if (scan(this.base, size, limit, mode === 'links' ? 1 : mode === 'pauses' ? 2 : 0) !== 1) return null;
+    const [end, count] = new Uint32Array(memory, this.base, 2);
+    if (mode === 'prefix') return { text: text.slice(0, end), count };
+    if (end > size * (mode === 'links' ? 2 : 1)) return null;
+    const output = mode === 'links'
+      ? new Uint16Array(memory, this.base + 8 + Math.ceil(size / 2) * 4, end)
+      : data.subarray(0, end);
+    if (typeof TextDecoder !== 'undefined') {
+      this.textDecoder ??= new TextDecoder('utf-16le', { ignoreBOM: true });
+      const decoded = this.textDecoder.decode(output);
+      if (!decoded.includes('\uFFFD')) return { text: decoded, count };
+    }
+    // O decodificador troca substitutos isolados. Preserve a entrada literal.
+    // Não passe uma fala inteira como argumentos na pilha do navegador.
+    let result = '';
+    for (let i = 0; i < end; i += 4096)
+      result += String.fromCharCode(...output.subarray(i, Math.min(end, i + 4096)));
+    return { text: result, count };
   }
 
   speechContext(text: string): number | null {
@@ -180,8 +229,10 @@ export class AudioCore {
   }
 
   encodePcm16(channels: readonly Float32Array[], output: Uint8Array, clip: boolean): void {
-    const frames = channels[0].length;
+    const frames = channels[0]?.length;
     const framesPerBlock = Math.floor(BLOCK_BYTES / (channels.length * 4));
+    if (!channels.length || !framesPerBlock || channels.some(data => data.length !== frames)
+      || output.length < frames * channels.length * 2) throw new RangeError('Bloco PCM16 inválido.');
     for (let start = 0; start < frames; start += framesPerBlock) {
       const count = Math.min(framesPerBlock, frames - start);
       const samples = count * channels.length;
@@ -222,6 +273,10 @@ export class AudioCore {
   }
 
   gainInto(source: Uint8Array, destination: Uint8Array, gain: number, tailBytes: number): number {
+    if (!Number.isFinite(gain) || source.length % 2 || destination.length < source.length
+      || !Number.isInteger(tailBytes) || tailBytes < 0 || tailBytes > source.length || tailBytes % 2) {
+      throw new RangeError('Ganho ou janela PCM16 inválidos.');
+    }
     const memory = this.scratch(Math.min(BLOCK_BYTES, source.byteLength));
     const tailStart = source.byteLength - tailBytes;
     let squared = 0;
@@ -236,14 +291,16 @@ export class AudioCore {
     return tailBytes > 0 ? Math.sqrt(squared / (tailBytes / 2)) : 0;
   }
 
-  crossfade(left: Uint8Array, right: Uint8Array, channels: number): void {
-    const rightOffset = this.base + left.byteLength;
-    const memory = this.scratch(left.byteLength * 2);
-    const leftView = new Uint8Array(memory, this.base, left.byteLength);
-    leftView.set(left);
-    new Uint8Array(memory, rightOffset, right.byteLength).set(right);
-    this.engine.pcm_crossfade(this.base, rightOffset, left.byteLength / (channels * 2), channels);
-    left.set(leftView);
+  crossfade(left: Uint8Array, right: Uint8Array, channels: number, previous = 0): number {
+    const bytes = left.length + right.length;
+    if ((left.length | right.length) & 1) throw new RangeError('PCM16 desalinhado.');
+    const data = new Uint8Array(this.scratch(bytes), this.base, bytes);
+    data.set(left);
+    data.set(right, left.length);
+    const gain = this.engine.wav_join(this.base, left.length / 2, right.length / 2, channels, previous);
+    if (!gain) throw new RangeError('Emenda de áudio inválida.');
+    left.set(data.subarray(0, left.length));
+    return gain;
   }
 }
 

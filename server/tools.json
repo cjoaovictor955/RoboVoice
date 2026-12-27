@@ -1,0 +1,43 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "web_search",
+      "description": "Pesquisa informações atuais na Web e devolve títulos, trechos e URLs de fontes.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Consulta curta e específica para a pesquisa."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "take_photo",
+      "description": "Captura imediatamente uma foto pela câmera do dispositivo após um pedido explícito do usuário.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "facing_mode": {
+            "type": "string",
+            "enum": [
+              "user",
+              "environment"
+            ],
+            "description": "user usa a câmera frontal; environment prefere a câmera traseira."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+]

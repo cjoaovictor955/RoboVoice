@@ -1,0 +1,45 @@
+@reference "tailwindcss";
+
+@layer components {
+  .rv-assistant-vault { @apply min-w-0 rounded-xl border border-white/10 bg-black/25 p-3 disabled:opacity-60; }
+  .rv-assistant-vault-heading { @apply flex items-center gap-1.5 text-sm font-semibold text-slate-200; }
+  .rv-assistant-create { @apply inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-cyan-300 hover:text-white; }
+  .rv-assistant-key-label { @apply flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-200; }
+  .rv-assistant-active { @apply rounded bg-cyan-400/15 px-1.5 py-0.5 text-xs uppercase text-cyan-300; }
+  .rv-assistant-invalid { @apply rounded bg-rose-400/15 px-1.5 py-0.5 text-xs uppercase text-rose-300; }
+  .rv-assistant-mask { @apply mt-0.5 block truncate font-mono text-xs text-slate-400; }
+  .rv-assistant-remove { @apply grid h-11 w-11 shrink-0 place-items-center rounded-lg text-slate-300 hover:bg-rose-500/10 hover:text-rose-300; }
+  .rv-assistant-empty { @apply rounded-lg border border-dashed border-white/10 p-2 text-xs text-slate-400; }
+  .rv-assistant-form { @apply mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)_auto]; }
+  .rv-assistant-name { @apply min-h-11 min-w-0 rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-2 text-sm text-white outline-hidden focus:border-cyan-500; }
+  .rv-assistant-secret { @apply min-h-11 w-full rounded-lg border border-white/10 bg-[#09090B] py-2 pl-2.5 pr-12 font-mono text-sm text-white outline-hidden focus:border-cyan-500; }
+  .rv-assistant-reveal { @apply absolute inset-y-0 right-0 grid w-11 place-items-center text-slate-400 hover:text-white; }
+  .rv-assistant-add { @apply inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-bold text-black hover:bg-cyan-400 disabled:opacity-40; }
+  .rv-assistant-note { @apply mt-2 flex flex-wrap justify-between gap-2 text-xs text-slate-400 [overflow-wrap:anywhere]; }
+  .rv-assistant-panel { @apply overflow-hidden rounded-2xl border border-violet-500/25 bg-violet-500/[0.045] shadow-[0_18px_50px_rgba(0,0,0,0.2)]; }
+  .rv-assistant-summary { @apply flex cursor-pointer list-none flex-col gap-3 px-4 py-4 marker:hidden sm:flex-row sm:items-center sm:justify-between; }
+  .rv-assistant-title { @apply flex items-center gap-2 text-sm font-semibold text-violet-100; }
+  .rv-assistant-current { @apply flex shrink-0 items-center gap-2 self-start sm:self-auto; }
+  .rv-assistant-arrow { @apply h-4 w-4 text-violet-300 transition-transform group-open:rotate-180; }
+  .rv-assistant-description { @apply mt-1 hidden text-xs leading-4 sm:block text-slate-400; }
+  .rv-assistant-choices { @apply grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-white/8 bg-black/20 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]; }
+  .rv-assistant-model { @apply min-h-11 w-full min-w-0 rounded-xl border border-white/10 bg-[#09090B] px-2 py-2 text-sm text-white outline-hidden focus:border-violet-500 disabled:opacity-50; }
+  .rv-assistant-plan { @apply rounded-xl border border-violet-400/10 bg-violet-400/[0.035] p-3; }
+  .rv-assistant-links { @apply mt-2 flex flex-wrap items-center gap-x-3 text-sm [&>a]:min-h-11; }
+  .rv-assistant-signup { @apply inline-flex items-center gap-1 font-semibold text-cyan-300 hover:text-white; }
+  .rv-assistant-quota { @apply inline-flex items-center gap-1 text-emerald-300 hover:text-white; }
+  .rv-assistant-docs { @apply inline-flex items-center gap-1 text-slate-400 hover:text-white; }
+  .rv-assistant-groq { @apply flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/15 bg-amber-500/5 p-3; }
+  .rv-assistant-open-groq { @apply min-h-11 rounded-lg border border-amber-400/20 px-2.5 py-1.5 text-sm font-semibold text-amber-300 hover:text-white disabled:opacity-50; }
+  .rv-assistant-prompt { @apply w-full resize-y rounded-xl border border-white/10 bg-[#09090B] px-3 py-2.5 text-sm leading-relaxed text-white outline-hidden focus:border-violet-500 disabled:opacity-50; }
+  .rv-assistant-reset { @apply inline-flex min-h-11 items-center gap-1 text-sm text-slate-300 hover:text-white disabled:opacity-40; }
+  .rv-assistant-knowledge-label { @apply mb-1.5 flex flex-wrap items-center justify-between gap-2; }
+  .rv-assistant-import { @apply inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-sm text-cyan-300 focus-within:outline-2 focus-within:outline-cyan-300 hover:border-cyan-400/30 hover:text-white; }
+  .rv-assistant-knowledge { @apply w-full resize-y rounded-xl border border-white/10 bg-[#09090B] px-3 py-2.5 text-sm leading-relaxed text-white outline-hidden focus:border-cyan-500 disabled:opacity-50; }
+  .rv-assistant-counter { @apply mt-1 flex flex-wrap justify-between gap-2 text-xs text-slate-400 [overflow-wrap:anywhere]; }
+  .rv-assistant-option { @apply flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3; }
+  .rv-assistant-camera-check { @apply mt-0.5 h-5 w-5 shrink-0 accent-fuchsia-500 disabled:opacity-40; }
+  .rv-assistant-search-check { @apply mt-0.5 h-5 w-5 shrink-0 accent-sky-500 disabled:opacity-40; }
+  .rv-assistant-autosave { @apply flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-emerald-500/15 bg-emerald-500/[0.035] p-3; }
+  .rv-assistant-save-check { @apply mt-0.5 h-5 w-5 shrink-0 accent-emerald-500 disabled:opacity-40; }
+}

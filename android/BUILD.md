@@ -1,6 +1,6 @@
 # Build do RoboVoice para Android
 
-A prévia **5.1.0-experimental.2** instala o pacote separado `br.org.cep.robovoice.experimental`. O ícone aparece como **RoboVoice Experimental**. A versão estável `br.org.cep.robovoice` continua instalada e mantém seus dados. A prévia tem suas próprias configurações e permissões.
+A prévia **5.1.0-experimental.3** instala o pacote separado `br.org.cep.robovoice.experimental`. O ícone aparece como **RoboVoice Experimental**. A versão estável `br.org.cep.robovoice` continua instalada e mantém seus dados. A prévia tem suas próprias configurações e permissões.
 
 O aplicativo funciona no Android 6 ou superior (API 23). O mesmo arquivo inclui ARM de 32 bits, ARM de 64 bits e x86 de 64 bits. A compilação é independente do Vite. Execute os comandos na raiz do repositório.
 

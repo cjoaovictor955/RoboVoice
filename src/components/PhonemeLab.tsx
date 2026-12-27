@@ -1,3 +1,4 @@
+import './avatar.css';
 import React from 'react';
 import { VisemeType, VisemeMorphTarget } from '../types';
 import { Radio } from 'lucide-react';

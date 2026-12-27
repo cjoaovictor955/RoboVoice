@@ -3,28 +3,10 @@ mod intent;
 use reqwest::blocking::{Client, RequestBuilder, multipart};
 use serde_json::{Value, json};
 use std::{io::Read, time::Duration};
-pub const CHAT: [(&str, &str, &str); 4] = [
-    (
-        "Groq",
-        "openai/gpt-oss-20b",
-        "https://api.groq.com/openai/v1/chat/completions",
-    ),
-    (
-        "Cerebras",
-        "gpt-oss-120b",
-        "https://api.cerebras.ai/v1/chat/completions",
-    ),
-    (
-        "OpenRouter",
-        "openrouter/free",
-        "https://openrouter.ai/api/v1/chat/completions",
-    ),
-    (
-        "Gemini",
-        "gemini-3.5-flash-lite",
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    ),
-];
+// Os destinos de credenciais são fixos. O catálogo compartilhado fornece
+// apenas os nomes e os modelos validados durante a compilação.
+include!(concat!(env!("OUT_DIR"), "/chat_models.rs"));
+
 pub const TTS: [&str; 5] = [
     "Windows",
     "Groq Orpheus",

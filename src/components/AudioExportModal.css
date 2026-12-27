@@ -1,0 +1,16 @@
+@reference "tailwindcss";
+
+@layer components {
+  .rv-export-backdrop { @apply fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 bg-black/80 backdrop-blur-md; }
+  .rv-export-dialog { @apply relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto bg-[#0D0D10] border border-white/10 rounded-3xl p-4 sm:p-8 shadow-2xl flex flex-col gap-4 sm:gap-6; }
+  .rv-export-header { @apply flex items-center justify-between border-b border-white/5 pb-4; }
+  .rv-export-icon { @apply p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400; }
+  .rv-export-title { @apply text-base font-bold text-white tracking-tight flex items-center gap-2; }
+  .rv-export-close { @apply p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40; }
+  .rv-export-note { @apply flex items-center gap-2 p-2.5 rounded-xl bg-white/5 border border-white/5 text-xs text-slate-300; }
+  .rv-export-heading { @apply text-xs font-mono text-slate-400 uppercase tracking-widest; }
+  .rv-export-error { @apply p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs [overflow-wrap:anywhere]; }
+  .rv-export-cancel { @apply px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer; }
+  .rv-export-submit { @apply flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-bold text-xs shadow-[0_0_15px_rgba(6,182,212,0.4)] disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer; }
+  .rv-export-spinner { @apply w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin; }
+}

@@ -1,19 +1,9 @@
+import providers from './providers.json' with { type: 'json' };
 import { truncateUnicode } from './unicodeText';
 
-export const GROQ_TRANSCRIPTION_MODEL = 'whisper-large-v3-turbo';
-export const GROQ_TRANSCRIPTION_MODELS = [
-  {
-    id: GROQ_TRANSCRIPTION_MODEL,
-    name: 'Whisper Large V3 Turbo',
-    description: 'Mais rápido e econômico para conversa contínua',
-  },
-  {
-    id: 'whisper-large-v3',
-    name: 'Whisper Large V3',
-    description: 'Maior precisão para gravações difíceis',
-  },
-] as const;
-export const GROQ_DEFAULT_CHAT_MODEL = 'openai/gpt-oss-20b';
+export const GROQ_TRANSCRIPTION_MODELS = providers.groq.transcriptions;
+export const GROQ_TRANSCRIPTION_MODEL = GROQ_TRANSCRIPTION_MODELS[0].id;
+export const GROQ_DEFAULT_CHAT_MODEL = providers.groq.defaultModel;
 export const GROQ_QWEN_CHAT_MODEL = 'qwen/qwen3.8-27b';
 export const GROQ_MAX_CHAT_MESSAGES = 16;
 export const GROQ_MAX_MESSAGE_CHARS = 2_000;
@@ -33,27 +23,7 @@ export interface GroqChatModelOption {
   preview?: boolean;
 }
 
-export const GROQ_CHAT_MODELS: GroqChatModelOption[] = [
-  {
-    id: GROQ_DEFAULT_CHAT_MODEL,
-    name: 'GPT-OSS 20B',
-    description: 'Mais rápido e econômico para conversa por voz',
-    badge: 'Recomendado',
-  },
-  {
-    id: 'openai/gpt-oss-120b',
-    name: 'GPT-OSS 120B',
-    description: 'Respostas mais elaboradas, com um pouco mais de latência',
-    badge: 'Maior qualidade',
-  },
-  {
-    id: GROQ_QWEN_CHAT_MODEL,
-    name: 'Qwen 3.8 27B',
-    description: 'Modelo multilíngue com ferramentas e análise de imagens',
-    badge: 'Prévia',
-    preview: true,
-  },
-];
+export const GROQ_CHAT_MODELS: GroqChatModelOption[] = providers.groq.models;
 
 export const BRAZILIAN_VOICE_SYSTEM_PROMPT = [
   'Você é a Aura, uma assistente de voz brasileira prestativa, inteligente e natural.',

@@ -1,0 +1,27 @@
+@reference "tailwindcss";
+
+@layer components {
+  .rv-history-layout { @apply flex w-full min-w-0 flex-col gap-6 p-4 sm:p-7; }
+  .rv-history-header { @apply flex flex-col justify-between gap-4 sm:flex-row sm:items-center; }
+  .rv-history-count { @apply rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-xs font-medium tabular-nums text-slate-300; }
+  .rv-history-clear { @apply flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/10 hover:border-rose-500/30 text-xs font-mono uppercase tracking-wider transition-all cursor-pointer; }
+  .rv-history-search-icon { @apply w-4 h-4 text-slate-500 absolute left-4 top-1/2 -translate-y-1/2; }
+  .rv-history-search { @apply min-h-11 w-full bg-[#0A0A0B] border border-white/10 focus:border-cyan-500 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-400 outline-hidden font-sans; }
+  .rv-history-empty { @apply flex flex-col items-center justify-center p-6 sm:p-12 text-center bg-[#0A0A0B] rounded-2xl border border-dashed border-white/10; }
+  .rv-history-reset { @apply mt-4 rounded-lg border border-white/10 px-3 py-2 text-xs text-cyan-300 hover:bg-white/5; }
+  .rv-history-item { @apply flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3 sm:p-4.5 bg-[#0A0A0B] hover:bg-[#0F0F12] border border-white/5 hover:border-white/15 rounded-2xl transition-all; }
+  .rv-history-star { @apply -ml-2 grid size-10 place-items-center rounded-xl text-slate-400 hover:text-amber-400 cursor-pointer transition-colors; }
+  .rv-history-time { @apply text-xs font-mono text-slate-400 flex items-center gap-1; }
+  .rv-history-profile { @apply min-w-0 text-xs font-mono text-cyan-400 flex items-center gap-1 [overflow-wrap:anywhere]; }
+  .rv-history-rate { @apply text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-slate-400 border border-white/5; }
+  .rv-history-voice { @apply max-w-44 truncate rounded-full border border-white/5 bg-white/5 px-2 py-0.5 text-[10px] font-mono text-slate-400; }
+  .rv-history-stored { @apply rounded-full border border-white/5 bg-white/5 px-2 py-0.5 text-[11px] font-mono text-slate-400; }
+  .rv-history-effect { @apply text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/30; }
+  .rv-history-full { @apply text-sm leading-relaxed text-slate-200 [overflow-wrap:anywhere]; }
+  .rv-history-description { @apply text-sm text-slate-200 leading-relaxed [overflow-wrap:anywhere]; }
+  .rv-history-actions { @apply grid grid-cols-5 gap-1 shrink-0 sm:flex sm:gap-2 [&>button]:inline-flex [&>button]:min-h-11 [&>button]:items-center [&>button]:justify-center [&>button]:gap-1 [&>button]:px-1 sm:[&>button]:min-w-11 sm:[&>button]:px-3; }
+  .rv-history-play { @apply flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500 text-cyan-400 hover:text-black border border-cyan-500/30 text-xs font-bold uppercase tracking-wider transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-40; }
+  .rv-history-copy { @apply p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white border border-white/10 cursor-pointer transition-colors; }
+  .rv-history-delete { @apply p-2 rounded-xl bg-white/5 hover:bg-rose-500/20 text-slate-500 hover:text-rose-300 border border-white/10 cursor-pointer transition-colors; }
+  .rv-history-more { @apply min-h-12 rounded-xl border border-cyan-300/25 bg-cyan-300/5 text-sm font-semibold text-cyan-100; }
+}
