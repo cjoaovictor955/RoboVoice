@@ -8,8 +8,9 @@ const downloadVersion = typeof __ROBOVOICE_DOWNLOAD_VERSION__ === 'string' ? __R
 export const RELEASE_FILES = REPOSITORY + (downloadVersion.includes('-')
   ? '/releases/download/v' + downloadVersion + '/' : '/releases/latest/download/');
 // Os instaladores têm um ciclo de publicação independente da versão web.
-export const NATIVE_VERSION = '5.1.0-experimental.5';
-export const WINDOWS_URL = REPOSITORY + '/releases/download/v' + NATIVE_VERSION + '/RoboVoice-Windows-x64.zip';
+export const ANDROID_VERSION = '5.1.0-experimental.5';
+export const WINDOWS_VERSION = '5.1.0-experimental.6';
+export const WINDOWS_URL = REPOSITORY + '/releases/download/v' + WINDOWS_VERSION + '/RoboVoice-Windows-x64.zip';
 
 export function getSiteShareUrl(location: Pick<Location, 'protocol' | 'hostname' | 'origin'>): string {
   if (

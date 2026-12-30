@@ -1,10 +1,15 @@
 # RoboVoice Studio · Experimental
 
-> **[5.1.0-experimental.5](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.5)** para Android, Windows, web e HTML portátil. [Downloads e instalação](#como-testar-a-versão-experimental) · [Versão estável 5.0.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1)
+> **[5.1.0-experimental.6](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.6)** para Windows, web e HTML portátil. [Downloads e instalação](#como-testar-a-versão-experimental) · [Versão estável 5.0.1](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.0.1)
 
 Assistente de voz em português brasileiro com rosto animado, desenvolvido para o robô do **CEP Bairro da Juventude, em Criciúma**.
 
 [**Abrir o site**](https://cjoaovictor955.github.io/RoboVoice/) · [**Abrir o Estúdio**](https://cjoaovictor955.github.io/RoboVoice/?estudio=1) · [**Abrir só o rosto**](https://cjoaovictor955.github.io/RoboVoice/?robo=1) · [Versões e arquivos](https://github.com/cjoaovictor955/RoboVoice/releases)
+
+## Novidades da Experimental 6
+
+- O Modo Teste do Windows informa ao cliente MCP quais das 31 ferramentas apenas consultam o painel, quais podem substituir dados da sessão e quando é seguro repetir uma chamada. [Entenda as anotações](desktop/README.md#como-interpretar-as-anotações).
+- O botão **Baixar para PC** oferece o novo pacote. O Android permanece na Experimental 5.
 
 ## Novidades da Experimental 5
 
@@ -48,9 +53,9 @@ A tabela considera os bytes classificados no repositório, incluindo os testes. 
 | Plataforma | Acesso | Como começar |
 | --- | --- | --- |
 | Navegador | [RoboVoice Studio](https://cjoaovictor955.github.io/RoboVoice/) | Use **Conversa** para falar ou digitar. Abra o **Estúdio** para ajustar a voz. |
-| Windows x64 | [Baixar o ZIP da Experimental 5](https://github.com/cjoaovictor955/RoboVoice/releases/download/v5.1.0-experimental.5/RoboVoice-Windows-x64.zip) | Extraia a pasta inteira e abra `RoboVoice.exe`. O aplicativo nativo em Rust e C++ dispensa navegador e Node.js. |
+| Windows x64 | [Baixar o ZIP da Experimental 6](https://github.com/cjoaovictor955/RoboVoice/releases/download/v5.1.0-experimental.6/RoboVoice-Windows-x64.zip) | Extraia a pasta inteira e abra `RoboVoice.exe`. O aplicativo nativo em Rust e C++ dispensa navegador e Node.js. |
 | Android 6 ou superior | [Baixar o APK da Experimental 5](https://github.com/cjoaovictor955/RoboVoice/releases/download/v5.1.0-experimental.5/robovoice-android.apk) | Instale **RoboVoice Experimental** ao lado do app estável. Cada instalação tem seus próprios dados. |
-| Demonstração portátil | [Baixar HTML](https://github.com/cjoaovictor955/RoboVoice/releases/download/v5.1.0-experimental.5/ABRIR_ROBOVOICE.html) · [Baixar fontes e HTML](https://github.com/cjoaovictor955/RoboVoice/releases/download/v5.1.0-experimental.5/RoboVoice-fontes.zip) | Abra `ABRIR_ROBOVOICE.html` no navegador. Se baixou o ZIP, extraia os arquivos primeiro. |
+| Demonstração portátil | [Baixar HTML](https://github.com/cjoaovictor955/RoboVoice/releases/download/v5.1.0-experimental.6/ABRIR_ROBOVOICE.html) · [Baixar fontes e HTML](https://github.com/cjoaovictor955/RoboVoice/releases/download/v5.1.0-experimental.6/RoboVoice-fontes.zip) | Abra `ABRIR_ROBOVOICE.html` no navegador. Se baixou o ZIP, extraia os arquivos primeiro. |
 
 ## No robô
 
@@ -64,7 +69,7 @@ Cada dispositivo mantém suas próprias configurações. Serviços online podem 
 
 O **Modo Teste** vem no ZIP público do Windows. Para definir ou trocar a senha deste PC, clique com o botão direito em `RoboVoice-Admin.exe` e escolha **Executar como administrador**. Depois abra `RoboVoice.exe` normalmente. O MCP é opcional e começa desligado.
 
-O pacote do Windows da Experimental 5 não tem assinatura digital. Confira a origem e compare o hash do download com o [arquivo de somas SHA-256](https://github.com/cjoaovictor955/RoboVoice/releases/download/v5.1.0-experimental.5/SHA256.txt).
+O pacote do Windows da Experimental 6 não tem assinatura digital. Confira a origem e compare o hash do download com o [arquivo de somas SHA-256](https://github.com/cjoaovictor955/RoboVoice/releases/download/v5.1.0-experimental.6/SHA256.txt).
 
 ## Documentação
 

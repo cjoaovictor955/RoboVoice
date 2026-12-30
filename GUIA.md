@@ -8,7 +8,7 @@ Aplicação local para síntese e conversa por voz, com foco em português brasi
 
 ## Robô do CEP Bairro da Juventude
 
-Para escrever uma fala, [abra o Estúdio diretamente](https://cjoaovictor955.github.io/RoboVoice/?estudio=1). O site, o HTML portátil e os aplicativos nativos para Windows e Android estão na [Experimental 5](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.5).
+Para escrever uma fala, [abra o Estúdio diretamente](https://cjoaovictor955.github.io/RoboVoice/?estudio=1). O site, o HTML portátil e o Windows estão na [Experimental 6](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.6). O APK permanece na Experimental 5.
 
 Para um tablet antigo, experimente primeiro **Econômico**. Com o histórico cheio, o site exibe oito falas por vez nesse modo. A pesquisa e os favoritos incluem também os itens que ainda não apareceram na tela. Use **Mostrar mais** para expandir a lista.
 

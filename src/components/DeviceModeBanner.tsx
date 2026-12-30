@@ -2,7 +2,7 @@ import { memo, useContext, useEffect, useState } from 'react';
 import { Economy, type PowerChoice } from '../utils/economy';
 import { Download, Expand, MessageCircle, MonitorSmartphone, ShieldCheck, Smartphone } from 'lucide-react';
 import { getRoboVoiceRuntimeMode } from '../utils/runtimeMode';
-import { NATIVE_VERSION, WINDOWS_URL } from '../utils/siteLinks';
+import { ANDROID_VERSION, WINDOWS_URL, WINDOWS_VERSION } from '../utils/siteLinks';
 import { isLoopbackHostname } from '../utils/voiceRuntime';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -115,10 +115,10 @@ export const DeviceModeBanner = memo(function DeviceModeBanner({
         <button type="button" className="rv-robot-primary" onClick={onStartPresentation}>
           {!economical && <Expand size={18} aria-hidden="true" />}Apresentar
         </button>
-        <a href={`./robovoice-android.apk?v=${NATIVE_VERSION}`} download={`RoboVoice-${NATIVE_VERSION}.apk`} title={`Android 6 ou superior · ${NATIVE_VERSION}`}>
+        <a href={`./robovoice-android.apk?v=${ANDROID_VERSION}`} download={`RoboVoice-${ANDROID_VERSION}.apk`} title={`Android 6 ou superior · ${ANDROID_VERSION}`}>
           {!economical && <Download size={17} aria-hidden="true" />}Baixar APK Android
         </a>
-        <a href={WINDOWS_URL} title={`Windows x64 · ${NATIVE_VERSION} · extraia o ZIP para abrir o app`}>
+        <a href={WINDOWS_URL} title={`Windows x64 · ${WINDOWS_VERSION} · extraia o ZIP para abrir o app`}>
           {!economical && <Download size={17} aria-hidden="true" />}Baixar para PC
         </a>
         <button type="button" onClick={onOpenConversation}>

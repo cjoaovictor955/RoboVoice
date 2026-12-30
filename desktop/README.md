@@ -1,4 +1,4 @@
-# RoboVoice Studio 5.1.0-experimental.5 para Windows x64
+# RoboVoice Studio 5.1.0-experimental.6 para Windows x64
 
 Projeto do CEP Bairro da Juventude de Criciúma.
 
@@ -49,6 +49,19 @@ command = 'C:\RoboVoice\RoboVoice-MCP.exe'
 O adaptador usa uma conexão local autenticada em porta dinâmica. Proteja `%LOCALAPPDATA%\RoboVoice\bridge.json`, que contém o acesso temporário da sessão. Desative o MCP ou bloqueie o laboratório ao concluir.
 
 Consulte `tools/list` para ver as 31 ferramentas e os limites dos parâmetros. Use `studio_status` e `studio_metrics` para consultar o estado, `studio_snapshot` antes de alterar filtros com `studio_configure` e `studio_restore` para recuperar a cópia. `studio_suite` executa uma bateria. Consulte `studio_command` com o identificador recebido para acompanhar trabalhos enfileirados. `studio_cancel` cancela itens pendentes.
+
+### Como interpretar as anotações
+
+O adaptador Rust incorpora [o catálogo das 31 ferramentas](https://github.com/cjoaovictor955/RoboVoice/blob/v5.1.0-experimental.6/desktop/tools.json). A consulta `tools/list` funciona sem abrir uma sessão do laboratório. As chamadas de execução continuam exigindo o Modo Teste desbloqueado e o MCP local habilitado.
+
+| Campo MCP | Efeito no RoboVoice |
+| --- | --- |
+| `readOnlyHint` | Somente as consultas de estado, métricas, ajustes, resultados, linha do tempo, comando e estado do tablet são de leitura. Os diagnósticos também passam pela fila e atualizam o último resultado do painel. |
+| `destructiveHint` | Sinaliza operações que podem substituir ajustes, cópias ou medições da bancada, limpar métricas, cancelar trabalhos ou descartar a simulação. O histórico local dos trabalhos tem limite de 100 registros. |
+| `idempotentHint` | Consultas podem ser repetidas. Repetir o cancelamento do mesmo id ou tentar abrir outro tablet enquanto o primeiro está ativo pode devolver erro sem repetir a alteração. Reenviar um trabalho pode criar outra execução. |
+| `openWorldHint` | Todas as ferramentas trabalham com o laboratório local. O MCP dispensa chaves dos provedores de voz e IA. |
+
+As [anotações do MCP](https://modelcontextprotocol.io/specification/2025-06-18/schema#toolannotations) orientam o cliente. O aplicativo valida a sessão e os parâmetros de forma independente. Se uma chamada enfileirada já devolveu um id, consulte `studio_command` antes de reenviar.
 
 Para um teste restrito, envie estes argumentos a `studio_tablet`.
 

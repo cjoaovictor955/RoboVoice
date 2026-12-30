@@ -1,7 +1,7 @@
 const CACHE_REVISION = new URL(self.location.href).searchParams.get('revision') || 'hosted-1';
 const APP_SHELL = new URL('./', self.registration.scope).href;
 const CACHE_PREFIX = `robovoice-runtime:${APP_SHELL}:`;
-const STUDIO_FILES = ["assets/index-X8VuwjcR.js","assets/App-B7crMD4i.js","assets/App-BtU7z3a8.css","assets/react-vendor-DC0xesME.js","assets/icons-vendor-BGJQsvoR.js","assets/SpeechStudio-DvYTMPeb.js","assets/SpeechStudio-Em-Ukz6c.css","assets/useClipboard-BAccStzt.js"];
+const STUDIO_FILES = ["assets/index-CeQ6sk_R.js","assets/App-fTroGX0s.js","assets/App-BtU7z3a8.css","assets/react-vendor-DC0xesME.js","assets/icons-vendor-BGJQsvoR.js","assets/SpeechStudio-DEJPgPkx.js","assets/SpeechStudio-Em-Ukz6c.css","assets/useClipboard-BAccStzt.js"];
 const ENTRY = STUDIO_FILES.find(file => file.startsWith('assets/index-') && file.endsWith('.js'));
 const CACHE_NAME = CACHE_PREFIX + CACHE_REVISION.replace(/[^a-z0-9._-]/giu, '-').slice(0, 120) + ':' + (ENTRY || '');
 

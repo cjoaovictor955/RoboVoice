@@ -1,5 +1,11 @@
 # Histórico do RoboVoice Studio
 
+## [5.1.0-experimental.6](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.6)
+
+- As 31 ferramentas do MCP local do Windows declaram os quatro indicadores de leitura, substituição ou descarte de dados, repetição e acesso externo. O cliente recebe os indicadores em `tools/list`.
+- As descrições esclarecem o que acontece ao redefinir medições, substituir a cópia de ajustes e encerrar uma simulação. A autorização do Modo Teste permanece a mesma.
+- Os links do Windows e do Android usam versões independentes. O APK continua na Experimental 5.
+
 ## [5.1.0-experimental.5](https://github.com/cjoaovictor955/RoboVoice/releases/tag/v5.1.0-experimental.5)
 
 - Android, Windows, web, HTML portátil e fontes têm a mesma versão experimental. Confira os arquivos em `SHA256.txt`.

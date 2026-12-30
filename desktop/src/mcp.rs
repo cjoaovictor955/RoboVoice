@@ -110,6 +110,66 @@ fn main() -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn catalog_describes_local_effects_and_retries() {
+        let mut initialized = true;
+        let list = respond(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            &mut initialized,
+        )
+        .unwrap();
+        let mut names = std::collections::HashSet::new();
+        for tool in list["result"]["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            assert!(names.insert(name), "duplicate {name}");
+            // Job completion updates the panel's last result even for diagnostics.
+            let (read_only, destructive, repeatable) = match name {
+                "studio_status"
+                | "studio_metrics"
+                | "studio_settings"
+                | "studio_results"
+                | "studio_timeline"
+                | "studio_command"
+                | "studio_tablet_status" => (true, false, true),
+                "studio_cancel" => (false, true, true),
+                "studio_tablet" => (false, false, true),
+                "studio_run"
+                | "studio_configure"
+                | "studio_snapshot"
+                | "studio_restore"
+                | "studio_suite"
+                | "studio_render"
+                | "studio_tablet_close" => (false, true, false),
+                "studio_benchmark"
+                | "studio_probe"
+                | "studio_storage"
+                | "studio_system"
+                | "studio_memory"
+                | "studio_event_loop"
+                | "studio_frequency_sweep"
+                | "studio_gain"
+                | "studio_noise"
+                | "studio_clipping"
+                | "studio_gate"
+                | "studio_limiter"
+                | "studio_batch_benchmark"
+                | "studio_regression"
+                | "studio_integrity" => (false, false, false),
+                _ => panic!("Review annotations for {name}"),
+            };
+            let hints = &tool["annotations"];
+            for (key, expected) in [
+                ("readOnlyHint", read_only),
+                ("destructiveHint", destructive),
+                ("idempotentHint", repeatable),
+                ("openWorldHint", false),
+            ] {
+                assert_eq!(hints[key].as_bool(), Some(expected), "{name}.{key}");
+            }
+        }
+        assert_eq!(names.len(), 31);
+    }
+
+    #[test]
     fn handshake_and_discovery() {
         let mut state = false;
         let req = |m: &str| json!({"id":9,"jsonrpc":"2.0","method":m,"params":{"protocolVersion":"2025-06-18"}});
